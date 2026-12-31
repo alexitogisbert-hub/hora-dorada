@@ -124,18 +124,21 @@ export function outfit(R: Room, layout: Layout, k: number, doorX: number, f: Fur
   R.at(doorX + (doorX < 0 ? 0.72 : -0.72), 0.004, 0, () => { R.box('pintura', 0xf2f0ea, 0.085, 0.085, 0.012, 0, 1.1, 0.004, 0.003); R.box('pintura', 0xfaf9f5, 0.045, 0.055, 0.014, 0, 1.115, 0.006, 0.003); });
   // carteles
   const P = POSTERS[layout]; for (let i = 0; i < 3; i++) { const w = i ? 0.44 : 0.62, g = gap(w + 0.12, 1.35, 1.4 + w * 1.4); if (g) poster(R, i + k, P[i], w, g.x, 1.4, g.z, g.q, layout === 'bar' || layout === 'libros' || i === 0); }
+  const ck = gap(0.42, 2.12, 2.5, D - 3.4) ?? gap(0.42, 2.12, 2.5); if (ck) R.at(ck.x, ck.z, ck.q, () => R.stamp(f.get('reloj'), 0, 2.3, 0.004, 0, 1.05));
   // rincones: planta, papelera y cajas de reparto
   const spot = (w: number, z0 = 0.5) => { for (const s of doorX > 0 ? [-1, 1] : [1, -1]) for (const z of [z0, D - 0.45, 1.6, 3.2, 4.6]) { const a = s * (x - w / 2 - 0.05); if (Math.abs(a - doorX) > 1.1 && !hit(a - w / 2, z - w / 2, a + w / 2, z + w / 2, 0, 1)) { R.solid(a - w / 2, z - w / 2, a + w / 2, z + w / 2, 0.7); boxes.push(R.boxes[R.boxes.length - 1]); return { x: a, z }; } } return null; };
   if (layout !== 'flores') { const p = spot(0.46); if (p) { R.cyl('pintura', [0xb7b0a4, 0x2c2e30, 0xa3563a][k % 3], 0.21, 0.16, 0.36, p.x, 0, p.z, 28); R.add(f.get('planta'), p.x, 0.18, p.z, r.range(0, 6), 1.05); } }
+  if (layout !== 'bar') { const c = spot(0.56, D - 0.5); if (c) { R.stamp(f.get('carton'), c.x, 0.01, c.z, r.pick([0.1, 1.5, 1.7]), 1); R.stamp(f.get('carton'), c.x + 0.02, 0.35, c.z, r.pick([0.3, 1.3, 3]), 0.82); } }
   const b = spot(0.34, 0.45); if (b) { R.cyl('metal', 0x8e9396, 0.13, 0.12, 0.46, b.x, 0, b.z, 24); R.geo('pintura', new THREE.TorusGeometry(0.13, 0.012, 8, 24).rotateX(L).translate(b.x, 0.46, b.z), 0x1b1c1e); R.geo('negro', new THREE.CircleGeometry(0.12, 20).rotateX(-L).translate(b.x, 0.43, b.z)); }
 }
 /** Lo que se acumula en cualquier mostrador. `x0` y `x1` marcan el tramo libre de la encimera. */
-export function clutter(R: Room, h: number, x: number, kind: Layout) {
+export function clutter(R: Room, h: number, x: number, kind: Layout, f: Furniture) {
   const r = R.rng; R.at(x, 0, 0, () => {
     // datáfono, bote de bolis, tarjetas y bandeja de cambio
     R.geo('pintura', bevelBox(0.075, 0.03, 0.155, 0.01).rotateX(0.18).translate(0, h + 0.03, 0.14), 0x1b1d20); R.geo('luz', new THREE.PlaneGeometry(0.055, 0.045).rotateX(-L + 0.18).translate(0, h + 0.056, 0.1)); for (let i = 0; i < 9; i++) R.geo('pintura', new THREE.BoxGeometry(0.013, 0.004, 0.011).rotateX(0.18).translate(-0.018 + (i % 3) * 0.018, h + 0.044 - Math.floor(i / 3) * 0.003, 0.145 + Math.floor(i / 3) * 0.017), 0xb9bdc0);
     R.cyl('metal', 0x3a3d40, 0.036, 0.034, 0.1, 0.2, h, -0.12, 18); for (let i = 0; i < 5; i++) R.geo('pintura', new THREE.CylinderGeometry(0.004, 0.004, 0.15, 6).rotateZ(r.range(-0.25, 0.25)).rotateX(r.range(-0.2, 0.2)).translate(0.2, h + 0.1, -0.12), r.pick([0x1f3f8a, 0x8a1f1f, 0x222222, 0xd8a21c]));
     R.box('cristal', 0, 0.1, 0.07, 0.05, -0.16, h, 0.14, 0.003); for (let i = 0; i < 6; i++) R.geo('pintura', new THREE.BoxGeometry(0.086, 0.05, 0.001).translate(-0.16, h + 0.03, 0.125 + i * 0.004), 0xf4f0e4); R.cyl('metal', 0xb9bec1, 0.07, 0.06, 0.012, 0.34, h, 0.1, 24);
+    if (kind !== 'comida') R.stamp(f.get('maceta'), -0.72, h, -0.1, r.range(0, 6), 0.75);
     // montón de bolsas de papel
     if (kind !== 'bar') { for (let i = 0; i < 7; i++) R.geo('pintura', new THREE.BoxGeometry(0.26, 0.004, 0.32).rotateY(r.range(-0.04, 0.04)).translate(-0.42, h + 0.003 + i * 0.0045, 0), [0xc7a476, 0xbf9a6a][i % 2]); }
     else { R.box('metal', 0xaeb3b6, 0.11, 0.13, 0.11, -0.4, h, 0.08, 0.008); R.geo('pintura', new THREE.BoxGeometry(0.09, 0.03, 0.09).translate(-0.4, h + 0.135, 0.08), 0xfbfaf5); }

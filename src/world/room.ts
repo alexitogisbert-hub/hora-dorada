@@ -10,12 +10,21 @@ import * as Tex from './textures';
 
 type G = THREE.BufferGeometry;
 export type MatName = 'pared' | 'suelo' | 'madera' | 'pintura' | 'metal' | 'tela' | 'piedra' | 'azulejo' | 'cristal' | 'luz' | 'negro' | 'envase' | 'vidrio' | 'fresco' | 'lomo' | 'precio';
-export type Floor = 'cemento' | 'laminado' | 'parque' | 'espiga' | 'baldosa' | 'damero' | 'hidraulico';
+export type Floor = 'cemento' | 'laminado' | 'parque' | 'espiga' | 'baldosa' | 'damero' | 'hidraulico' | 'terrazo';
 
 let packTex: THREE.Texture | undefined, spineTex: THREE.Texture | undefined, priceTex: THREE.Texture | undefined;
 const maps = new Map<string, Tex.Pbr>();
 export const cached = (k: string, f: () => Tex.Pbr) => { let m = maps.get(k); if (!m) maps.set(k, (m = f())); return m; };
+/** Materiales fotoescaneados (Poly Haven, CC0): clave del material → archivo y metros que abarca. */
+const SCANS: Record<string, [string, number]> = { 's-espiga': ['espiga', 3.4], 's-parque': ['parque', 1.7], 's-laminado': ['laminado', 1.7], 's-damero': ['damero', 2.4], 's-cemento': ['cemento', 3], 's-terrazo': ['terrazo', 2], ladrillofalse: ['ladrillo', 1.4], ladrillotrue: ['ladrillo_blanco', 1.8], veta: ['madera', 1.2], yeso: ['yeso', 2] };
+const size = new WeakMap<Tex.Pbr, number>();
+/** Los descarga una vez. Si alguno falla, se usa la versión dibujada por el juego. */
+export async function loadScans(base: string) {
+  const L = new THREE.TextureLoader(), get = async (f: string, srgb: boolean) => { const t = await L.loadAsync(`${base}${f}.webp`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  await Promise.all(Object.entries(SCANS).map(async ([k, [f, m]]) => { if (maps.has(k)) return; try { const [map, normalMap, orm] = await Promise.all([get(f + '_c', true), get(f + '_n', false), get(f + '_r', false)]), p = { map, normalMap, orm }; size.set(p, m); maps.set(k, p); } catch { /* queda la dibujada */ } }));
+}
 export const std = (m: Tex.Pbr | null, metres: number, o: THREE.MeshStandardMaterialParameters = {}) => {
+  metres = (m && size.get(m)) || metres;
   const set = (t: THREE.Texture) => { const q = t.clone(); q.repeat.set(1 / metres, 1 / metres); q.needsUpdate = true; return q; };
   return new THREE.MeshStandardMaterial({ ...(m ? { map: set(m.map), normalMap: set(m.normalMap), roughnessMap: set(m.orm), aoMap: null } : {}), roughness: 1, metalness: 0, ...o });
 };
@@ -102,6 +111,7 @@ function prices(): THREE.Texture { const [c, x] = Tex.canvas(1024, 40), r = make
 const FLOORS: Record<Floor, [() => Tex.Pbr, number]> = {
   cemento: [screed, 5.2], laminado: [() => wood(1024, 8, 2, [176, 142, 104], 0.09, 21, 128), 1.6], parque: [() => wood(1024, 10, 2, [128, 92, 62], 0.13, 22, 104), 1.8], espiga: [() => herring(1024), 1.3],
   baldosa: [() => tiles(512, 4, () => [206, 198, 184], 70), 1.4], damero: [() => tiles(512, 4, (i, j) => ((i + j) % 2 ? [38, 36, 35] : [216, 208, 192]), 60), 1.4],
+  terrazo: [() => { const a = Tex.tileNoise(512, 90, 2, 9); return tiles(512, 3, (_i, _j, u, v) => { const q = 196 + (a[(Math.floor(v * 170) % 512) * 512 + (Math.floor(u * 170) % 512)] - 0.5) * 90; return [q, q, q * 0.98]; }, 60); }, 1.2],
   hidraulico: [() => tiles(512, 2, (_i, _j, u, v) => { const x = Math.abs(u - 0.5) * 2, y = Math.abs(v - 0.5) * 2, r = Math.hypot(x, y), s = x + y; return r < 0.34 ? [152, 62, 44] : s < 0.82 ? [222, 208, 180] : Math.abs(s - 1) < 0.17 ? [58, 78, 92] : r > 1.12 ? [152, 62, 44] : [206, 176, 122]; }, 88), 0.8],
 };
 
@@ -119,6 +129,7 @@ export class Room {
   readonly pad = { izq: 0, der: 0 };
   /** Con etiquetas de precio en las baldas. */
   tags = false;
+  private minor = new Set<THREE.Material>();
   private extra = new Map<string, THREE.Material>();
   private lists = new Map<THREE.Material, G[]>();
   private M = new THREE.Matrix4();
@@ -151,6 +162,12 @@ export class Room {
     this.boxes.push({ x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z), y0, y1: y0 + h, kind: 'wall' }); return this;
   }
   spot(x: number, z: number, r: number, label: string, act: string) { const p = new THREE.Vector3(x, 0, z).applyMatrix4(this.M); this.spots.push({ x: p.x, z: p.z, r, label, act }); return this; }
+  /** Funde un modelo con lo demás de su mismo material: sirve para repetirlo muchas veces sin coste de dibujo. `small`: género menudo, algo ladeado y sin sombra propia. */
+  stamp(o: THREE.Object3D, x: number, y: number, z: number, ry = 0, s: number | [number, number, number] = 1, small = false) {
+    const M = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(small ? this.rng.range(-0.4, 0.4) : 0, ry, 0, 'YXZ')), typeof s === 'number' ? new THREE.Vector3(s, s, s) : new THREE.Vector3(...s)); o.updateMatrixWorld(true);
+    o.traverse((q) => { const m = q as THREE.Mesh; if (!m.isMesh) return; const g = new THREE.BufferGeometry(), src = m.geometry; for (const k of ['position', 'normal', 'uv']) { const a = src.attributes[k], f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) f[i * a.itemSize + c] = a.getComponent(i, c); g.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize)); } if (src.index) g.setIndex(src.index); if (small) this.minor.add(m.material as THREE.Material); this.geo(m.material as THREE.Material, g.applyMatrix4(m.matrixWorld).applyMatrix4(M)); });
+    return this;
+  }
   add(o: THREE.Object3D, x: number, y: number, z: number, ry = 0, s = 1) {
     const g = new THREE.Group(); g.add(o); g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(s); g.updateMatrix(); g.matrix.premultiply(this.M); g.matrix.decompose(g.position, g.quaternion, g.scale);
     g.traverse((q) => { const m = q as THREE.Mesh; if (m.isMesh) { m.castShadow = m.receiveShadow = true; } }); this.group.add(g); return g;
@@ -257,7 +274,7 @@ export class Room {
   private get flat(): THREE.Material[] { const m = this.mats; return [m.luz, m.suelo, m.fresco, m.lomo, m.precio, m.envase]; }
   finish(): this {
     this.contact();
-    for (const [mat, l] of this.lists) { const m = new THREE.Mesh(merged(l), mat), see = (mat as THREE.Material).transparent; m.castShadow = !see && !this.flat.includes(mat); m.receiveShadow = !see; this.group.add(m); }
+    for (const [mat, l] of this.lists) { const m = new THREE.Mesh(merged(l), mat), see = (mat as THREE.Material).transparent; m.castShadow = !see && !this.flat.includes(mat) && !this.minor.has(mat); m.receiveShadow = !see; this.group.add(m); }
     this.lists.clear(); return this;
   }
 }

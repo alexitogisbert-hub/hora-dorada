@@ -39,6 +39,8 @@ Cambios en todos: menos polígonos, texturas más pequeñas y sin algunas extens
 | `zapatilla` | MaterialsVariantsShoe | Shopify | CC BY 4.0 |
 | `silla`, `flores`, `camara`, `radio` | SheenChair, GlassVaseFlowers, AntiqueCamera, BoomBox | Véase la página de cada modelo | CC0 1.0 |
 
+El resto de `muebles/` (`silla_comedor`, `mesa_redonda`, `cruasan`, `manzana`, `limon`, `granada`, `aguacate`, `boniato`, `cebolla`, `vinos`, `cesta`, `tarta1`, `tarta2`, `maceta`, `lampara`, `reloj`, `carton`, `butaca`, `espejo`, `microondas`, `jarron` y `platanos`) y los materiales de `public/texturas` son de Poly Haven, https://polyhaven.com, con licencia CC0 1.0. Están simplificados, con texturas más pequeñas y, en algún caso, con el color ajustado.
+
 CC BY 4.0: https://creativecommons.org/licenses/by/4.0/deed.es
 
 ## Tipografías (paquetes `@fontsource`)

@@ -188,6 +188,8 @@ export class Game {
   play() {
     this.audio.start(); this.audio.suspend(false);
     const first = this.state === 'title';
+    // los interiores se descargan ya con la partida en marcha, para no esperar en la primera puerta
+    if (first) setTimeout(() => void this.indoor.furniture.load().catch(() => {}), 5000);
     this.hud.close(); this.hud.show(true);
     this.input.enabled = true; this.input.clear(); this.input.lock();
     if (this.state !== 'pause') this.rig.cut();
