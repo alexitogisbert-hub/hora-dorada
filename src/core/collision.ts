@@ -1,0 +1,169 @@
+/**
+ * Colisiones estáticas: cajas alineadas a los ejes dentro de una rejilla espacial.
+ * El coche las resuelve como OBB contra caja en 2D; el peatón, como cilindro con altura.
+ */
+
+export type ColliderKind = 'wall' | 'pole' | 'fence' | 'step';
+
+export interface Box {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  y0: number;
+  y1: number;
+  kind: ColliderKind;
+}
+
+export interface Obb {
+  x: number;
+  z: number;
+  heading: number;
+  halfL: number;
+  halfW: number;
+}
+
+export interface Contact {
+  /** Normal de separación (empuja a A fuera de B). */
+  nx: number;
+  nz: number;
+  depth: number;
+  /** Punto de contacto aproximado. */
+  px: number;
+  pz: number;
+}
+
+const CELL = 16;
+
+export class ColliderGrid {
+  private cells = new Map<number, number[]>();
+  private stamp: Uint32Array;
+  private tick = 1;
+
+  constructor(public readonly boxes: Box[]) {
+    this.stamp = new Uint32Array(boxes.length);
+    boxes.forEach((b, i) => {
+      for (let cx = Math.floor(b.x0 / CELL); cx <= Math.floor(b.x1 / CELL); cx++)
+        for (let cz = Math.floor(b.z0 / CELL); cz <= Math.floor(b.z1 / CELL); cz++) {
+          const k = this.key(cx, cz);
+          const list = this.cells.get(k);
+          if (list) list.push(i);
+          else this.cells.set(k, [i]);
+        }
+    });
+  }
+
+  private key(cx: number, cz: number) {
+    return (cx + 2048) * 4096 + (cz + 2048);
+  }
+
+  /** Recorre, sin repetir, las cajas que tocan el rectángulo dado. */
+  query(x0: number, z0: number, x1: number, z1: number, out: Box[]): Box[] {
+    out.length = 0;
+    const t = ++this.tick;
+    for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++)
+      for (let cz = Math.floor(z0 / CELL); cz <= Math.floor(z1 / CELL); cz++) {
+        const list = this.cells.get(this.key(cx, cz));
+        if (!list) continue;
+        for (const i of list) {
+          if (this.stamp[i] === t) continue;
+          this.stamp[i] = t;
+          const b = this.boxes[i];
+          if (b.x1 >= x0 && b.x0 <= x1 && b.z1 >= z0 && b.z0 <= z1) out.push(b);
+        }
+      }
+    return out;
+  }
+
+  /** Distancia libre a lo largo de un segmento corto (para la cámara). Devuelve 0..1. */
+  sweep(ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number): number {
+    const list = this.query(Math.min(ax, bx) - pad, Math.min(az, bz) - pad, Math.max(ax, bx) + pad, Math.max(az, bz) + pad, sweepBuf);
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    let best = 1;
+    for (const b of list) {
+      if (b.x1 - b.x0 < 0.6 && b.z1 - b.z0 < 0.6) continue; // postes finos: no tapan la cámara
+      let t0 = 0, t1 = 1;
+      const slab = (o: number, d: number, lo: number, hi: number) => {
+        if (Math.abs(d) < 1e-7) {
+          if (o < lo || o > hi) t0 = 2;
+          return;
+        }
+        let a = (lo - o) / d, c = (hi - o) / d;
+        if (a > c) [a, c] = [c, a];
+        if (a > t0) t0 = a;
+        if (c < t1) t1 = c;
+      };
+      slab(ax, dx, b.x0 - pad, b.x1 + pad);
+      slab(ay, dy, b.y0 - pad, b.y1 + pad);
+      slab(az, dz, b.z0 - pad, b.z1 + pad);
+      if (t0 <= t1 && t0 < best) best = Math.max(0, t0);
+    }
+    return best;
+  }
+}
+const sweepBuf: Box[] = [];
+
+const cornersA = new Float64Array(8);
+const cornersB = new Float64Array(8);
+
+function corners(o: Obb, out: Float64Array) {
+  const s = Math.sin(o.heading), c = Math.cos(o.heading);
+  // adelante = (s, c); izquierda = (c, -s)
+  const fx = s * o.halfL, fz = c * o.halfL, lx = c * o.halfW, lz = -s * o.halfW;
+  out[0] = o.x + fx + lx; out[1] = o.z + fz + lz;
+  out[2] = o.x + fx - lx; out[3] = o.z + fz - lz;
+  out[4] = o.x - fx - lx; out[5] = o.z - fz - lz;
+  out[6] = o.x - fx + lx; out[7] = o.z - fz + lz;
+}
+
+function inside(px: number, pz: number, o: Obb, eps: number) {
+  const s = Math.sin(o.heading), c = Math.cos(o.heading);
+  const dx = px - o.x, dz = pz - o.z;
+  return Math.abs(dx * s + dz * c) <= o.halfL + eps && Math.abs(dx * c - dz * s) <= o.halfW + eps;
+}
+
+/** Test SAT entre dos cajas orientadas. Devuelve el contacto de mínima penetración o null. */
+export function obbContact(a: Obb, b: Obb, out: Contact): Contact | null {
+  const dx = a.x - b.x, dz = a.z - b.z;
+  const r = Math.hypot(a.halfL, a.halfW) + Math.hypot(b.halfL, b.halfW);
+  if (dx * dx + dz * dz > r * r) return null;
+  corners(a, cornersA);
+  corners(b, cornersB);
+  let depth = Infinity, nx = 0, nz = 0;
+  for (let k = 0; k < 4; k++) {
+    const h = k < 2 ? a.heading : b.heading;
+    const ax = k % 2 ? Math.cos(h) : Math.sin(h);
+    const az = k % 2 ? -Math.sin(h) : Math.cos(h);
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (let i = 0; i < 8; i += 2) {
+      const pa = cornersA[i] * ax + cornersA[i + 1] * az;
+      const pb = cornersB[i] * ax + cornersB[i + 1] * az;
+      if (pa < a0) a0 = pa;
+      if (pa > a1) a1 = pa;
+      if (pb < b0) b0 = pb;
+      if (pb > b1) b1 = pb;
+    }
+    const d1 = b1 - a0; // empujar A en +eje
+    const d2 = a1 - b0; // empujar A en -eje
+    if (d1 <= 0 || d2 <= 0) return null;
+    if (d1 < depth) { depth = d1; nx = ax; nz = az; }
+    if (d2 < depth) { depth = d2; nx = -ax; nz = -az; }
+  }
+  let px = 0, pz = 0, n = 0;
+  for (let i = 0; i < 8; i += 2) {
+    if (inside(cornersA[i], cornersA[i + 1], b, 0.02)) { px += cornersA[i]; pz += cornersA[i + 1]; n++; }
+    if (inside(cornersB[i], cornersB[i + 1], a, 0.02)) { px += cornersB[i]; pz += cornersB[i + 1]; n++; }
+  }
+  if (n) { px /= n; pz /= n; } else { px = a.x - nx * a.halfW; pz = a.z - nz * a.halfW; }
+  out.nx = nx; out.nz = nz; out.depth = depth; out.px = px; out.pz = pz;
+  return out;
+}
+
+export function boxToObb(b: Box, out: Obb): Obb {
+  out.x = (b.x0 + b.x1) / 2;
+  out.z = (b.z0 + b.z1) / 2;
+  out.heading = 0;
+  out.halfL = (b.z1 - b.z0) / 2;
+  out.halfW = (b.x1 - b.x0) / 2;
+  return out;
+}

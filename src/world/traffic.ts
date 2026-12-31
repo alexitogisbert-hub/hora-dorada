@@ -1,0 +1,345 @@
+/** Tráfico y coches aparcados: circulación por carril, semáforos, distancia de seguridad y choques. */
+import * as THREE from 'three';
+import { obbContact, type ColliderGrid, type Contact, type Obb } from '../core/collision';
+import { clamp, damp, makeRng, wrapAngle } from '../core/util';
+import { collideBodies, collideStatic, type Body, type Hit } from '../entities/carPhysics';
+import { buildTrafficModels, driverGeometry, plateAtlas, SPORT_WHEEL, type TrafficModel } from '../entities/carModel';
+import { U, patch } from '../render/materials';
+import { laneOffset, type CityPlan, type Road } from './plan';
+
+type Axis = 'x' | 'z';
+interface Lane { axis: Axis; road: number; dir: 1 | -1; lane: number; next: number }
+interface Turn { x0: number; z0: number; x1: number; z1: number; x2: number; z2: number; t: number; len: number; to: Lane }
+
+export interface Vehicle extends Body {
+  type: number;
+  color: THREE.Color;
+  mode: 'parked' | 'drive' | 'loose';
+  npc: boolean;
+  y: number;
+  speed: number;
+  cruise: number;
+  lane: Lane;
+  plan: 'straight' | 'left' | 'right';
+  turn: Turn | null;
+  braking: boolean;
+  wait: number;
+  still: number;
+  near: boolean;
+  cool: number;
+  /** Giro acumulado de las ruedas y última posición dibujada. */
+  roll?: number; px?: number; pz?: number;
+}
+
+export const CYCLE = 24;
+/** 0 rojo, 1 ámbar, 2 verde. */
+export function signal(time: number, i: number, j: number, axis: Axis): 0 | 1 | 2 {
+  const t = (time + ((i * 5 + j * 7) % 4) * 6 + (axis === 'x' ? 0 : CYCLE / 2)) % CYCLE;
+  return t < 9 ? 2 : t < 11 ? 1 : 0;
+}
+
+const COLORS = [0xe8e8e4, 0xc3c7ca, 0x8d9398, 0x3a3d42, 0x131417, 0x0f1012, 0x1f3658, 0x2f5a86, 0x6e1518, 0x8f8672, 0x2d4038, 0xb8a27a, 0xf2f2ee, 0x55201a];
+const NPCS = 38;
+const FAR = 235;
+const MAX = 190;
+/** Coches con ruedas detalladas a la vez y distancia a la que se cambian por las sencillas. */
+const NEAR_CARS = 40, NEAR = 38, LOD = 45;
+
+export class Traffic {
+  readonly cars: Vehicle[] = [];
+  time = 0;
+  /** Avisos para el juego. */
+  onHorn: ((d: number) => void) | null = null;
+  private rng = makeRng(4242);
+  private models: TrafficModel[];
+  private meshes: Record<'paint' | 'trim' | 'glass' | 'head' | 'tail' | 'wheels' | 'plates', THREE.InstancedMesh>[] = [];
+  private wheel: THREE.InstancedMesh; private driver: THREE.InstancedMesh;
+  private pools: THREE.InstancedMesh;
+  private sig = '';
+
+  constructor(private plan: CityPlan, private grid: ColliderGrid, private ground: (x: number, z: number) => number, scene: THREE.Object3D, wheel: THREE.BufferGeometry, private setSignals: (p: (i: number, j: number, a: Axis) => 0 | 1 | 2) => void) {
+    this.models = [...buildTrafficModels(), ...buildTrafficModels(true)]; // las cuatro últimas, para lejos
+    const paint = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.35, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.04, side: THREE.DoubleSide });
+    paint.userData.dirt = 0.4; patch(paint, 'paint'); // el tráfico va más sucio que el deportivo
+    const trim = patch(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'trim');
+    const glass = patch(new THREE.MeshPhysicalMaterial({ color: 0x0a1012, metalness: 0.05, roughness: 0.03, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+    const glow = () => patch(new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+    const mk = (g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, max = MAX) => {
+      const q = new THREE.InstancedMesh(g, mat, max);
+      q.frustumCulled = false; q.castShadow = cast; q.receiveShadow = cast; q.count = 0;
+      q.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(q); return q;
+    };
+    const plate = patch(new THREE.MeshStandardMaterial({ map: plateAtlas(), roughness: 0.45 }), 'plate');
+    for (const m of this.models) {
+      const set = { paint: mk(m.paint, paint, true), trim: mk(m.trim, trim, false), glass: mk(m.glass, glass, false), head: mk(m.head, glow(), false), tail: mk(m.tail, glow(), false), wheels: mk(m.wheels, trim, true), plates: mk(m.plates, plate, false) };
+      set.trim.receiveShadow = true; set.glass.renderOrder = 1;
+      for (const q of [set.paint, set.head, set.tail, set.plates]) q.setColorAt(0, new THREE.Color(1, 1, 1));
+      this.meshes.push(set);
+    }
+    this.wheel = mk(wheel, patch(new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x85888c, side: THREE.DoubleSide }), 'trim'), true, NEAR_CARS * 4); this.driver = mk(driverGeometry(), patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 })), false, NPCS);
+    // charco de luz delante de cada coche en marcha
+    const pm = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uNight: U.uNight }, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
+      vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position,1.0); }',
+      fragmentShader: 'uniform float uNight; varying vec2 v; void main(){ float x = abs(v.x-.5)*2.; float w = mix(.32,.95,v.y); float a = smoothstep(w,w*.3,x)*pow(1.-v.y,1.6)*smoothstep(0.,.08,v.y); gl_FragColor = vec4(vec3(1.,.9,.72)*a*.34*uNight,1.); }',
+    });
+    this.pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(7, 15).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0.03, 9.6), pm, NPCS);
+    this.pools.frustumCulled = false; this.pools.renderOrder = 2; this.pools.count = 0;
+    scene.add(this.pools);
+
+    for (const s of plan.parked) this.cars.push(this.make(s.x, s.z, s.heading, false));
+    for (let i = 0; i < NPCS; i++) {
+      const v = this.make(0, 0, 0, true);
+      this.cars.push(v);
+      for (let k = 0; k < 40 && !this.spawn(v, null); k++);
+    }
+  }
+
+  private make(x: number, z: number, heading: number, npc: boolean): Vehicle {
+    const type = this.rng.pick([0, 0, 0, 1, 1, 1, 2, 2, 3]), m = this.models[type];
+    return {
+      x, z, heading, vx: 0, vz: 0, w: 0, y: 0, halfL: m.halfL, halfW: m.halfW, mass: m.mass, inertia: m.mass * 1.75, type,
+      color: new THREE.Color(this.rng.pick(COLORS)), mode: npc ? 'drive' : 'parked', npc, speed: 0, cruise: this.rng.range(9, 13.5),
+      lane: { axis: 'x', road: 0, dir: 1, lane: 0, next: 0 }, plan: 'straight', turn: null, braking: false, wait: 0, still: 0, near: false, cool: 0,
+    };
+  }
+
+  // eje de circulación -> carreteras transversales (donde están los cruces)
+  private along(a: Axis): Road[] { return a === 'x' ? this.plan.roadsZ : this.plan.roadsX; }
+  private cross(a: Axis): Road[] { return a === 'x' ? this.plan.roadsX : this.plan.roadsZ; }
+  private lateral(l: Lane) { const c = this.along(l.axis)[l.road].c, o = laneOffset(l.lane); return l.axis === 'x' ? c + l.dir * o : c - l.dir * o; }
+
+  private spawn(v: Vehicle, avoid: { x: number; z: number; fx: number; fz: number } | null): boolean {
+    const r = this.rng, axis: Axis = r.chance(0.5) ? 'x' : 'z', road = r.int(0, 8), dir = r.chance(0.5) ? 1 : -1, seg = r.int(0, 7);
+    const X = this.cross(axis), a = X[seg].c + X[seg].w / 2 + 12, b = X[seg + 1].c - X[seg + 1].w / 2 - 14, p = r.range(a, b);
+    const lane: Lane = { axis, road, dir, lane: r.int(0, this.along(axis)[road].lanes - 1), next: dir > 0 ? seg + 1 : seg };
+    const q = this.lateral(lane), x = axis === 'x' ? p : q, z = axis === 'x' ? q : p;
+    if (avoid) {
+      const dx = x - avoid.x, dz = z - avoid.z, d = Math.hypot(dx, dz);
+      if (d < 95 || d > 225) return false;
+      if ((dx * avoid.fx + dz * avoid.fz) / d > 0.35 && d < 190) return false; // no aparecer a la vista
+    }
+    for (const o of this.cars) if (o !== v && o.mode !== 'parked' && (o.x - x) ** 2 + (o.z - z) ** 2 < 220) return false;
+    Object.assign(v, { x, z, y: 0, lane, mode: 'drive', turn: null, vx: 0, vz: 0, w: 0, wait: 0, still: 0, near: false, cool: 0, speed: v.cruise * 0.7 });
+    v.heading = axis === 'x' ? (dir * Math.PI) / 2 : dir > 0 ? 0 : Math.PI;
+    this.choose(v);
+    return true;
+  }
+
+  /** Destino de cada maniobra en el próximo cruce, o null si esa calle no existe. */
+  private option(l: Lane, plan: Vehicle['plan']): Lane | null {
+    if (plan === 'straight') { const n = l.next + l.dir; return n < 0 || n > 8 ? null : { ...l, next: n }; }
+    const axis: Axis = l.axis === 'x' ? 'z' : 'x';
+    // hacia +x, la derecha es +z; hacia +z, la derecha es -x
+    const right = l.axis === 'x' ? l.dir : -l.dir, dir = (plan === 'right' ? right : -right) as 1 | -1, next = l.road + dir;
+    if (next < 0 || next > 8) return null;
+    const lanes = this.along(axis)[l.next].lanes;
+    return { axis, road: l.next, dir, lane: plan === 'right' ? lanes - 1 : 0, next };
+  }
+  private choose(v: Vehicle) {
+    const lanes = this.along(v.lane.axis)[v.lane.road].lanes;
+    const ok = (['straight', 'left', 'right'] as const).filter((p) => this.option(v.lane, p));
+    const fit = ok.filter((p) => p === 'straight' || lanes === 1 || (p === 'left' ? v.lane.lane === 0 : v.lane.lane === lanes - 1));
+    const list = fit.length ? fit : ok;
+    v.plan = list.includes('straight') && this.rng.chance(0.6) ? 'straight' : this.rng.pick(list);
+  }
+
+  update(dt: number, player: Obb & { speed: number }, person: { x: number; z: number } | null, view: { x: number; z: number; fx: number; fz: number }) {
+    this.time += dt;
+    let k = '';
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 4; j++) k += signal(this.time, i, j, 'x') + '' + signal(this.time, i, j, 'z');
+    if (k !== this.sig) { this.sig = k; this.setSignals((i, j, a) => signal(this.time, i, j, a)); }
+    for (const v of this.cars) {
+      v.cool = Math.max(0, v.cool - dt);
+      if (v.mode === 'drive') this.drive(v, dt, player, person);
+      else if (v.mode === 'loose') this.slide(v, dt);
+      else if (v.npc) v.still += dt;
+      if (v.npc) {
+        const d = Math.hypot(v.x - view.x, v.z - view.z);
+        const lost = d > FAR || (d > 90 && (v.wait > 16 || (v.mode !== 'drive' && v.still > 10)) && ((v.x - view.x) * view.fx + (v.z - view.z) * view.fz) / d < 0.3);
+        if (lost) this.spawn(v, view);
+      }
+    }
+  }
+
+  private drive(v: Vehicle, dt: number, player: Obb & { speed: number }, person: { x: number; z: number } | null) {
+    const l = v.lane, s = Math.sin(v.heading), c = Math.cos(v.heading);
+    let target = v.cruise;
+    // obstáculo delante
+    const range = v.turn ? 8 : 9 + v.speed * 1.5;
+    let gap = Infinity, blockedByPlayer = false;
+    const look = (o: { x: number; z: number }, half: number, isPlayer: boolean) => {
+      const dx = o.x - v.x, dz = o.z - v.z, f = dx * s + dz * c;
+      if (f < 0.5 || f > range + half + v.halfL) return;
+      if (Math.abs(dx * c - dz * s) > (v.turn ? 1.5 : 1.75)) return;
+      const g = f - half - v.halfL;
+      if (g < gap) { gap = g; blockedByPlayer = isPlayer; }
+    };
+    look(player, 2.3, true);
+    if (person) look(person, 0.6, true);
+    for (const o of this.cars) if (o !== v && (o.mode !== 'parked' || o.npc)) look(o, o.halfL, false);
+    if (gap < range) target = Math.min(target, Math.max(0, (gap - 2.2) * 0.85));
+
+    if (v.turn) {
+      target = Math.min(target, 6.5);
+      this.accelerate(v, target, dt);
+      const t = v.turn;
+      t.t = Math.min(1, t.t + (v.speed * dt) / t.len);
+      const u = 1 - t.t, a = u * u, b = 2 * u * t.t, d = t.t * t.t;
+      v.x = a * t.x0 + b * t.x1 + d * t.x2; v.z = a * t.z0 + b * t.z1 + d * t.z2;
+      const tx = u * (t.x1 - t.x0) + t.t * (t.x2 - t.x1), tz = u * (t.z1 - t.z0) + t.t * (t.z2 - t.z1);
+      v.heading = Math.atan2(tx, tz);
+      if (t.t >= 1) { v.lane = t.to; v.turn = null; this.choose(v); }
+      return;
+    }
+
+    const X = this.cross(l.axis)[l.next], p = l.axis === 'x' ? v.x : v.z;
+    const edge = l.dir * (X.c - p) - X.w / 2; // distancia al borde del cruce
+    const stop = edge - 5.4 - v.halfL;
+    const [i, j] = l.axis === 'x' ? [l.next, l.road] : [l.road, l.next];
+    const corner = (i === 0 || i === 8) && (j === 0 || j === 8);
+    if (!corner && stop > -1.2 && stop < 45) {
+      const sg = signal(this.time, i, j, l.axis);
+      if (sg === 0 || (sg === 1 && stop > (v.speed * v.speed) / 9)) target = Math.min(target, stop < 0.6 ? 0 : Math.sqrt(2 * 3.4 * stop));
+    }
+    if (v.plan !== 'straight') {
+      if (edge < 18) target = Math.min(target, 6.5 + Math.max(0, edge) * 0.25);
+      // giro a la izquierda: ceder a quien viene de frente
+      if (v.plan === 'left' && edge < 1.5 && edge > -0.5 && v.wait < 6) for (const o of this.cars) {
+        if (o.mode !== 'drive' || o.lane.axis !== l.axis || o.lane.road !== l.road || o.lane.dir === l.dir || o.turn) continue;
+        const op = l.axis === 'x' ? o.x : o.z, ahead = l.dir * (op - X.c);
+        if (ahead > -X.w / 2 && ahead < 22 && o.speed > 2) { target = 0; break; }
+      }
+    }
+    this.accelerate(v, target, dt);
+    v.wait = v.speed < 0.4 ? v.wait + dt : 0;
+    if (blockedByPlayer && v.speed < 0.5 && v.wait > 2.5 && v.wait % 5 < dt) this.onHorn?.(Math.hypot(v.x - player.x, v.z - player.z));
+
+    const np = p + l.dir * v.speed * dt, q = this.lateral(l), cur = l.axis === 'x' ? v.z : v.x, lat = damp(cur, q, 1.6, dt);
+    if (l.axis === 'x') { v.x = np; v.z = lat; } else { v.z = np; v.x = lat; }
+    v.heading = l.axis === 'x' ? (l.dir * Math.PI) / 2 : l.dir > 0 ? 0 : Math.PI;
+    if (Math.abs(q - cur) > 0.02) v.heading += clamp(((q - cur) * (l.axis === 'x' ? -l.dir : l.dir)) * 0.12, -0.2, 0.2) * Math.min(1, v.speed / 5);
+    v.vx = Math.sin(v.heading) * v.speed; v.vz = Math.cos(v.heading) * v.speed;
+    v.y = 0;
+
+    if (edge - l.dir * (np - p) <= 0 && v.plan !== 'straight') {
+      const to = this.option(l, v.plan)!, tq = this.lateral(to), E = this.along(l.axis)[l.road];
+      const out = E.c + to.dir * (E.w / 2);
+      const [x0, z0] = [v.x, v.z], [x1, z1] = l.axis === 'x' ? [tq, v.z] : [v.x, tq], [x2, z2] = to.axis === 'x' ? [out, tq] : [tq, out];
+      const len = (Math.hypot(x1 - x0, z1 - z0) + Math.hypot(x2 - x1, z2 - z1) + Math.hypot(x2 - x0, z2 - z0)) / 2;
+      v.turn = { x0, z0, x1, z1, x2, z2, t: 0, len: Math.max(len, 2), to };
+    } else if (v.plan === 'straight' && l.dir * (np - X.c) > 0) { v.lane = this.option(l, 'straight')!; this.choose(v); }
+  }
+
+  private accelerate(v: Vehicle, target: number, dt: number) {
+    const a = target > v.speed ? 2.6 : target < v.speed - 4 ? 9 : 5;
+    v.braking = target < v.speed - 0.35 || v.speed < 0.3;
+    v.speed += clamp(target - v.speed, -a * dt, a * dt);
+    if (v.speed < 0.02 && target < 0.05) v.speed = 0;
+  }
+
+  /** Coche golpeado: patina hasta pararse. */
+  private slide(v: Vehicle, dt: number) {
+    const s = Math.sin(v.heading), c = Math.cos(v.heading);
+    let f = v.vx * s + v.vz * c, l = v.vx * c - v.vz * s;
+    const br = (x: number, a: number) => Math.sign(x) * Math.max(0, Math.abs(x) - a * dt);
+    f = br(f, 4.5); l = br(l, 9); v.w = br(v.w, 3.2) * Math.exp(-0.8 * dt);
+    v.vx = f * s + l * c; v.vz = f * c - l * s;
+    v.x += v.vx * dt; v.z += v.vz * dt; v.heading = wrapAngle(v.heading + v.w * dt);
+    collideStatic(v, this.grid);
+    v.y = damp(v.y, this.ground(v.x, v.z), 14, dt);
+    v.speed = Math.hypot(v.vx, v.vz); v.braking = true;
+    if (v.speed > 1) for (const o of this.cars) if (o !== v && Math.abs(o.x - v.x) < 6 && Math.abs(o.z - v.z) < 6 && collideBodies(v, o) > 0.5) { o.mode = 'loose'; o.still = 0; }
+    if (v.speed < 0.15 && Math.abs(v.w) < 0.05) {
+      v.vx = v.vz = v.w = 0; v.still += dt;
+      if (v.still > 1.5) {
+        const lane = v.lane, h = lane.axis === 'x' ? (lane.dir * Math.PI) / 2 : lane.dir > 0 ? 0 : Math.PI, off = Math.abs((lane.axis === 'x' ? v.z : v.x) - this.lateral(lane));
+        const p = lane.axis === 'x' ? v.x : v.z, X = this.cross(lane.axis)[lane.next];
+        if (v.npc && !v.turn && off < 1.6 && Math.abs(wrapAngle(h - v.heading)) < 0.45 && lane.dir * (X.c - p) > X.w / 2 + 1) { v.mode = 'drive'; v.speed = 0; } // reanuda la marcha
+        else v.mode = 'parked';
+      }
+    } else v.still = 0;
+  }
+
+  /** Choque del coche del jugador contra cualquier vehículo cercano. */
+  collide(p: Body, onHit: (h: Hit, v: Vehicle) => void) {
+    for (const v of this.cars) {
+      if (Math.abs(v.x - p.x) > 6 || Math.abs(v.z - p.z) > 6) continue;
+      const imp = collideBodies(p, v, (h) => onHit(h, v));
+      if (imp > 0) { v.near = false; v.cool = 3; }
+      if (imp > 0.6 && v.mode !== 'loose') { v.mode = 'loose'; v.still = 0; }
+      if (v.mode !== 'loose' && imp > 0) { v.vx = v.vz = v.w = 0; }
+    }
+  }
+
+  /** Detecta adelantamientos por los pelos. */
+  nearMiss(p: Obb & { vx: number; vz: number }, cb: (v: Vehicle, moving: boolean) => void) {
+    big.x = p.x; big.z = p.z; big.heading = p.heading; big.halfL = p.halfL; big.halfW = p.halfW + 0.85;
+    for (const v of this.cars) {
+      if (Math.abs(v.x - p.x) > 7 || Math.abs(v.z - p.z) > 7) { v.near = false; continue; }
+      if (v.cool > 0 || v.mode === 'loose') continue;
+      const close = !!obbContact(big, v, ct), rel = Math.hypot(p.vx - v.vx, p.vz - v.vz);
+      if (close && rel > 14) v.near = true;
+      else if (!close && v.near) { v.near = false; v.cool = 3; if (rel > 12) cb(v, v.mode === 'drive' && v.speed > 1); }
+    }
+  }
+
+  /** Empuja al peatón fuera de los coches. Devuelve true si le toca uno en marcha. */
+  pushPerson(o: { x: number; z: number }, r: number, extra: Obb): boolean {
+    let hit = false;
+    const test = (b: Obb & { speed?: number }) => {
+      const dx = o.x - b.x, dz = o.z - b.z; if (dx * dx + dz * dz > 12) return;
+      const s = Math.sin(b.heading), c = Math.cos(b.heading), f = dx * s + dz * c, l = dx * c - dz * s;
+      const pf = b.halfL + r - Math.abs(f), pl = b.halfW + r - Math.abs(l);
+      if (pf <= 0 || pl <= 0) return;
+      if ((b.speed ?? 0) > 3) hit = true;
+      if (pl < pf) { const k = pl * (l < 0 ? -1 : 1); o.x += c * k; o.z -= s * k; } else { const k = pf * (f < 0 ? -1 : 1); o.x += s * k; o.z += c * k; }
+    };
+    for (const v of this.cars) test(v);
+    test(extra);
+    return hit;
+  }
+
+  /** Rellena las instancias con lo que está cerca y delante de la cámara. */
+  sync(cam: THREE.Camera, night: number) {
+    cam.getWorldDirection(dirV);
+    const n = this.meshes.map(() => 0), hd = 0.35 + night * 6.5;
+    let pools = 0, wheels = 0, drivers = 0; const far = this.meshes.map(() => 0);
+    const fl = Math.hypot(dirV.x, dirV.z) || 1, fx = dirV.x / fl, fz = dirV.z / fl;
+    for (const v of this.cars) {
+      const dx = v.x - cam.position.x, dz = v.z - cam.position.z, d2 = dx * dx + dz * dz;
+      if (d2 > 220 * 220) continue;
+      if (d2 > 55 * 55 && (dx * fx + dz * fz) < Math.sqrt(d2) * 0.45) continue;
+      const lod = v.type + (d2 > LOD * LOD ? this.models.length / 2 : 0), k = n[lod]; if (k >= MAX) continue;
+      n[lod]++;
+      M.makeRotationY(v.heading); M.setPosition(v.x, v.y, v.z);
+      const m = this.meshes[lod];
+      for (const q of [m.paint, m.trim, m.glass, m.head, m.tail, m.plates]) q.setMatrixAt(k, M);
+      const pn = this.cars.indexOf(v) % 32; m.plates.setColorAt(k, col.setRGB((pn % 4) / 4, Math.floor(pn / 4) / 8, 0));
+      const T = this.models[v.type], moved = v.px === undefined ? 0 : (v.x - v.px) * Math.sin(v.heading) + (v.z - v.pz!) * Math.cos(v.heading);
+      if (Math.abs(moved) < 3) v.roll = ((v.roll ?? 0) + moved / T.wheelRad) % (Math.PI * 2);
+      v.px = v.x; v.pz = v.z;
+      if (d2 < NEAR * NEAR && wheels < NEAR_CARS * 4) for (const h of T.hubs) {
+        W.makeRotationFromEuler(eul.set((h.x < 0 ? -1 : 1) * v.roll!, h.x < 0 ? Math.PI : 0, 0, 'YXZ')).scale(tmpS.setScalar(T.wheelRad / SPORT_WHEEL.rad)).setPosition(h);
+        this.wheel.setMatrixAt(wheels++, W.premultiply(M));
+      } else m.wheels.setMatrixAt(far[lod]++, M);
+      if (v.npc && d2 < 60 * 60 && drivers < NPCS) this.driver.setMatrixAt(drivers++, W.makeTranslation(T.driver).premultiply(M));
+      m.paint.setColorAt(k, v.color);
+      const on = v.npc;
+      const h = on ? hd : 0.3 * (1 - night * 0.8); m.head.setColorAt(k, col.setRGB(h, h * 0.95, h * 0.86));
+      const t = on && v.braking ? 4.5 : on ? 0.22 + night * 1.3 : 0.16 * (1 - night * 0.6); m.tail.setColorAt(k, col.setRGB(t, t * 0.045, t * 0.03));
+      if (on && v.mode === 'drive' && night > 0.05 && d2 < 150 * 150) this.pools.setMatrixAt(pools++, M);
+    }
+    this.meshes.forEach((m, i) => {
+      m.wheels.count = far[i]; m.wheels.visible = far[i] > 0; m.wheels.instanceMatrix.needsUpdate = true;
+      for (const q of [m.paint, m.trim, m.glass, m.head, m.tail, m.plates]) { q.count = n[i]; q.visible = n[i] > 0; q.instanceMatrix.needsUpdate = true; if (q.instanceColor) q.instanceColor.needsUpdate = true; }
+    });
+    for (const [q, c] of [[this.wheel, wheels], [this.driver, drivers]] as const) { q.count = c; q.visible = c > 0; q.instanceMatrix.needsUpdate = true; }
+    this.pools.count = pools; this.pools.visible = pools > 0; this.pools.instanceMatrix.needsUpdate = true;
+  }
+}
+const big: Obb = { x: 0, z: 0, heading: 0, halfL: 0, halfW: 0 };
+const ct: Contact = { nx: 0, nz: 0, depth: 0, px: 0, pz: 0 };
+const W = new THREE.Matrix4(), eul = new THREE.Euler(), tmpS = new THREE.Vector3();
+const M = new THREE.Matrix4(), dirV = new THREE.Vector3(), col = new THREE.Color();

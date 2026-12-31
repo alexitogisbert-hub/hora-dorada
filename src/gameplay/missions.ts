@@ -1,0 +1,170 @@
+/** Encargos, radares, zonas de derrape, maletines y taller. Lógica pura; los avisos salen por callbacks. */
+import type { SaveData } from '../core/save';
+import { makeRng } from '../core/util';
+import { CURB, laneOffset, type CityPlan, type Rect } from '../world/plan';
+import { route } from './route';
+
+export type PointKind = 'delivery' | 'package' | 'drop' | 'radar' | 'drift' | 'case' | 'garage';
+export interface Point { kind: PointKind; x: number; y: number; z: number; r: number; id: number; name: string; active: boolean }
+
+export interface Job { target: Point; time: number; total: number; pay: number; dist: number; onFoot: boolean; from: string }
+export interface Radar { x: number; z: number; axis: 'x' | 'z'; half: number; heading: number; name: string; cool: number; side: number }
+export interface DriftZone extends Rect { name: string; score: number; inside: boolean; idle: number; cool: number }
+
+export interface MissionEvents {
+  jobStart(j: Job): void;
+  jobDone(j: Job, money: number, bonus: number): void;
+  jobFail(j: Job): void;
+  radar(r: Radar, i: number, kmh: number, target: number, ok: boolean, record: boolean, money: number): void;
+  driftEnter(z: DriftZone): void;
+  driftEnd(z: DriftZone, i: number, score: number, medal: string | null, money: number, record: boolean): void;
+  found(count: number, total: number, money: number, bonus: number): void;
+}
+
+export const CASES = 20;
+export const CASE_PAY = 150;
+export const CASE_SET = 5;
+export const CASE_SET_PAY = 600;
+export const MEDALS: [string, number, number][] = [['ORO', 9000, 800], ['PLATA', 4500, 380], ['BRONCE', 1800, 160]];
+const START_TARGET = 120;
+
+const CLIENTS = ['Bar Montoya', 'Farmacia Ortuño', 'Horno San Gil', 'Cafetería Nieves', 'Bodega La Parra', 'Óptica Miralles', 'Mei Hua', 'Floristería Amparo', 'Librería Cervera', 'Ferretería Cerdá'];
+
+export class Missions {
+  readonly points: Point[] = [];
+  readonly radars: Radar[] = [];
+  readonly zones: DriftZone[];
+  job: Job | null = null;
+  private rng = makeRng((Date.now() & 0xffffff) | 1);
+  private stops: { x: number; z: number }[] = [];
+  private packageSpots: { x: number; y: number; z: number; kind: string }[] = [];
+  private prevCar = { x: 0, z: 0 };
+  private grace = 0;
+
+  constructor(private plan: CityPlan, private save: SaveData, private ev: MissionEvents) {
+    // paradas: junto al bordillo, a mitad de cada tramo de calle
+    const add = (axis: 'x' | 'z') => {
+      const R = axis === 'x' ? plan.roadsZ : plan.roadsX, X = axis === 'x' ? plan.roadsX : plan.roadsZ;
+      R.forEach((r) => { for (let k = 0; k < 8; k++) for (const s of [-1, 1]) { const m = (X[k].c + X[k + 1].c) / 2 + s * 9, o = r.c + s * laneOffset(r.lanes - 1); this.stops.push(axis === 'x' ? { x: m, z: o } : { x: o, z: m }); } });
+    };
+    add('x'); add('z');
+
+    // maletines y paquetes a pie: reparto fijo para que la partida guardada sea coherente
+    const by = (k: string) => plan.footSpots.filter((f) => f.kind === k);
+    const roofs = by('azotea'), alleys = by('callejón'), step = Math.max(1, Math.floor(alleys.length / 8));
+    const cases = [...roofs.filter((_, i) => i % 3 === 0).slice(0, 8), ...alleys.filter((_, i) => i % step === 0).slice(0, 6), ...by('parque').filter((_, i) => i % 3 === 0).slice(0, 4), ...by('plaza').slice(0, 1), ...by('paseo').slice(0, 1)];
+    for (const f of [...by('parque'), ...alleys]) if (cases.length < CASES && !cases.includes(f)) cases.push(f);
+    cases.slice(0, CASES).forEach((f, id) => this.points.push({ kind: 'case', x: f.x, y: f.y, z: f.z, r: 1.3, id, name: `Maletín (${f.kind})`, active: !save.cases.includes(id) }));
+    this.packageSpots = [...roofs, ...alleys].filter((f) => !cases.includes(f));
+
+    for (let i = 0; i < 6; i++) { this.points.push({ kind: 'delivery', x: 0, y: 0, z: 0, r: 4.6, id: i, name: '', active: true }); }
+    for (let i = 0; i < 4; i++) this.points.push({ kind: 'package', x: 0, y: 0, z: 0, r: 1.4, id: i, name: '', active: true });
+    this.points.push({ kind: 'drop', x: 0, y: 0, z: 0, r: 5.2, id: 0, name: '', active: false });
+    this.points.push({ kind: 'garage', x: plan.garage.x, y: CURB, z: plan.garage.z, r: 4.5, id: 0, name: 'Talleres Ródenas', active: true });
+    for (const p of this.points) if (p.kind === 'delivery' || p.kind === 'package') this.reroll(p);
+
+    const radar = (axis: 'x' | 'z', road: number, seg: number, name: string) => {
+      const R = axis === 'x' ? plan.roadsZ[road] : plan.roadsX[road], X = axis === 'x' ? plan.roadsX : plan.roadsZ, m = (X[seg].c + X[seg + 1].c) / 2;
+      this.radars.push({ x: axis === 'x' ? m : R.c, z: axis === 'x' ? R.c : m, axis, half: R.w / 2, heading: axis === 'x' ? Math.PI / 2 : 0, name, cool: 0, side: 1 });
+    };
+    radar('z', 3, 4, 'Gran Avenida'); radar('z', 6, 1, 'Avenida del Parque'); radar('x', 2, 5, 'Avenida Central'); radar('x', 5, 2, 'Avenida del Sol'); radar('z', 0, 4, 'Paseo Marítimo'); radar('x', 8, 4, 'Ronda Sur');
+    this.zones = plan.driftZones.map((z) => ({ ...z, score: 0, inside: false, idle: 0, cool: 0 }));
+  }
+
+  get cases() { return this.save.cases.length; }
+  radarTarget(i: number) { return this.save.radarTarget[i] ?? START_TARGET; }
+
+  private reroll(p: Point) {
+    const r = this.rng;
+    for (let k = 0; k < 60; k++) {
+      const s = p.kind === 'delivery' ? { ...r.pick(this.stops), y: 0 } : r.pick(this.packageSpots);
+      if (this.points.some((o) => o !== p && o.active && o.kind !== 'case' && Math.hypot(o.x - s.x, o.z - s.z) < (p.kind === 'delivery' ? 130 : 90))) continue;
+      p.x = s.x; p.y = s.y; p.z = s.z;
+      break;
+    }
+    p.name = p.kind === 'delivery' ? `Encargo de ${r.pick(CLIENTS)}` : 'Paquete';
+  }
+
+  private startJob(p: Point) {
+    const L = Math.min(this.save.deliveries, 14), foot = p.kind === 'package', want = 260 + L * 45;
+    let best = this.stops[0], bd = Infinity, len = 0;
+    for (let k = 0; k < 40; k++) {
+      const s = this.rng.pick(this.stops), q = route(this.plan, p.x, p.z, s.x, s.z).length, e = Math.abs(q - want);
+      if (e < bd && Math.hypot(s.x - p.x, s.z - p.z) > 120) { bd = e; best = s; len = q; }
+    }
+    // a pie se da margen para bajar de la azotea y volver al coche
+    const time = len / (14.5 + L * 0.45) + 12 + (foot ? 45 : 0);
+    const drop = this.points.find((q) => q.kind === 'drop')!;
+    Object.assign(drop, { x: best.x, y: 0, z: best.z, active: true, name: this.rng.pick(CLIENTS) });
+    this.job = { target: drop, time, total: time, pay: Math.round((170 + len * 0.55 + L * 22) * (foot ? 1.8 : 1)), dist: len, onFoot: foot, from: p.name };
+    for (const q of this.points) if (q.kind === 'delivery' || q.kind === 'package') q.active = false;
+    this.ev.jobStart(this.job);
+  }
+  private endJob() {
+    this.job = null; this.grace = 1.5;
+    for (const q of this.points) { if (q.kind === 'drop') q.active = false; if (q.kind === 'delivery' || q.kind === 'package') { q.active = true; this.reroll(q); } }
+  }
+  cancelJob() { if (this.job) { const j = this.job; this.endJob(); this.ev.jobFail(j); } }
+
+  update(dt: number, who: { x: number; y: number; z: number; inCar: boolean; kmh: number }) {
+    this.grace = Math.max(0, this.grace - dt);
+    const at = (p: Point) => Math.hypot(p.x - who.x, p.z - who.z) < p.r && Math.abs(p.y - who.y) < 2;
+    if (this.job) {
+      const j = this.job;
+      j.time -= dt;
+      if (who.inCar && at(j.target)) {
+        const bonus = Math.round(Math.min(j.time, 40) * 7);
+        this.save.deliveries++;
+        this.endJob(); this.ev.jobDone(j, j.pay, bonus);
+      } else if (j.time <= 0) { this.endJob(); this.ev.jobFail(j); }
+    } else if (this.grace === 0) for (const p of this.points) {
+      if (!p.active || !at(p)) continue;
+      if ((p.kind === 'delivery' && who.inCar) || (p.kind === 'package' && !who.inCar)) { this.startJob(p); break; }
+    }
+    if (!who.inCar) for (const p of this.points) if (p.kind === 'case' && p.active && at(p)) {
+      p.active = false; this.save.cases.push(p.id);
+      const n = this.save.cases.length;
+      this.ev.found(n, CASES, CASE_PAY, n % CASE_SET === 0 ? CASE_SET_PAY : 0);
+    }
+
+    // radares: cruce de la línea entre dos fotogramas
+    this.radars.forEach((r, i) => {
+      r.cool = Math.max(0, r.cool - dt);
+      if (!who.inCar || r.cool > 0) return;
+      const a = r.axis === 'x' ? this.prevCar.x - r.x : this.prevCar.z - r.z, b = r.axis === 'x' ? who.x - r.x : who.z - r.z, off = r.axis === 'x' ? Math.abs(who.z - r.z) : Math.abs(who.x - r.x);
+      if (a * b > 0 || Math.abs(b - a) > 25 || a === b || off > r.half + 1 || who.kmh < 60) return;
+      r.cool = 9;
+      const target = this.radarTarget(i), ok = who.kmh >= target, best = this.save.radarBest[i] ?? 0, record = who.kmh > best;
+      for (let k = 0; k <= i; k++) { this.save.radarBest[k] ??= 0; this.save.radarTarget[k] ??= START_TARGET; }
+      if (record) this.save.radarBest[i] = Math.round(who.kmh);
+      const money = ok ? Math.round(who.kmh * 1.1 + (target - START_TARGET) * 2.2) : 0;
+      if (ok) this.save.radarTarget[i] = Math.min(270, Math.max(target + 10, Math.floor(who.kmh / 10) * 10));
+      this.ev.radar(r, i, who.kmh, target, ok, record, money);
+    });
+    if (who.inCar) { this.prevCar.x = who.x; this.prevCar.z = who.z; }
+
+    this.zones.forEach((z, i) => {
+      z.cool = Math.max(0, z.cool - dt);
+      const inside = who.inCar && who.x > z.x0 && who.x < z.x1 && who.z > z.z0 && who.z < z.z1;
+      if (inside && !z.inside && z.cool === 0) { z.inside = true; z.score = 0; z.idle = 0; this.ev.driftEnter(z); }
+      if (!z.inside) return;
+      z.idle += dt;
+      if (!inside || (z.score > 0 && z.idle > 4)) {
+        z.inside = false;
+        if (z.score < 200) return;
+        z.cool = 25;
+        const s = Math.round(z.score), m = MEDALS.find((q) => s >= q[1]), record = s > (this.save.driftBest[i] ?? 0);
+        for (let k = 0; k <= i; k++) this.save.driftBest[k] ??= 0;
+        if (record) this.save.driftBest[i] = s;
+        this.ev.driftEnd(z, i, s, m?.[0] ?? null, m?.[2] ?? 0, record);
+      }
+    });
+  }
+
+  /** Suma al marcador de la zona, donde los derrapes cuentan doble. Devuelve si hay zona activa. */
+  drift(points: number): boolean {
+    for (const z of this.zones) if (z.inside) { z.score += points * 2; z.idle = 0; return true; }
+    return false;
+  }
+  driftCrash() { for (const z of this.zones) if (z.inside) z.score *= 0.6; }
+}

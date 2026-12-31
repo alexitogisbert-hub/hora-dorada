@@ -1,0 +1,307 @@
+/**
+ * Parches de shader compartidos por todos los materiales:
+ *  - niebla con altura que se tiñe hacia el sol (hora dorada),
+ *  - mapa de luz nocturna: la luz de farolas, escaparates y neones de TODA la ciudad en una textura
+ *    cenital, en lugar de cientos de luces puntuales,
+ *  - fachadas con habitaciones falsas en 3D tras el cristal (interior mapping),
+ *  - calzada y aceras con charcos, ondas de lluvia y reflejo plano,
+ *  - carrocería con escamas metálicas, polvo y gotas,
+ *  - tope de luz difusa, para que en el bloom solo entren emisores y brillos especulares.
+ */
+import * as THREE from 'three';
+
+export const U = {
+  uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+  uFogSun: { value: new THREE.Color() },
+  uFogSunAmt: { value: 0 },
+  uNight: { value: 0 },
+  uLit: { value: 0 },
+  uTime: { value: 0 },
+  uLightMap: { value: null as THREE.Texture | null },
+  uLmRect: { value: new THREE.Vector4() },
+  uNoise: { value: null as THREE.Texture | null },
+  uRefl: { value: null as THREE.Texture | null },
+  uReflMatrix: { value: new THREE.Matrix4() },
+  uReflOn: { value: 0 },
+  /** Suelo mojado y lluvia cayendo, 0..1. */
+  uWet: { value: 0 },
+  uRain: { value: 0 },
+};
+
+THREE.ShaderChunk.fog_pars_vertex = /* glsl */ `
+#ifdef USE_FOG
+  varying float vFogDepth;
+  varying vec3 vFogRay;
+#endif`;
+THREE.ShaderChunk.fog_vertex = /* glsl */ `
+#ifdef USE_FOG
+  vFogDepth = -mvPosition.z;
+  vFogRay = mvPosition.xyz * mat3(viewMatrix);
+#endif`;
+THREE.ShaderChunk.fog_pars_fragment = /* glsl */ `
+#ifdef USE_FOG
+  uniform vec3 fogColor;
+  uniform float fogDensity;
+  uniform vec3 uSunDir;
+  uniform vec3 uFogSun;
+  uniform float uFogSunAmt;
+  varying float vFogDepth;
+  varying vec3 vFogRay;
+  float cityFog(out vec3 col) {
+    float fd = length(vFogRay);
+    vec3 dir = vFogRay / max(fd, 1e-4);
+    float dy = vFogRay.y * 0.011;
+    float hInt = abs(dy) > 0.001 ? (1.0 - exp(-dy)) / dy : 1.0;
+    float od = fogDensity * fd * exp(-0.011 * max(cameraPosition.y, 0.0)) * hInt;
+    float s = max(dot(dir, uSunDir), 0.0);
+    col = mix(fogColor, uFogSun, clamp((pow(s, 6.0) * 0.6 + pow(s, 40.0) * 0.4) * uFogSunAmt, 0.0, 1.0));
+    return (1.0 - exp(-pow(od, 1.35))) * 0.97;
+  }
+#endif`;
+THREE.ShaderChunk.fog_fragment = /* glsl */ `
+#ifdef USE_FOG
+  vec3 fogCol;
+  float fogFactor = cityFog(fogCol);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogCol, fogFactor);
+#endif`;
+
+export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'paint' | 'trim' | 'plate';
+
+const PARS = /* glsl */ `
+uniform sampler2D uLightMap; uniform vec4 uLmRect; uniform float uNight; uniform float uLit; uniform float uTime;
+uniform sampler2D uNoise; uniform float uWet; uniform float uRain;
+float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+`;
+
+const LIGHTMAP = /* glsl */ `
+#include <emissivemap_fragment>
+{
+  vec3 wP = vFogRay + cameraPosition;
+  vec3 wN = inverseTransformDirection(normal, viewMatrix);
+  vec2 lmUv = (wP.xz + wN.xz * 1.3 - uLmRect.xy) * uLmRect.zw;
+  vec3 lm = texture2D(uLightMap, lmUv).rgb;
+  float hf = exp(-max(wP.y - 5.0, 0.0) * 0.3);
+  float nf = 0.5 + 0.5 * max(wN.y, 0.0);
+  totalEmissiveRadiance += diffuseColor.rgb * lm * (uNight * hf * nf * 2.6);
+}
+`;
+
+const INTERIOR = /* glsl */ `
+{
+  float glass = smoothstep(0.35, 0.65, texelRoughness.r);
+  if (glass > 0.01) {
+    vec2 cuv = vMapUv * 8.0;
+    vec2 cell = floor(cuv);
+    vec2 p = fract(cuv);
+    float h1 = h12(cell + 0.5);
+    float h2 = h12(cell.yx * 1.7 + 9.1);
+    #ifdef OFFICE
+      float litKey = mix(h12(vec2(floor(cell.x / 4.0), cell.y) + 3.3), h1, 0.25);
+    #else
+      float litKey = h1;
+    #endif
+    float lit = smoothstep(0.0, 0.03, uLit - litKey);
+    vec3 wN2 = inverseTransformDirection(nonPerturbedNormal, viewMatrix);
+    vec3 T = normalize(vec3(wN2.z, 0.0, -wN2.x));
+    vec3 V = normalize(vFogRay);
+    vec3 rd = vec3(dot(V, T) / 3.2, V.y / 3.3, -dot(V, wN2) / 4.2);
+    rd += vec3(1e-4);
+    vec3 ro = vec3(p, 0.0);
+    vec3 inv = 1.0 / rd;
+    vec3 tt = max(-ro * inv, (1.0 - ro) * inv);
+    float t = min(tt.x, min(tt.y, tt.z));
+    vec3 hit = ro + rd * t;
+    vec3 wall = mix(vec3(0.85, 0.72, 0.55), vec3(0.6, 0.7, 0.78), step(0.72, h2));
+    vec3 room = wall * (0.55 + 0.35 * hit.y);
+    if (tt.y < tt.x && tt.y < tt.z) room = rd.y > 0.0 ? vec3(1.0) : wall * vec3(0.4, 0.33, 0.28);
+    else if (tt.z < tt.x) { // pared del fondo: muebles y cuadros
+      float f = step(hit.y, 0.32 + 0.2 * h2) * step(fract(hit.x * 2.0 + h1), 0.7);
+      room = mix(room, wall * 0.22, f);
+      vec2 q = abs(hit.xy - vec2(0.3 + 0.4 * h2, 0.66));
+      room = mix(room, vec3(0.25, 0.2, 0.3), step(q.x, 0.13) * step(q.y, 0.1));
+    }
+    room *= 1.15 - 0.6 * hit.z;
+    float curtain = step(h2, 0.45) * (step(p.x, 0.22 + 0.25 * h1) + step(0.78 - 0.2 * h1, p.x));
+    #ifndef OFFICE
+      room = mix(room, wall * (0.65 + 0.15 * sin(p.x * 70.0)), clamp(curtain, 0.0, 1.0));
+    #endif
+    #ifdef OFFICE
+      vec3 lamp = mix(vec3(1.0, 0.84, 0.6), vec3(0.7, 0.86, 1.0), step(0.7, h2));
+    #else
+      vec3 lamp = mix(vec3(1.0, 0.68, 0.36), vec3(1.0, 0.86, 0.66), h2);
+      lamp = mix(lamp, vec3(0.35, 0.5, 1.0), step(0.95, h2));
+    #endif
+    totalEmissiveRadiance += glass * room * lamp * (lit * (0.3 + LITK * uNight) * (0.25 + 0.95 * pow(h12(cell + 7.7), 1.6)));
+    totalEmissiveRadiance += glass * room * 0.035 * (1.0 - lit) * (1.0 - uNight);
+  }
+}
+`;
+
+/** Suelo: manchas de humedad y charcos que crecen con la lluvia. */
+const GROUND_SURFACE = (road: boolean) => /* glsl */ `
+#include <map_fragment>
+vec2 rwp = vFogRay.xz + cameraPosition.xz;
+float rn1 = texture2D(uNoise, rwp * 0.0071).r;
+float rn2 = texture2D(uNoise, rwp * 0.043).g;
+float rn3 = texture2D(uNoise, rwp * 0.21).b;
+float wetK = rn1 * ${road ? '0.55 + rn2 * 0.33 + rn3 * 0.12' : '0.3 + rn2 * 0.45 + rn3 * 0.25'};
+float puddle = ${road ? 'smoothstep(0.63 - 0.13 * uWet, 0.675 - 0.1 * uWet, wetK)' : 'smoothstep(0.66 - 0.12 * uWet, 0.7 - 0.09 * uWet, wetK) * uWet'};
+float dampK = max(smoothstep(0.46, 0.66, wetK)${road ? '' : ' * 0.7'}, uWet * 0.92);
+diffuseColor.rgb *= (0.78 + 0.44 * rn2) * mix(1.0, 0.62, max(dampK * 0.8, puddle));
+`;
+
+/** Anillos de gotas sobre el agua: devuelve la pendiente (x, z). */
+const RIPPLES = /* glsl */ `
+vec2 ripples(vec2 p) {
+  vec2 sum = vec2(0.0);
+  for (int k = 0; k < 2; k++) {
+    vec2 q = p * (k == 0 ? 2.6 : 4.1) + float(k) * 17.3, c = floor(q), f = fract(q) - 0.5;
+    float h = h12(c + float(k) * 3.7), t = fract(uTime * 1.25 + h);
+    vec2 o = f - (vec2(h12(c + 5.1), h12(c + 9.7)) - 0.5) * 0.5;
+    float d = length(o), w = sin((d - t * 0.46) * 46.0) * smoothstep(0.09, 0.0, abs(d - t * 0.42)) * (1.0 - t);
+    sum += o / max(d, 1e-3) * w * step(h12(c + floor(uTime * 1.25 + h)), 0.75);
+  }
+  return sum;
+}`;
+
+const REFLECTION = /* glsl */ `
+if (uReflOn > 0.5) {
+  vec4 rp = uReflMatrix * vec4(vFogRay + cameraPosition, 1.0);
+  vec3 nW = inverseTransformDirection(normal, viewMatrix);
+  vec2 ruv = rp.xy / rp.w + nW.xz * 0.05;
+  float gloss = 1.0 - smoothstep(0.05, 0.62, roughnessFactor);
+  float spread = roughnessFactor * 0.16;
+  float lod = roughnessFactor * 7.0;
+  vec3 refl = vec3(0.0);
+  float wsum = 0.0;
+  for (int i = -2; i <= 2; i++) { // estirado vertical, como en el asfalto mojado real
+    float w = 1.0 - abs(float(i)) * 0.28;
+    refl += min(textureLod(uRefl, ruv + vec2(0.0, float(i) * spread * 0.5), lod).rgb, vec3(12.0)) * w;
+    wsum += w;
+  }
+  refl /= wsum;
+  float ndv = saturate(dot(normal, normalize(vViewPosition)));
+  float Fr = 0.035 + 0.965 * pow(1.0 - ndv, 5.0);
+  float k = gloss * smoothstep(0.0, 0.02, ruv.x) * smoothstep(1.0, 0.98, ruv.x) * REFL_K;
+  outgoingLight = outgoingLight - reflectedLight.indirectSpecular * k + refl * Fr * k;
+}
+#include <opaque_fragment>`;
+
+/** Añade a un material la atmósfera común y el efecto pedido. Idempotente. */
+export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain'): T {
+  if (mat.userData.patched) return mat;
+  mat.userData.patched = kind;
+  const std = (mat as unknown as THREE.MeshStandardMaterial).isMeshStandardMaterial;
+  mat.customProgramCacheKey = () => 'hd-' + kind + (mat.userData.dirt ?? '');
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    if (!std) return;
+    const ground = kind === 'road' || kind === 'ground';
+    let f = sh.fragmentShader;
+    let v = sh.vertexShader;
+    f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\n' + PARS);
+    let emissive = LIGHTMAP;
+
+    if (kind === 'facade' || kind === 'office') {
+      if (kind === 'office') f = '#define OFFICE\n' + f;
+      f = `#define LITK ${kind === 'office' ? '0.42' : '0.85'}\n` + f;
+      emissive += INTERIOR;
+    }
+    if (ground) {
+      f = f.replace('#include <map_fragment>', GROUND_SURFACE(kind === 'road'));
+      f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, mix(0.45, 0.24, uWet), dampK), 0.035, puddle);');
+      f = f.replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+        normal = normalize(mix(normal, nonPerturbedNormal, max(puddle * 0.96, dampK * (0.35 + 0.3 * uWet))));
+        if (uRain > 0.01 && vFogDepth < 38.0) {
+          vec2 rip = ripples(rwp) * (uRain * (0.25 + 0.75 * puddle) * dampK * (1.0 - vFogDepth / 38.0));
+          normal = normalize(normal + (viewMatrix * vec4(rip.x, 0.0, rip.y, 0.0)).xyz * 0.5);
+        }`);
+      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uRefl; uniform mat4 uReflMatrix; uniform float uReflOn;');
+      f = f.replace('void main() {', RIPPLES + '\nvoid main() {');
+      // la acera está 15 cm por encima del plano del espejo: solo refleja cuando se moja
+      f = f.replace('#include <opaque_fragment>', REFLECTION.replace('REFL_K', kind === 'road' ? '1.0' : 'smoothstep(0.1, 0.6, uWet)'));
+    } else if (kind === 'soil') {
+      f = f.replace('#include <map_fragment>', /* glsl */ `
+        #include <map_fragment>
+        vec2 rwp = vFogRay.xz + cameraPosition.xz;
+        float gn = texture2D(uNoise, rwp * 0.031).r * 0.6 + texture2D(uNoise, rwp * 0.17).g * 0.4;
+        float dampK = max(smoothstep(0.42, 0.62, gn), uWet);
+        diffuseColor.rgb *= (0.8 + 0.4 * gn) * mix(1.0, 0.72, dampK);`);
+      f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.45, dampK * 0.7);');
+    } else if (kind === 'paint') {
+      v = v.replace('#include <fog_pars_vertex>', '#include <fog_pars_vertex>\nvarying vec3 vObj;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
+      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nvarying vec3 vObj;');
+      f = f.replace('#include <roughnessmap_fragment>', /* glsl */ `#include <roughnessmap_fragment>
+        // polvo y salpicaduras en los bajos; la lluvia lo lava
+        float dn = texture2D(uNoise, vObj.zy * vec2(1.6, 0.7) + vObj.x * 0.31).r * 0.35 + texture2D(uNoise, vObj.zy * vec2(7.0, 3.0)).g * 0.65;
+        float dirt = smoothstep(0.5, 0.14, vObj.y + (dn - 0.5) * 0.4) * DIRT * (1.0 - 0.65 * uWet);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.115, 0.095, 0.072), dirt);
+        roughnessFactor = mix(roughnessFactor, 0.85, dirt);`.replace('DIRT', String(mat.userData.dirt ?? 0.75)));
+      f = f.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - dirt;');
+      f = f.replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+        float nearK = smoothstep(9.0, 1.5, vFogDepth);
+        if (nearK > 0.0) { // escamas metálicas bajo el barniz
+          vec3 cell = floor(vObj * 420.0);
+          vec3 fl = vec3(h12(cell.xy + cell.z * 1.7), h12(cell.yz + cell.x * 2.3), h12(cell.zx + cell.y * 3.1)) - 0.5;
+          normal = normalize(normal + fl * 0.13 * nearK * (1.0 - dirt));
+        }`);
+      f = f.replace('#include <clearcoat_normal_fragment_maps>', /* glsl */ `#include <clearcoat_normal_fragment_maps>
+        if (uWet > 0.02 && vFogDepth < 14.0) { // gotas sobre el barniz
+          vec2 dq = vObj.xz * 46.0 + vObj.y * vec2(31.0, 17.0), dc = floor(dq), dd = fract(dq) - 0.5;
+          float on = step(0.62, h12(dc)) * smoothstep(0.34, 0.2, length(dd)) * uWet * smoothstep(14.0, 5.0, vFogDepth);
+          clearcoatNormal = normalize(clearcoatNormal + (viewMatrix * vec4(dd.x, 0.0, dd.y, 0.0)).xyz * on * 1.3);
+        }`);
+    } else if (kind === 'plate') {
+      // el color de instancia no tiñe: elige la matrícula dentro del atlas de 4 × 8
+      v = v.replace('#include <color_vertex>', '#include <color_vertex>\nvMapUv = uv * vec2(0.25, 0.125) + instanceColor.xy; vColor.rgb = vec3(1.0);');
+    } else if (kind === 'trim') {
+      // una sola malla con goma, plástico y metal: cuanto más claro el color, más pulido
+      f = f.replace('#include <roughnessmap_fragment>', 'float pol = smoothstep(0.02, 0.32, dot(diffuseColor.rgb, vec3(0.333)));\nfloat roughnessFactor = mix(0.72, 0.24, pol) * (1.0 - 0.4 * uWet);');
+      f = f.replace('#include <metalnessmap_fragment>', 'float metalnessFactor = pol * 0.85;');
+    } else if (kind !== 'foliage') {
+      // el agua oscurece y abrillanta todo lo demás
+      f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, roughnessFactor * 0.5, uWet * 0.75); diffuseColor.rgb *= 1.0 - 0.22 * uWet;');
+    }
+    // lo iluminado no pasa del umbral del bloom: florecen los emisores y los brillos, no una pared blanca al sol
+    f = f.replace('#include <transmission_fragment>', '#include <transmission_fragment>\ntotalDiffuse /= max(1.0, max(totalDiffuse.r, max(totalDiffuse.g, totalDiffuse.b)) / 1.15);\n// un brillo puntual sobre cristal o laca no debe parecer una bombilla\ntotalSpecular = min(totalSpecular, vec3(3.0));');
+    if (f.includes('clearcoatSpecularDirect')) f = f.replace('clearcoatSpecularDirect + clearcoatSpecularIndirect', 'min(clearcoatSpecularDirect, vec3(3.0)) + clearcoatSpecularIndirect');
+    if (kind === 'foliage') {
+      v = v.replace('#include <fog_pars_vertex>', '#include <fog_pars_vertex>\nuniform float uTime;');
+      v = v.replace('#include <begin_vertex>', /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 tp = instanceMatrix[3].xyz;
+        #else
+          vec3 tp = vec3(0.0);
+        #endif
+        float sway = smoothstep(0.3, 4.0, transformed.y);
+        transformed.x += sin(uTime * 1.3 + tp.x + position.y * 0.9) * 0.05 * sway + sin(uTime * 3.7 + position.z * 3.0) * 0.015 * sway;
+        transformed.z += cos(uTime * 1.1 + tp.z + position.x * 0.7) * 0.05 * sway;`);
+      // las tarjetas usan normales esféricas: no hay que invertirlas por detrás
+      f = f.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
+      // luz a través de las hojas mirando hacia el sol
+      emissive += /* glsl */ `
+        { float back = pow(max(dot(normalize(vFogRay), uSunDir), 0.0), 4.0);
+          totalEmissiveRadiance += diffuseColor.rgb * uFogSun * back * uFogSunAmt * 0.55; }`;
+    }
+    if (kind === 'shop' || kind === 'night') {
+      // rótulos y escaparates: se encienden al caer la tarde
+      emissive = emissive.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 0.06 + 0.94 * smoothstep(0.0, 0.5, uLit);');
+    }
+    f = f.replace('#include <emissivemap_fragment>', emissive);
+    sh.fragmentShader = f;
+    sh.vertexShader = v;
+  };
+  return mat;
+}
+
+/** Recorre la escena y parchea lo que aún no tenga la atmósfera. */
+export function patchScene(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material;
+    if (!m) return;
+    for (const mat of Array.isArray(m) ? m : [m]) {
+      if (!(mat as THREE.ShaderMaterial).isShaderMaterial && (mat as THREE.MeshBasicMaterial).fog !== false) patch(mat);
+    }
+  });
+}
