@@ -535,3 +535,37 @@ export function noiseRGB(): THREE.Texture {
   t.generateMipmaps = true; t.needsUpdate = true;
   return t;
 }
+
+/** Rama de pino: agujas a los dos lados de un tallo que cae. */
+export function pineBranch(): THREE.Texture {
+  const [c, x] = canvas(1024, 512), rng = makeRng(161); x.lineCap = 'round'; x.scale(2, 2);
+  const twig = (x0: number, y0: number, a: number, len: number, w: number) => {
+    const n = Math.round(len / 2.1), ex = x0 + Math.cos(a) * len, ey = y0 + Math.sin(a) * len; x.strokeStyle = '#5b4632'; x.lineWidth = w; x.beginPath(); x.moveTo(x0, y0); x.lineTo(ex, ey); x.stroke();
+    for (let i = 0; i <= n; i++) for (const s of [-1, 1]) { const t = i / n, l = rng.range(17, 30) * (1 - t * 0.35), b = a + s * rng.range(0.5, 1), v = rng.range(0.7, 1.35); x.strokeStyle = `rgb(${(58 * v) | 0},${(88 * v) | 0},${(48 * v) | 0})`; x.lineWidth = 1.15; x.beginPath(); x.moveTo(x0 + (ex - x0) * t, y0 + (ey - y0) * t); x.lineTo(x0 + (ex - x0) * t + Math.cos(b) * l, y0 + (ey - y0) * t + Math.sin(b) * l); x.stroke(); }
+  };
+  for (let k = 0; k < 11; k++) for (const s of [-1, 1]) { const t = k / 11; twig(20 + t * 440, 128, s * rng.range(0.62, 0.95), 118 * (1 - t * 0.72), 3); } twig(6, 128, 0, 480, 7);
+  return bleed(c, [50, 76, 42]);
+}
+/** Hilera de cultivo vista de lado. */
+export function cropRow(kind: 'trigo' | 'girasol' | 'vid' | 'junco'): THREE.Texture {
+  const [c, x] = canvas(512, 256), rng = makeRng(kind.length * 31 + kind.charCodeAt(0)); x.lineCap = 'round';
+  const leaf = (px: number, py: number, a: number, l: number, col: string) => { x.save(); x.translate(px, py); x.rotate(a); x.fillStyle = col; x.beginPath(); x.moveTo(0, 0); x.quadraticCurveTo(l * 0.5, -l * 0.42, l, 0); x.quadraticCurveTo(l * 0.5, l * 0.42, 0, 0); x.fill(); x.restore(); };
+  if (kind === 'trigo') for (let i = 0; i < 230; i++) { const px = rng.range(2, 510), h = rng.range(150, 235), lean = rng.range(-20, 20), v = rng.range(0.75, 1.2); x.strokeStyle = `rgb(${(186 * v) | 0},${(152 * v) | 0},${(82 * v) | 0})`; x.lineWidth = 2.2; x.beginPath(); x.moveTo(px, 256); x.quadraticCurveTo(px, 256 - h * 0.6, px + lean, 256 - h); x.stroke(); x.lineWidth = 6.5; x.beginPath(); x.moveTo(px + lean, 256 - h); x.lineTo(px + lean * 1.4, 256 - h - 17); x.stroke(); }
+  else if (kind === 'junco') for (let i = 0; i < 90; i++) { const px = rng.range(60, 450), h = rng.range(120, 245), lean = rng.range(-60, 60), v = rng.range(0.7, 1.25); x.strokeStyle = `rgb(${(104 * v) | 0},${(116 * v) | 0},${(58 * v) | 0})`; x.lineWidth = 4; x.beginPath(); x.moveTo(px * 0.6 + 100, 256); x.quadraticCurveTo(px * 0.6 + 100, 256 - h * 0.6, px * 0.6 + 100 + lean, 256 - h); x.stroke(); if (i % 5 === 0) { x.strokeStyle = '#6a4a2c'; x.lineWidth = 9; x.beginPath(); x.moveTo(px * 0.6 + 100 + lean, 256 - h); x.lineTo(px * 0.6 + 100 + lean * 1.1, 236 - h); x.stroke(); } }
+  else if (kind === 'girasol') for (let i = 0; i < 7; i++) { const px = 38 + i * 72 + rng.range(-9, 9), top = rng.range(34, 74); x.strokeStyle = '#5e7a34'; x.lineWidth = 7; x.beginPath(); x.moveTo(px, 256); x.lineTo(px, top); x.stroke(); for (let k = 0; k < 7; k++) leaf(px, 236 - k * 23, (k % 2 ? 0.35 : Math.PI - 0.35) + rng.range(-0.3, 0.3), rng.range(38, 54), `rgb(${rng.range(70, 96) | 0},${rng.range(100, 132) | 0},46)`); for (let k = 0; k < 18; k++) leaf(px, top, (k / 18) * 6.28, 32, k % 2 ? '#f0b41e' : '#d9940f'); x.fillStyle = '#4a2e16'; x.beginPath(); x.arc(px, top, 13, 0, 7); x.fill(); }
+  else { x.strokeStyle = '#6b5138'; x.lineWidth = 10; for (const px of [128, 384]) { x.beginPath(); x.moveTo(px, 256); x.quadraticCurveTo(px + 14, 200, px, 140); x.stroke(); } x.strokeStyle = '#8a8a86'; x.lineWidth = 3; x.beginPath(); x.moveTo(0, 118); x.lineTo(512, 118); x.stroke(); for (let i = 0; i < 210; i++) { const v = rng.range(0.7, 1.3); leaf(rng.range(0, 500), rng.range(34, 172), rng.range(0, 6.28), rng.range(26, 44), `rgb(${(88 * v) | 0},${(116 * v) | 0},${(46 * v) | 0})`); } }
+  return bleed(c, kind === 'trigo' ? [176, 142, 76] : [84, 108, 46]);
+}
+/** Tierra labrada: surcos a lo largo de u. */
+export function furrows(): THREE.Texture {
+  const [c, x] = canvas(256), rng = makeRng(171); x.fillStyle = '#7d5f42'; x.fillRect(0, 0, 256, 256);
+  for (let k = 0; k < 4; k++) { const g = x.createLinearGradient(0, k * 64, 0, k * 64 + 64); g.addColorStop(0, 'rgba(40,26,14,.6)'); g.addColorStop(0.5, 'rgba(190,150,104,.45)'); g.addColorStop(1, 'rgba(40,26,14,.6)'); x.fillStyle = g; x.fillRect(0, k * 64, 256, 64); }
+  for (let i = 0; i < 2600; i++) { const v = rng.range(0, 1); x.fillStyle = v > 0.5 ? 'rgba(206,170,124,.35)' : 'rgba(46,30,18,.35)'; x.fillRect(rng.range(0, 256), rng.range(0, 256), rng.range(2, 6), rng.range(1, 4)); }
+  return toTexture(c, true);
+}
+/** Señal de carretera: azul en autopista, blanca en las demás. */
+export function roadSign(text: string, sub: string, big: boolean): THREE.Texture {
+  const [c, x] = canvas(512, big ? 220 : 200), H = c.height, bg = big ? '#15519b' : '#f2f1ec', fg = big ? '#ffffff' : '#16181a'; x.fillStyle = fg; x.fillRect(0, 0, 512, H); x.fillStyle = bg; x.fillRect(7, 7, 498, H - 14);
+  x.fillStyle = fg; x.textAlign = 'center'; x.textBaseline = 'middle'; let px = 76; x.font = `600 ${px}px "Overpass", Arial, sans-serif`; while (x.measureText(text).width > 460) x.font = `600 ${(px -= 3)}px "Overpass", Arial, sans-serif`; x.fillText(text, 256, H * 0.38); x.font = `400 40px "Overpass", Arial, sans-serif`; x.fillText(sub, 256, H * 0.74);
+  return toTexture(c, true, false);
+}

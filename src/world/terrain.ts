@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { patch } from '../render/materials';
 import { fbm } from './geo';
+import { wooded } from './country';
+import { cliffs, marsh, quarryAt } from './relief';
 import { NX, NZ, OX, OZ, SEA, STEP, type Land } from './land';
 import type { Pbr } from './textures';
 import { tileNoise } from './textures';
@@ -13,7 +15,7 @@ export async function photo(name: string): Promise<Pbr> {
 }
 
 const TILE = 44; // celdas de la malla por loseta
-export function landMeshes(land: Land, group: THREE.Group, g: Pbr, sand: Pbr, rock: Pbr, leaves: Pbr) {
+export function landMeshes(land: Land, group: THREE.Group, g: Pbr, sand: Pbr, rock: Pbr, leaves: Pbr, each: (m: THREE.Mesh) => void) {
   const mat = new THREE.MeshStandardMaterial({ map: g.map, normalMap: g.normalMap, roughness: 1, vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 14, normalScale: new THREE.Vector2(0.7, 0.7) });
   mat.userData.uniforms = { uSand: { value: sand.map }, uRock: { value: rock.map }, uLeaves: { value: leaves.map } }; patch(mat, 'land');
   const { h, inland, town, road } = land, at = (i: number, j: number) => h[Math.min(NZ - 1, Math.max(0, j)) * NX + Math.min(NX - 1, Math.max(0, i))];
@@ -22,8 +24,8 @@ export function landMeshes(land: Land, group: THREE.Group, g: Pbr, sand: Pbr, ro
     for (let j = 0; j <= d; j++) for (let i = 0; i <= w; i++) {
       const I = ti + i, J = tj + j, k = J * NX + I, x = OX + I * STEP, z = OZ + J * STEP, y = h[k], nx = (at(I - 1, J) - at(I + 1, J)) / (2 * STEP), nz = (at(I, J - 1) - at(I, J + 1)) / (2 * STEP), l = Math.hypot(nx, 1, nz), sea = inland[k];
       pos.push(x, y, z); nor.push(nx / l, 1 / l, nz / l); uv.push(x / 3.6, -z / 3.6);
-      const slope = Math.hypot(nx, nz), sandy = Math.max(0, Math.min(1, 1.25 - (sea - 8) / 44));
-      col.push(sandy, Math.max(0, Math.min(1, (slope - 0.38) * 1.9 + Math.max(0, y - 70) * 0.004)), Math.max(0, Math.min(1, (fbm(x / 120 + 3, z / 120 + 7, 3) - 0.4) * 5)) * Math.min(1, Math.max(0, (road[k] - 16) / 26)));
+      const slope = Math.hypot(nx, nz), cl = cliffs(z), mud = marsh(x, z), pit = x < 1100 && x > 650 && z < -250 && z > -650 ? Math.max(0, Math.min(1, (1.12 - quarryAt(x, z)) * 6)) : 0, sandy = Math.max(Math.max(0, Math.min(1, 1.25 - (sea - 8) / 44)) * (1 - cl) * (1 - 0.75 * mud), pit * (slope < 0.3 ? 0.62 : 0), Math.max(0, 1 - Math.abs(land.fresh[k] - 2) / 7) * 0.55, land.road[k] < 3 ? 0.4 : 0);
+      col.push(sandy, Math.max(0, Math.min(1, (slope - 0.42) * 1.9 + Math.max(0, y - 150) * 0.005 + cl * Math.max(0, 1 - (sea - 6) / 26) + pit * (slope < 0.3 ? 0.35 : 1))), Math.max(0, Math.min(1, Math.max((fbm(x / 120 + 3, z / 120 + 7, 3) - 0.4) * 5, wooded(x, z, y) * 1.4, mud * 0.7))) * Math.min(1, Math.max(0, (road[k] - 6) / 16)));
     }
     for (let j = 0; j < d; j++) for (let i = 0; i < w; i++) {
       const K = (tj + j) * NX + ti + i, q = [K, K + 1, K + NX, K + NX + 1]; if (q.every((n) => town[n] === 2) || q.every((n) => inland[n] < -70)) continue; any = true;
@@ -31,7 +33,7 @@ export function landMeshes(land: Land, group: THREE.Group, g: Pbr, sand: Pbr, ro
     }
     if (!any) continue;
     const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); G.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); G.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); G.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); G.setIndex(idx); G.computeBoundingSphere();
-    const m = new THREE.Mesh(G, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; m.name = 'terreno'; group.add(m);
+    const m = new THREE.Mesh(G, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; m.name = 'terreno'; group.add(m); each(m);
   }
 }
 
@@ -41,10 +43,10 @@ export function seaMesh(land: Land, group: THREE.Group) {
     const dx = (a[y * N + ((x - 1) & m1)] - a[y * N + ((x + 1) & m1)]) * 7, dy = (a[((y - 1) & m1) * N + x] - a[((y + 1) & m1) * N + x]) * 7, l = 1 / Math.hypot(dx, dy, 1), i = (y * N + x) * 4;
     data[i] = (dx * l * 0.5 + 0.5) * 255; data[i + 1] = (dy * l * 0.5 + 0.5) * 255; data[i + 2] = (l * 0.5 + 0.5) * 255; data[i + 3] = 255;
   }
-  const W = 6400, D = 6400, t = new THREE.DataTexture(data, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.repeat.set(W / 14.7, D / 15.3); t.needsUpdate = true;
+  const W = 9600, D = 7200, t = new THREE.DataTexture(data, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.repeat.set(W / 14.7, D / 15.3); t.needsUpdate = true;
   const c = new Uint8Array(NX * NZ); for (let i = 0; i < c.length; i++) c[i] = Math.max(0, Math.min(255, (-land.inland[i] / 90) * 255));
   const coast = new THREE.DataTexture(c, NX, NZ, THREE.RedFormat); coast.magFilter = coast.minFilter = THREE.LinearFilter; coast.unpackAlignment = 1; coast.needsUpdate = true;
   const mat = new THREE.MeshStandardMaterial({ color: 0x0c2a33, roughness: 0.16, metalness: 0.1, normalMap: t, normalScale: new THREE.Vector2(0.7, 0.7), polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 14 }); // el mismo desfase que el terreno: si no, de lejos el mar lo tapa
   mat.userData.uniforms = { uCoast: { value: coast }, uCoastRect: { value: new THREE.Vector4(OX - STEP / 2, OZ - STEP / 2, 1 / (NX * STEP), 1 / (NZ * STEP)) } }; patch(mat, 'sea');
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(W, D, 16, 16).rotateX(-Math.PI / 2), mat); m.position.set(300, SEA, -100); m.name = 'mar'; group.add(m); return t;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(W, D, 32, 24).rotateX(-Math.PI / 2), mat); m.position.set(1850, SEA, -100); m.name = 'mar'; group.add(m); return t;
 }

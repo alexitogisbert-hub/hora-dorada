@@ -5,7 +5,7 @@
 export type P = [number, number];
 
 /** Sistema local girado: el eje x local apunta a (c, -s) y el z local a (s, c), como `rotation.y = a`. */
-export interface Frame { x: number; z: number; c: number; s: number; a: number }
+export interface Frame { x: number; z: number; c: number; s: number; a: number; /** Altura de la que parten las piezas. */ y?: number }
 export const frame = (x: number, z: number, a: number): Frame => ({ x, z, c: Math.cos(a), s: Math.sin(a), a });
 export const toWorld = (f: Frame, x: number, z: number): P => [f.x + x * f.c + z * f.s, f.z - x * f.s + z * f.c];
 export const toLocal = (f: Frame, x: number, z: number): P => { const dx = x - f.x, dz = z - f.z; return [dx * f.c - dz * f.s, dx * f.s + dz * f.c]; };

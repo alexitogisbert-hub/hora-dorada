@@ -3,7 +3,7 @@
  * (curva tipo Pacejka), transferencia de pesos, caja de cambios automática y suspensión visual.
  * Convenio: adelante = (sin h, cos h) en (x, z); izquierda = (cos h, -sin h); yaw > 0 gira a la izquierda.
  */
-import { ColliderGrid, boxToObb, obbContact, type Box, type Contact, type Obb } from '../core/collision';
+import { ColliderGrid, boxToObb, obbContact, type Box, type Contact, type Ground, type Obb } from '../core/collision';
 import { clamp, damp, lerp, smoothstep, wrapAngle } from '../core/util';
 
 export interface CarInput { throttle: number; brake: number; steer: number; handbrake: boolean; nitro: boolean }
@@ -41,6 +41,8 @@ export class CarPhysics implements Body {
   gLat = 0; gLong = 0;
 
   y = 0; vy = 0; pitch = 0; roll = 0;
+  /** Parte del peso que apoya en el suelo (0 en el aire), inclinación del terreno bajo el coche y golpe del último aterrizaje (m/s). */
+  hold = 1; tilt = 0; bank = 0; landed = 0; private airT = 0;
   private vPitch = 0; private vRoll = 0; private wasX = 0; private wasZ = 0; private pushL = 0; private pushT = 0;
   wheels: WheelState[] = [0, 1, 2, 3].map(() => ({ x: 0, z: 0, ground: 0, y: 0 }));
   wheelRot = 0;
@@ -48,13 +50,13 @@ export class CarPhysics implements Body {
   get speed() { return Math.hypot(this.vx, this.vz); }
   get kmh() { return this.speed * 3.6; }
 
-  place(x: number, z: number, heading: number) {
-    this.x = x; this.z = z; this.heading = heading;
+  place(x: number, z: number, heading: number, y = 0) {
+    this.x = x; this.z = z; this.heading = heading; this.y = y; this.hold = 1; this.tilt = this.bank = this.landed = this.airT = 0; for (const w of this.wheels) w.y = w.ground = y;
     this.vx = this.vz = this.w = this.steer = this.pitch = this.roll = this.vPitch = this.vRoll = this.vy = this.wasX = this.wasZ = this.pushL = this.pushT = 0;
     this.gear = 1; this.rpm = IDLE; this.reversing = false;
   }
 
-  step(dt: number, inp: CarInput, ground: (x: number, z: number) => number) {
+  step(dt: number, inp: CarInput, ground: Ground) {
     const s = Math.sin(this.heading), c = Math.cos(this.heading);
     let vf = this.vx * s + this.vz * c;
     let vl = this.vx * c - this.vz * s;
@@ -149,7 +151,9 @@ export class CarPhysics implements Body {
     // derrape arcade: con gas se conserva parte de la velocidad perdida por el lateral
     if (slide > 0 && gas > 0 && !this.reversing) Fx += Math.abs(Fy) * 0.34 * slide * this.throttle;
 
-    const ax = Fx / this.mass, ay = Fy / this.mass;
+    // sin apoyo no hay agarre; en cuesta, el peso tira hacia abajo
+    const on = this.hold; Fx = (Fx + drag * this.mass) * on - drag * this.mass * (0.3 + 0.7 * on); Fy *= on; FyF *= on; FyR *= on;
+    const ax = Fx / this.mass + G * Math.sin(this.tilt) * on, ay = Fy / this.mass - G * Math.sin(this.bank) * on * k;
     this.w += ((A * FyF * cs - Bz * FyR) / this.inertia) * k * dt;
     this.w -= this.w * (0.9 + slide * 1.1) * dt;
     // límite de trompo: a partir de ~50° el coche deja de cerrarse sobre sí mismo
@@ -158,12 +162,12 @@ export class CarPhysics implements Body {
     const wMax = 2.7;
     this.w = clamp(this.w, -wMax, wMax);
     const kin = (vf * Math.tan(this.steer)) / WB;
-    this.w = lerp(damp(this.w, kin, 14, dt), this.w, k);
+    this.w = lerp(damp(this.w, kin, 14 * on, dt), this.w, k);
 
     const nvf = vf + ax * dt;
     // frenar nunca invierte el sentido
     vf = (brk > 0 || inp.handbrake || gas === 0) && Math.sign(nvf) !== Math.sign(vf) && drive === 0 ? 0 : nvf;
-    vl = lerp(damp(vl, 0, 12, dt), vl + ay * dt, k);
+    vl = lerp(damp(vl, 0, 12 * on, dt), vl + ay * dt, k);
 
     this.vx = vf * s + vl * c;
     this.vz = vf * c - vl * s;
@@ -184,25 +188,29 @@ export class CarPhysics implements Body {
   }
 
   /** Cuatro muelles con amortiguador, uno por rueda, barras estabilizadoras y topes. Los golpes también mueven la carrocería. */
-  private suspension(dt: number, ground: (x: number, z: number) => number) {
+  private suspension(dt: number, ground: Ground) {
     const s = Math.sin(this.heading), c = Math.cos(this.heading), g = this.wheels, v = Math.abs(this.forward);
     const dx = clamp((this.vx - this.wasX) / dt, -160, 160), dz = clamp((this.vz - this.wasZ) / dt, -160, 160); this.wasX = this.vx; this.wasZ = this.vz;
     this.pushL = damp(this.pushL, dx * s + dz * c, 28, dt); this.pushT = damp(this.pushT, dx * c - dz * s, 28, dt);
-    let lift = 0, nose = 0, bank = 0;
+    let lift = 0, nose = 0, bank = 0, touch = 0; this.landed = 0;
     for (let i = 0; i < 4; i++) {
       const f = i < 2 ? this.front + 0.08 : -this.rear - 0.05, l = i % 2 ? -this.track : this.track, w = g[i];
-      w.x = this.x + s * f + c * l; w.z = this.z + c * f - s * l; w.ground = ground(w.x, w.z);
+      w.x = this.x + s * f + c * l; w.z = this.z + c * f - s * l; w.ground = ground(w.x, w.z, this.y);
       // irregularidades del asfalto: milímetros, pero son lo que da vida a la carrocería
       const rough = v > 0.5 ? (Math.sin(w.x * 1.9 + w.z * 0.7) * Math.sin(w.z * 2.3 - w.x * 0.4) + 0.5 * Math.sin(w.x * 5.1 + 2) * Math.sin(w.z * 4.7)) * 0.0065 : 0;
-      const was = w.y; w.y = damp(w.y, w.ground + rough, 55, dt);
-      const corner = this.y - f * this.pitch + l * this.roll, speed = this.vy - f * this.vPitch + l * this.vRoll, x = w.y - corner, stop = Math.max(0, Math.abs(x) - 0.075) * Math.sign(x);
-      const F = (x * 150 + stop * 900 + ((w.y - was) / dt - speed) * 9.5) / 4;
+      const corner = this.y - f * this.pitch + l * this.roll, was = w.y; w.y = Math.max(damp(w.y, w.ground + rough, 55, dt), corner - 0.13);
+      const speed = this.vy - f * this.vPitch + l * this.vRoll, x = w.y - corner, stop = Math.max(0, Math.abs(x) - 0.075) * Math.sign(x);
+      // el muelle empuja, pero lo más que cae el coche es por su peso
+      const F = clamp((x * 150 + stop * 900 + (clamp((w.y - was) / dt, -7, 7) - speed) * 9.5) / 4, -G / 4, G * 3); if (w.ground > corner - 0.13) touch++;
       lift += F; nose -= F * f; bank += F * l;
     }
     // reparto de masas (r² de cabeceo y de balanceo) y altura del centro de gravedad, algo exagerada para que se lea
-    this.vy += lift * dt; this.vPitch += (nose / 1.7 - this.pushL * 0.62 - (this.pitch - this.slope(g)) * 20) * dt; this.vRoll += (bank / 0.62 + this.pushT * 1.75 - (this.roll - this.camber(g)) * 75) * dt;
+    const on = touch / 4; this.hold = damp(this.hold, on, on < this.hold ? 40 : 18, dt); if (touch) { this.tilt = damp(this.tilt, this.slope(g), 20, dt); this.bank = damp(this.bank, this.camber(g), 20, dt); if (this.airT > 0.18) this.landed = -this.vy; this.airT = 0; } else this.airT += dt;
+    this.vy += lift * dt; this.vPitch += (nose / 1.7 + (-this.pushL * 0.62 - (this.pitch - this.tilt) * 20) * on - this.vPitch * 0.6 * (1 - on)) * dt; this.vRoll += (bank / 0.62 + (this.pushT * 1.75 - (this.roll - this.bank) * 75) * on - this.vRoll * 0.6 * (1 - on)) * dt;
     this.y += this.vy * dt;
-    this.pitch = clamp(this.pitch + this.vPitch * dt, -0.22, 0.22); this.roll = clamp(this.roll + this.vRoll * dt, -0.24, 0.24);
+    // topes: el bastidor no baja del suelo ni se separa demasiado de su inclinación
+    const mean = (g[0].ground + g[1].ground + g[2].ground + g[3].ground) / 4 - 0.15; if (this.y < mean) { this.y = mean; if (this.vy < 0) this.vy *= -0.12; }
+    const a = 0.22 + (1 - on) * 0.35, b = 0.24 + (1 - on) * 0.3, p0 = this.pitch + this.vPitch * dt, r0 = this.roll + this.vRoll * dt; this.pitch = clamp(p0, this.tilt - a, this.tilt + a); this.roll = clamp(r0, this.bank - b, this.bank + b); if (this.pitch !== p0) this.vPitch *= 0.5; if (this.roll !== r0) this.vRoll *= 0.5;
   }
   private slope(g: WheelState[]) { return Math.atan((g[2].y + g[3].y - g[0].y - g[1].y) / 2 / (this.front + this.rear)); }
   private camber(g: WheelState[]) { return Math.atan((g[0].y + g[2].y - g[1].y - g[3].y) / 4 / this.track); }
@@ -268,6 +276,7 @@ export function collideStatic(a: Body, grid: ColliderGrid, onHit?: (h: Hit) => v
 }
 
 export function collideBodies(a: Body, b: Body, onHit?: (h: Hit) => void): number {
+  if (Math.abs((a.y ?? 0) - (b.y ?? 0)) > 2) return 0; // uno pasa por encima del otro
   const ct = obbContact(a, b, contact);
   if (!ct) return 0;
   const t = b.mass / (a.mass + b.mass);

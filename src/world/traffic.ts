@@ -1,17 +1,17 @@
 /** Tráfico y coches aparcados: circulación por carril, semáforos, distancia de seguridad y choques. */
 import * as THREE from 'three';
-import { obbContact, type ColliderGrid, type Contact, type Obb } from '../core/collision';
+import { obbContact, type ColliderGrid, type Contact, type Ground, type Obb } from '../core/collision';
 import { clamp, damp, makeRng, wrapAngle } from '../core/util';
 import { collideBodies, collideStatic, type Body, type Hit } from '../entities/carPhysics';
 import { buildTrafficModels, driverGeometry, patrolKit, plateAtlas, SPORT_WHEEL, type TrafficModel } from '../entities/carModel';
 import { U, patch } from '../render/materials';
-import { laneOf, type Edge, type Network, type Node, type Spot } from './network';
+import { isHilly, laneOf, type Edge, type Network, type Node, type Spot } from './network';
 import type { CityPlan } from './plan';
 import type { SignalFn } from './roads';
 
 /** Carril de un tramo recorrido en un sentido: `u` son los metros desde que se entra en él y `off` lo que se aparta de su centro. */
 interface Lane { e: Edge; dir: 1 | -1; lane: number; u: number; off: number }
-interface Turn { x0: number; z0: number; x1: number; z1: number; x2: number; z2: number; x3: number; z3: number; t: number; len: number; node: number; to: Lane }
+interface Turn { y0: number; y1: number; x0: number; z0: number; x1: number; z1: number; x2: number; z2: number; x3: number; z3: number; t: number; len: number; node: number; to: Lane }
 
 /** Con `vp` y `vr` la carrocería se balancea sola sobre muelles; sin ellos la mueve la física completa. */
 interface Lean { pitch: number; roll: number; steer: number; vp?: number; vr?: number; v0?: number; h0?: number; al?: number; at?: number }
@@ -24,6 +24,8 @@ export interface Vehicle extends Body {
   mode: 'parked' | 'drive' | 'loose' | 'player' | 'cop';
   npc: boolean;
   y: number;
+  /** Cabeceo que le da la cuesta y velocidad de caída si se queda en el aire. */
+  tilt?: number; fall?: number;
   speed: number;
   cruise: number;
   lane: Lane;
@@ -47,15 +49,14 @@ export interface Vehicle extends Body {
 }
 
 const PHASE = 12;
-const S: Spot = { x: 0, z: 0, hx: 0, hz: 1 };
+const S: Spot = { x: 0, z: 0, hx: 0, hz: 1, y: 0, up: 0 };
 const endNode = (l: Lane) => (l.dir > 0 ? l.e.b : l.e.a), endSet = (l: Lane) => (l.dir > 0 ? l.e.sb : l.e.sa), startSet = (l: Lane) => (l.dir > 0 ? l.e.sa : l.e.sb);
 function place(net: Network, l: Lane, u: number, extra: number, out: Spot) {
-  net.at(l.e, l.dir > 0 ? u : l.e.len - u, l.dir * (laneOf(l.e, l.lane) + extra), out); out.hx *= l.dir; out.hz *= l.dir; return out;
+  net.at(l.e, l.dir > 0 ? u : l.e.len - u, l.dir * (laneOf(l.e, l.lane) + extra), out); out.hx *= l.dir; out.hz *= l.dir; out.up! *= l.dir; return out;
 }
 
 const COLORS = [0xe8e8e4, 0xc3c7ca, 0x8d9398, 0x3a3d42, 0x131417, 0x0f1012, 0x1f3658, 0x2f5a86, 0x6e1518, 0x8f8672, 0x2d4038, 0xb8a27a, 0xf2f2ee, 0x55201a];
 const NPCS = 38;
-const FAR = 235;
 /** Patrulleros que se dibujan como mucho, contando los robados. */
 const COPS = 12;
 const MAX = 190;
@@ -79,10 +80,10 @@ export class Traffic {
   /** Cruces sin semáforo ocupados y por quién. */
   private token = new Map<number, Vehicle>();
   private live: Vehicle[] = []; private local: Vehicle[] = []; private lx = 1e9; private lz = 1e9; private lt = 0;
-  private edges: Edge[] = []; private reach = 0; private ex = 1e9; private ez = 1e9;
+  private edges: Edge[] = []; private reach = 0; private span = 230; private cap = NPCS; private ex = 1e9; private ez = 1e9;
   private net: Network;
 
-  constructor(plan: CityPlan, private grid: ColliderGrid, private ground: (x: number, z: number) => number, scene: THREE.Object3D, wheel: THREE.BufferGeometry, private setSignals: (p: SignalFn, x: number, z: number) => void) {
+  constructor(plan: CityPlan, private grid: ColliderGrid, private ground: Ground, scene: THREE.Object3D, wheel: THREE.BufferGeometry, private setSignals: (p: SignalFn, x: number, z: number) => void) {
     this.net = plan.net; this.openLanes();
     this.models = [...buildTrafficModels(), ...buildTrafficModels(true)]; // las cuatro últimas, para lejos
     const paint = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.35, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.04, side: THREE.DoubleSide });
@@ -146,8 +147,8 @@ export class Traffic {
   private key(e: Edge, dir: number) { return e.id * 2 + (dir > 0 ? 0 : 1); }
   /** Quita los sentidos sin salida: el tráfico nunca entra donde tendría que dar la vuelta. */
   private openLanes() {
-    const { edges, nodes } = this.net; for (const e of edges) if (!e.dead) { this.open.add(e.id * 2); if (!e.oneway) this.open.add(e.id * 2 + 1); }
-    for (let again = true; again;) { again = false; for (const k of [...this.open]) { const e = edges[k >> 1], n = nodes[k & 1 ? e.a : e.b]; if (!n.es.some((id) => id !== e.id && this.open.has(this.key(edges[id], edges[id].a === n.id ? 1 : -1)))) { this.open.delete(k); again = true; } } }
+    const { edges, nodes } = this.net; for (const e of edges) if (!e.dead && e.kind !== 'pista') { this.open.add(e.id * 2); if (!e.oneway) this.open.add(e.id * 2 + 1); }
+    for (let again = true; again;) { again = false; for (const k of [...this.open]) { const e = edges[k >> 1], n = nodes[k & 1 ? e.a : e.b]; if (!n.es.some((id) => id !== e.id && this.net.turnOk(e, n.id, edges[id]) && this.open.has(this.key(edges[id], edges[id].a === n.id ? 1 : -1)))) { this.open.delete(k); again = true; } } }
   }
   private signal(n: Node, edge: number): 0 | 1 | 2 {
     const p = n.phase[n.es.indexOf(edge)], t = (this.time + n.off) % (n.phases * PHASE) - p * PHASE; return t < 0 ? 0 : t < 9 ? 2 : t < 11 ? 1 : 0;
@@ -159,15 +160,19 @@ export class Traffic {
     const r = this.rng;
     if (Math.hypot(view.x - this.ex, view.z - this.ez) > 40) {
       this.ex = view.x; this.ez = view.z; this.edges.length = 0; this.reach = 0;
-      for (const e of this.net.edges) { if (!this.open.has(e.id * 2) && !this.open.has(e.id * 2 + 1)) continue; const m = this.net.at(e, e.len / 2, 0, S); if (Math.hypot(m.x - view.x, m.z - view.z) > 230 + e.len / 2) continue; this.edges.push(e); this.reach += e.len * e.lanes; }
+      // en campo abierto se ve lejos: los coches entran y salen a más distancia, y son menos
+      const q = this.net.nearest(view.x, view.z); this.span = isHilly(q.e) ? 420 : 230;
+      for (const e of this.net.edges) { if (!this.open.has(e.id * 2) && !this.open.has(e.id * 2 + 1)) continue; const m = this.net.at(e, e.len / 2, 0, S); if (Math.hypot(m.x - view.x, m.z - view.z) > this.span + e.len / 2) continue; this.edges.push(e); this.reach += Math.min(e.len, this.span * 2) * e.lanes; }
+      this.cap = clamp(Math.round(this.reach / (isHilly(q.e) ? 75 : 48)), 5, NPCS);
     }
-    let k = r() * this.reach, e = this.edges[0]; for (const q of this.edges) { e = q; if ((k -= q.len * q.lanes) <= 0) break; } if (!e) return false;
+    if (min && !v.cop) { let c = 0; for (const o of this.live) if (o !== v && o.npc && !o.cop && o.mode === 'drive' && Math.abs(o.x) < 9e4) c++; if (c >= this.cap) { if (v.x < 9e4) { this.free(v); v.mode = 'parked'; v.turn = null; v.x = 1e5; } return false; } }
+    let k = r() * this.reach, e = this.edges[0]; for (const q of this.edges) { e = q; if ((k -= Math.min(q.len, this.span * 2) * q.lanes) <= 0) break; } if (!e) return false;
     const dir: 1 | -1 = !this.open.has(e.id * 2 + 1) || (this.open.has(e.id * 2) && r.chance(0.5)) ? 1 : -1, l: Lane = { e, dir, lane: r.int(0, e.lanes - 1), u: 0, off: 0 }, a = startSet(l) + 5, b = e.len - endSet(l) - 14; if (b - a < 4) return false;
     l.u = r.range(a, b); place(this.net, l, l.u, 0, S); const { x, z } = S, dx = x - view.x, dz = z - view.z, d = Math.hypot(dx, dz);
-    if (d < min || d > 225) return false;
-    if (min && (dx * view.fx + dz * view.fz) / d > 0.35 && d < 190) return false; // no aparecer a la vista
+    if (d < min || d > this.span - 5) return false;
+    if (min && (dx * view.fx + dz * view.fz) / d > 0.35 && d < this.span - 40) return false; // no aparecer a la vista
     for (const o of this.live) if (o !== v && (o.x - x) ** 2 + (o.z - z) ** 2 < 220) return false;
-    this.free(v); Object.assign(v, { x, z, y: 0, lane: l, mode: 'drive', turn: null, vx: 0, vz: 0, w: 0, wait: 0, still: 0, near: false, cool: 0, speed: v.cruise * 0.7, heading: Math.atan2(S.hx, S.hz) });
+    this.free(v); Object.assign(v, { x, z, y: S.y, tilt: -Math.atan(S.up!), fall: 0, lane: l, mode: 'drive', turn: null, vx: 0, vz: 0, w: 0, wait: 0, still: 0, near: false, cool: 0, speed: v.cruise * (e.kind === 'autopista' ? 1.7 : 0.7), heading: Math.atan2(S.hx, S.hz) });
     if (!this.live.includes(v)) this.live.push(v);
     this.choose(v);
     return true;
@@ -177,12 +182,12 @@ export class Traffic {
   /** Elige por dónde seguir en el próximo cruce. */
   private choose(v: Vehicle) {
     const l = v.lane, n = this.net.nodes[endNode(l)], h = this.net.leave(l.e, n.id) + Math.PI, list: { e: Edge; dir: 1 | -1; a: number }[] = [];
-    for (const id of n.es) { const e = this.net.edges[id], dir = e.a === n.id ? 1 : -1; if (id === l.e.id || !this.open.has(this.key(e, dir))) continue; list.push({ e, dir, a: wrapAngle(this.net.leave(e, n.id) - h) }); }
+    for (const id of n.es) { const e = this.net.edges[id], dir = e.a === n.id ? 1 : -1; if (id === l.e.id || !this.open.has(this.key(e, dir)) || !this.net.turnOk(l.e, n.id, e)) continue; list.push({ e, dir, a: wrapAngle(this.net.leave(e, n.id) - h) }); }
     if (!list.length) { v.next = null; return; }
     // en dos carriles, el de dentro gira a la izquierda y el de fuera a la derecha
-    const soft = list.filter((q) => Math.abs(q.a) < 2.5), two = l.e.lanes > 1, fit = soft.filter((q) => !two || Math.abs(q.a) < 0.6 || (q.a < 0 ? l.lane === 0 : l.lane > 0)), from = fit.length ? fit : soft.length ? soft : list;
-    let sum = 0; const w = from.map((q) => { const k = (Math.abs(q.a) < 0.6 ? 3 : 1) * (q.e.kind === 'barrio' ? 0.35 : q.e.kind === 'avenida' ? 1.6 : 1); sum += k; return k; }); let k = this.rng() * sum, i = 0; while (i < from.length - 1 && (k -= w[i]) > 0) i++;
-    const q = from[i]; v.bend = q.a; v.next = { e: q.e, dir: q.dir, lane: q.e.lanes < 2 ? 0 : Math.abs(q.a) < 0.6 ? (two ? l.lane : this.rng.int(0, 1)) : q.a > 0 ? q.e.lanes - 1 : 0, u: 0, off: 0 }; v.next.u = Math.min(startSet(v.next) + 0.4, q.e.len / 2);
+    const soft = list.filter((q) => Math.abs(q.a) < 2.5), two = l.e.lanes > 1, fit = soft.filter((q) => !two || Math.abs(q.a) < 0.6 || (q.a < 0 && q.e.kind !== 'enlace' ? l.lane === 0 : l.lane > 0)).filter((q) => q.e.kind !== 'enlace' || l.lane > 0 || !two), from = fit.length ? fit : soft.length ? soft : list;
+    let sum = 0; const w = from.map((q) => { const k = (Math.abs(q.a) < 0.6 ? 3 : 1) * (q.e.kind === 'enlace' ? 0.12 : q.e.kind === 'barrio' ? 0.35 : q.e.kind === 'avenida' ? 1.6 : 1); sum += k; return k; }); let k = this.rng() * sum, i = 0; while (i < from.length - 1 && (k -= w[i]) > 0) i++;
+    const q = from[i]; v.bend = q.a; v.next = { e: q.e, dir: q.dir, lane: q.e.lanes < 2 ? 0 : l.e.kind === 'enlace' ? q.e.lanes - 1 : Math.abs(q.a) < 0.6 ? (two ? l.lane : this.rng.int(0, 1)) : q.a > 0 ? q.e.lanes - 1 : 0, u: 0, off: 0 }; v.next.u = Math.min(startSet(v.next) + 0.4, q.e.len / 2);
   }
 
   update(dt: number, player: Obb & { speed: number }, people: { x: number; z: number }[], own: Obb | null, view: { x: number; z: number; fx: number; fz: number }) {
@@ -198,7 +203,7 @@ export class Traffic {
       if (v.mode === 'drive' || v.mode === 'loose') this.sway(v, dt); else if (v.mode === 'parked' && v.lean?.vp !== undefined && Math.abs(v.lean.vp) + Math.abs(v.lean.vr!) + Math.abs(v.lean.roll) + Math.abs(v.lean.pitch) > 0.002) this.sway(v, dt);
       if (v.npc && v.mode !== 'cop') {
         const d = Math.hypot(v.x - view.x, v.z - view.z);
-        const lost = d > FAR || (d > 90 && (v.wait > 16 || (v.mode !== 'drive' && v.still > 10)) && ((v.x - view.x) * view.fx + (v.z - view.z) * view.fz) / d < 0.3);
+        const lost = d > this.span + 5 || (d > 90 && (v.wait > 16 || (v.mode !== 'drive' && v.still > 10)) && ((v.x - view.x) * view.fx + (v.z - view.z) * view.fz) / d < 0.3);
         if (lost) this.spawn(v, view);
       }
     }
@@ -206,14 +211,15 @@ export class Traffic {
 
   private drive(v: Vehicle, dt: number, player: Obb & { speed: number }, people: { x: number; z: number }[], own: Obb | null) {
     const net = this.net, l = v.lane, s = Math.sin(v.heading), c = Math.cos(v.heading), k = l.e.kind;
-    let target = v.cruise * (k === 'avenida' || k === 'carretera' ? 1.15 : k === 'barrio' ? 0.7 : 1);
+    let target = v.cruise * (k === 'avenida' || k === 'carretera' ? 1.15 : k === 'barrio' ? 0.7 : k === 'autopista' ? 2.15 : k === 'enlace' ? 1.3 : 1); if (k === 'carretera' && l.e.len > 150) target *= 1.3;
     // obstáculo delante
-    const range = v.turn ? 8 : 9 + v.speed * 1.5;
+    const range = v.turn ? 8 : 9 + v.speed * (v.speed > 15 ? 2.2 : 1.5);
     let gap = Infinity, blockedByPlayer = false;
-    const look = (o: { x: number; z: number }, half: number, isPlayer: boolean) => {
+    const look = (o: { x: number; z: number; y?: number }, half: number, isPlayer: boolean) => {
       const dx = o.x - v.x, dz = o.z - v.z, f = dx * s + dz * c;
       if (f < 0.5 || f > range + half + v.halfL) return;
       if (Math.abs(dx * c - dz * s) > (v.turn ? 1.5 : 1.75)) return;
+      if (o.y !== undefined && Math.abs(o.y - v.y) > 2.6 + f * 0.12) return; // va por otro nivel
       const g = f - half - v.halfL;
       if (g < gap) { gap = g; blockedByPlayer = isPlayer; }
     };
@@ -227,31 +233,35 @@ export class Traffic {
     if (!v.turn) for (const o of this.live) if (o.siren && o !== v) { const dx = o.x - v.x, dz = o.z - v.z, f = dx * s + dz * c; if (f < 4 && f > -48 && Math.abs(dx * c - dz * s) < 7) { aside = 0.75; target = Math.min(target, 4); } }
 
     if (v.turn) {
-      const t = v.turn; target = Math.min(target, 5.6 + 7 * Math.max(0, 1 - Math.abs(v.bend) / 1.1));
+      const t = v.turn; if (!this.flows(v)) target = Math.min(target, 5.6 + 7 * Math.max(0, 1 - Math.abs(v.bend) / 1.1));
       this.accelerate(v, target, dt); v.wait = v.speed < 0.4 ? v.wait + dt : 0;
       t.t = Math.min(1, t.t + (v.speed * dt) / t.len);
       const u = 1 - t.t, a = u * u * u, b = 3 * u * u * t.t, d = 3 * u * t.t * t.t, e = t.t ** 3;
       v.x = a * t.x0 + b * t.x1 + d * t.x2 + e * t.x3; v.z = a * t.z0 + b * t.z1 + d * t.z2 + e * t.z3;
       const p = u * u, q = 2 * u * t.t, r = t.t * t.t, tx = p * (t.x1 - t.x0) + q * (t.x2 - t.x1) + r * (t.x3 - t.x2), tz = p * (t.z1 - t.z0) + q * (t.z2 - t.z1) + r * (t.z3 - t.z2);
+      const was = v.y; v.y = t.y0 + (t.y1 - t.y0) * t.t; if (isHilly(t.to.e)) v.y = damp(was, this.ground(v.x, v.z, v.y + 0.6), 14, dt); v.tilt = damp(v.tilt ?? 0, -Math.atan((t.y1 - t.y0) / t.len), 5, dt);
       if (tx * tx + tz * tz > 1e-6) v.heading = Math.atan2(tx, tz);
       v.vx = Math.sin(v.heading) * v.speed; v.vz = Math.cos(v.heading) * v.speed;
+      if (t.t > 0.45 && isHilly(t.to.e) && this.token.get(t.node) === v) this.token.delete(t.node); // en los cruces largos del campo no se espera a que salga del todo
       if (t.t >= 1) { v.lane = t.to; v.turn = null; if (this.token.get(t.node) === v) this.token.delete(t.node); this.choose(v); }
       return;
     }
 
-    const node = net.nodes[endNode(l)], edge = l.e.len - endSet(l) - l.u, real = node.es.length > 2, stop = edge - (real ? 5.4 : 0.5) - v.halfL; // metros al cruce y a la línea
+    const node = net.nodes[endNode(l)], edge = l.e.len - endSet(l) - l.u, flow = this.flows(v), real = node.es.length > 2 && !flow, stop = edge - (real ? 5.4 : 0.5) - v.halfL; // metros al cruce y a la línea
     const brake = (d: number) => { target = Math.min(target, d < 0.6 ? 0 : Math.sqrt(2 * 3.4 * d)); };
     if (!v.next) { this.choose(v); if (!v.next) { v.mode = 'parked'; v.still = 99; return; } }
     if (real && stop > -1.2 && stop < 45) {
       if (node.lights) { const g = this.signal(node, l.e.id); if (g === 0 || (g === 1 && stop > (v.speed * v.speed) / 9)) brake(stop); }
-      else if (!l.e.oneway && stop < 16) {
+      else if (l.e.kind === 'enlace' && v.next.e.kind === 'autopista') { // incorporación: cede a quien viene por el carril de fuera
+        if (stop < 40 && v.wait < 7) for (const o of this.live) if (o !== v && o.mode === 'drive' && Math.abs(o.y - v.y) < 3 && (o.turn ? o.turn.node === node.id && o.turn.to.e === v.next.e && o.turn.t < 0.8 : endNode(o.lane) === node.id && o.lane.e.kind === 'autopista' && o.lane.lane > 0 && this.net.turnOk(o.lane.e, node.id, v.next.e) && o.lane.e.len - o.lane.u < 18 + o.speed * 2.2)) { brake(stop); break; }
+      } else if ((!l.e.oneway || l.e.kind === 'enlace') && stop < 16) {
         // sin semáforo pasa uno cada vez; en las rotondas, primero quien ya está dentro
-        const who = this.token.get(node.id), taken = who && who !== v && (who.mode === 'drive' && (who.turn?.node === node.id || endNode(who.lane) === node.id));
-        let ring = false; if (node.es.some((i) => net.edges[i].oneway)) for (const o of this.live) if (o !== v && o.mode === 'drive' && ((o.turn && o.turn.node === node.id) || (!o.turn && o.lane.e.oneway && endNode(o.lane) === node.id && o.lane.e.len - o.lane.u < 24))) { ring = true; break; }
-        if ((taken || ring) && v.wait < 9) brake(stop); else if (!taken && stop < 9) this.token.set(node.id, v);
+        const who = this.token.get(node.id), taken = who && who !== v && (who.mode === 'drive' && (who.turn ? who.turn.node === node.id && !(who.turn.t > 0.45 && isHilly(who.turn.to.e)) : endNode(who.lane) === node.id));
+        let ring = false; if (node.es.some((i) => net.edges[i].oneway && net.edges[i].kind !== 'enlace')) for (const o of this.live) if (o !== v && o.mode === 'drive' && ((o.turn && o.turn.node === node.id) || (!o.turn && o.lane.e.oneway && o.lane.e.kind !== 'enlace' && endNode(o.lane) === node.id && o.lane.e.len - o.lane.u < 24))) { ring = true; break; }
+        if ((taken || ring) && v.wait < 9) brake(stop); else if (!taken && stop < 9 && gap > stop - 0.5) this.token.set(node.id, v);
       }
     }
-    if (Math.abs(v.bend) > 0.3 && edge < 26) target = Math.min(target, 5.6 + 7 * Math.max(0, 1 - Math.abs(v.bend) / 1.1) + Math.max(0, edge) * 0.25);
+    if (!flow && Math.abs(v.bend) > 0.3 && edge < 26) target = Math.min(target, 5.6 + 7 * Math.max(0, 1 - Math.abs(v.bend) / 1.1) + Math.max(0, edge) * 0.25);
     // giro a la izquierda con semáforo: ceder a quien viene de frente
     if (node.lights && v.bend < -0.6 && edge < 1.5 && edge > -0.5 && v.wait < 6) for (const o of this.live) if (o.mode === 'drive' && !o.turn && o !== v && o.lane.e !== l.e && endNode(o.lane) === node.id && o.speed > 2 && o.bend > -0.6 && node.phase[node.es.indexOf(o.lane.e.id)] === node.phase[node.es.indexOf(l.e.id)] && o.lane.e.len - o.lane.u - endSet(o.lane) < 22) { target = 0; break; }
     // afloja en las curvas
@@ -261,15 +271,18 @@ export class Traffic {
     if (blockedByPlayer && v.speed < 0.5 && v.wait > 2.5 && v.wait % 5 < dt) this.onHorn?.(Math.hypot(v.x - player.x, v.z - player.z));
 
     l.u += v.speed * dt; const was = l.off; l.off = damp(l.off, aside, 1.6, dt); place(net, l, l.u, l.off, S);
-    v.x = S.x; v.z = S.z; v.y = 0; v.heading = Math.atan2(S.hx, S.hz) - clamp(dt > 0 ? (l.off - was) / dt / Math.max(v.speed, 3) : 0, -0.2, 0.2) * Math.min(1, v.speed / 5);
+    v.x = S.x; v.z = S.z; v.y = S.y!; v.tilt = damp(v.tilt ?? 0, -Math.atan(S.up!), 5, dt); v.heading = Math.atan2(S.hx, S.hz) - clamp(dt > 0 ? (l.off - was) / dt / Math.max(v.speed, 3) : 0, -0.2, 0.2) * Math.min(1, v.speed / 5);
     v.vx = Math.sin(v.heading) * v.speed; v.vz = Math.cos(v.heading) * v.speed;
 
     if (l.u >= l.e.len - endSet(l) - 0.01) {
-      const to = v.next, x0 = v.x, z0 = v.z, hx = S.hx, hz = S.hz; place(net, to, to.u, 0, S); const D = Math.hypot(S.x - x0, S.z - z0), H = D * (0.34 + 0.06 * Math.min(1, Math.abs(v.bend)));
-      v.turn = { x0, z0, x1: x0 + hx * H, z1: z0 + hz * H, x2: S.x - S.hx * H, z2: S.z - S.hz * H, x3: S.x, z3: S.z, t: 0, len: Math.max(0.5, D * (1 + 0.045 * v.bend * v.bend)), node: node.id, to }; v.next = null;
+      const to = v.next, y0 = v.y, x0 = v.x, z0 = v.z, hx = S.hx, hz = S.hz; place(net, to, to.u, 0, S); const D = Math.hypot(S.x - x0, S.z - z0), H = D * (0.34 + 0.06 * Math.min(1, Math.abs(v.bend)));
+      v.turn = { y0, y1: S.y!, x0, z0, x1: x0 + hx * H, z1: z0 + hz * H, x2: S.x - S.hx * H, z2: S.z - S.hz * H, x3: S.x, z3: S.z, t: 0, len: Math.max(0.5, D * (1 + 0.045 * v.bend * v.bend)), node: node.id, to }; v.next = null;
       if (this.token.get(node.id) === undefined && real && !node.lights) this.token.set(node.id, v);
     }
   }
+
+  /** Sigue por la autopista: ni para ni frena en los enlaces. */
+  private flows(v: Vehicle) { const to = v.turn?.to ?? v.next; return v.lane.e.kind === 'autopista' && !!to && (to.e.kind === 'autopista' || to.e.kind === 'enlace'); }
 
   /** Pisa y suelta los pedales con progresión; solo frena en seco si hace falta. */
   private accelerate(v: Vehicle, target: number, dt: number) {
@@ -299,15 +312,15 @@ export class Traffic {
     v.vx = f * s + l * c; v.vz = f * c - l * s;
     v.x += v.vx * dt; v.z += v.vz * dt; v.heading = wrapAngle(v.heading + v.w * dt);
     collideStatic(v, this.grid);
-    v.y = damp(v.y, this.ground(v.x, v.z), 14, dt);
+    const g = this.ground(v.x, v.z, v.y), gf = this.ground(v.x + s * 1.3, v.z + c * 1.3, v.y), gb = this.ground(v.x - s * 1.3, v.z - c * 1.3, v.y); if (v.y > g + 0.12) { v.fall = (v.fall ?? 0) + 9.8 * dt; v.y = Math.max(g, v.y - v.fall * dt); } else { v.fall = 0; v.y = damp(v.y, g, 18, dt); v.tilt = damp(v.tilt ?? 0, Math.atan((gb - gf) / 2.6), 9, dt); }
     v.speed = Math.hypot(v.vx, v.vz); v.braking = true;
     if (v.speed > 1) for (const o of this.local) if (o !== v && o.mode !== 'player' && o.mode !== 'cop' && Math.abs(o.x - v.x) < 6 && Math.abs(o.z - v.z) < 6 && collideBodies(v, o) > 0.5) { o.mode = 'loose'; o.still = 0; }
     if (v.speed < 0.15 && Math.abs(v.w) < 0.05) {
       v.vx = v.vz = v.w = 0; v.still += dt;
       if (v.still > 1.5) {
-        const l = v.lane, near = v.turn ? null : this.net.nearest(v.x, v.z, (e) => e === l.e); this.free(v);
+        const l = v.lane, near = v.turn ? null : this.net.nearest(v.x, v.z, (e) => e === l.e); if (near) roadY = this.net.height(near.e, near.s); this.free(v);
         const u = near ? (l.dir > 0 ? near.s : l.e.len - near.s) : 0, off = near ? near.off * l.dir - laneOf(l.e, l.lane) : 9; if (near) place(this.net, l, u, 0, S);
-        if (v.npc && near && Math.abs(off) < 1.6 && Math.abs(wrapAngle(Math.atan2(S.hx, S.hz) - v.heading)) < 0.45 && l.e.len - endSet(l) - u > 1) { v.mode = 'drive'; v.speed = 0; v.acc = 0; l.u = u; l.off = off; } // reanuda la marcha
+        if (v.npc && near && Math.abs(roadY - v.y) < 0.6 && Math.abs(off) < 1.6 && Math.abs(wrapAngle(Math.atan2(S.hx, S.hz) - v.heading)) < 0.45 && l.e.len - endSet(l) - u > 1) { v.mode = 'drive'; v.speed = 0; v.acc = 0; l.u = u; l.off = off; } // reanuda la marcha
         else v.mode = 'parked';
       }
     } else v.still = 0;
@@ -316,7 +329,7 @@ export class Traffic {
   /** Choque del coche del jugador contra cualquier vehículo cercano. */
   collide(p: Body, onHit: (h: Hit, v: Vehicle) => void) {
     for (const v of this.local) {
-      if (v.mode === 'player' || v.mode === 'cop' || Math.abs(v.x - p.x) > 6 || Math.abs(v.z - p.z) > 6) continue;
+      if (v.mode === 'player' || v.mode === 'cop' || Math.abs(v.x - p.x) > 6 || Math.abs(v.z - p.z) > 6 || Math.abs(v.y - (p.y ?? 0)) > 2) continue;
       const imp = collideBodies(p, v, (h) => onHit(h, v));
       if (imp > 0) { v.near = false; v.cool = 3; }
       if (imp > 0.6 && v.mode !== 'loose') { v.mode = 'loose'; v.still = 0; }
@@ -325,11 +338,11 @@ export class Traffic {
   }
 
   /** Detecta adelantamientos por los pelos. */
-  nearMiss(p: Obb & { vx: number; vz: number }, cb: (v: Vehicle, moving: boolean) => void) {
+  nearMiss(p: Obb & { y: number; vx: number; vz: number }, cb: (v: Vehicle, moving: boolean) => void) {
     big.x = p.x; big.z = p.z; big.heading = p.heading; big.halfL = p.halfL; big.halfW = p.halfW + 0.85;
     for (const v of this.local) {
       if (v.mode === 'player') continue;
-      if (Math.abs(v.x - p.x) > 7 || Math.abs(v.z - p.z) > 7) { v.near = false; continue; }
+      if (Math.abs(v.y - p.y) > 2 || Math.abs(v.x - p.x) > 7 || Math.abs(v.z - p.z) > 7) { v.near = false; continue; }
       if (v.cool > 0 || v.mode === 'loose') continue;
       const close = !!obbContact(big, v, ct), rel = Math.hypot(p.vx - v.vx, p.vz - v.vz);
       if (close && rel > 14) v.near = true;
@@ -341,9 +354,10 @@ export class Traffic {
   clear(x: number, z: number, r: number) { for (const v of this.cars) if (v.npc && !v.cop && Math.hypot(v.x - x, v.z - z) < r) { this.free(v); v.mode = 'parked'; v.turn = null; v.still = 99; v.x = 1e5; } }
 
   /** Empuja al peatón fuera de los coches. Devuelve el que le da un golpe en marcha, si lo hay. */
-  pushPerson(o: { x: number; z: number }, r: number, extra: (Obb & { vx: number; vz: number })[]): { vx: number; vz: number; side: number } | null {
+  pushPerson(o: { x: number; y: number; z: number }, r: number, extra: (Obb & { y: number; vx: number; vz: number })[]): { vx: number; vz: number; side: number } | null {
     let hit: { vx: number; vz: number; side: number } | null = null;
-    const test = (b: Obb & { vx: number; vz: number }) => {
+    const test = (b: Obb & { y: number; vx: number; vz: number }) => {
+      if (Math.abs(o.y - b.y) > 1.7) return;
       const dx = o.x - b.x, dz = o.z - b.z; if (dx * dx + dz * dz > 12) return;
       const s = Math.sin(b.heading), c = Math.cos(b.heading), f = dx * s + dz * c, l = dx * c - dz * s;
       const pf = b.halfL + r - Math.abs(f), pl = b.halfW + r - Math.abs(l);
@@ -357,10 +371,10 @@ export class Traffic {
   }
 
   /** Vehículo más próximo al que se puede subir desde un punto. */
-  nearest(x: number, z: number, max: number): Vehicle | null {
+  nearest(x: number, y: number, z: number, max: number): Vehicle | null {
     let best: Vehicle | null = null, bd = max;
     for (const v of this.local) {
-      const dx = x - v.x, dz = z - v.z; if (dx * dx + dz * dz > 30 || Math.hypot(v.vx, v.vz) > 4.5 || (v.cop && v.npc)) continue;
+      const dx = x - v.x, dz = z - v.z; if (dx * dx + dz * dz > 30 || Math.abs(v.y - y) > 1.7 || Math.hypot(v.vx, v.vz) > 4.5 || (v.cop && v.npc)) continue;
       const s = Math.sin(v.heading), c = Math.cos(v.heading), d = Math.hypot(Math.max(0, Math.abs(dx * s + dz * c) - v.halfL), Math.max(0, Math.abs(dx * c - dz * s) - v.halfW));
       if (d < bd) { bd = d; best = v; }
     }
@@ -388,12 +402,12 @@ export class Traffic {
     const fl = Math.hypot(dirV.x, dirV.z) || 1, fx = dirV.x / fl, fz = dirV.z / fl;
     for (const v of this.cars) {
       const dx = v.x - cam.position.x, dz = v.z - cam.position.z, d2 = dx * dx + dz * dz;
-      if (d2 > 220 * 220) continue;
+      if (d2 > this.span * this.span) continue;
       if (d2 > 55 * 55 && (dx * fx + dz * fz) < Math.sqrt(d2) * 0.45) continue;
       const lod = v.type + (d2 > LOD * LOD ? this.models.length / 2 : 0), k = n[lod]; if (k >= MAX) continue;
       n[lod]++;
-      if (v.lean) M.makeRotationFromEuler(eul.set(v.lean.pitch, v.heading, v.lean.roll, 'YXZ')); else M.makeRotationY(v.heading);
-      M.setPosition(v.x, v.y, v.z); if (v.lean) MY.makeRotationY(v.heading).setPosition(v.x, v.y, v.z); else MY.copy(M);
+      if (v.lean) M.makeRotationFromEuler(eul.set(v.lean.pitch + (v.mode === 'player' || v.mode === 'cop' ? 0 : v.tilt ?? 0), v.heading, v.lean.roll, 'YXZ')); else M.makeRotationFromEuler(eul.set(v.tilt ?? 0, v.heading, 0, 'YXZ'));
+      M.setPosition(v.x, v.y, v.z); if (v.lean) MY.makeRotationFromEuler(eul.set(v.tilt ?? 0, v.heading, 0, 'YXZ')).setPosition(v.x, v.y, v.z); else MY.copy(M);
       const m = this.meshes[lod];
       for (const q of [m.paint, m.trim, m.glass, m.head, m.tail, m.plates]) q.setMatrixAt(k, M);
       const pn = v.plate; m.plates.setColorAt(k, col.setRGB((pn % 4) / 4, Math.floor(pn / 4) / 8, 0));
@@ -426,6 +440,7 @@ export class Traffic {
     this.pools.count = pools; this.pools.visible = pools > 0; this.pools.instanceMatrix.needsUpdate = true;
   }
 }
+let roadY = 0;
 const big: Obb = { x: 0, z: 0, heading: 0, halfL: 0, halfW: 0 };
 const ct: Contact = { nx: 0, nz: 0, depth: 0, px: 0, pz: 0 };
 const W = new THREE.Matrix4(), eul = new THREE.Euler(), tmpS = new THREE.Vector3();

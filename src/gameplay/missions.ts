@@ -2,7 +2,7 @@
 import type { SaveData } from '../core/save';
 import { makeRng } from '../core/util';
 import { toLocal } from '../world/geo';
-import { laneOf, type Spot } from '../world/network';
+import { isHilly, laneOf, type Spot } from '../world/network';
 import { CURB, type CityPlan, type Strip } from '../world/plan';
 
 export type PointKind = 'delivery' | 'package' | 'drop' | 'radar' | 'drift' | 'case' | 'garage';
@@ -45,7 +45,7 @@ export class Missions {
   constructor(private plan: CityPlan, private save: SaveData, private ev: MissionEvents) {
     // paradas: junto al bordillo, a mitad de cada tramo de calle
     const net = plan.net, S: Spot = { x: 0, z: 0, hx: 0, hz: 1 };
-    for (const e of net.edges) { if (e.dead || e.oneway || e.len - e.sa - e.sb < 44) continue; const m = (e.sa + e.len - e.sb) / 2; for (const s of [-1, 1]) { net.at(e, m + s * 9, s * laneOf(e, e.lanes - 1), S); this.stops.push({ x: S.x, z: S.z }); } }
+    for (const e of net.edges) { if (e.dead || e.oneway || isHilly(e) || e.len - e.sa - e.sb < 44) continue; const m = (e.sa + e.len - e.sb) / 2; for (const s of [-1, 1]) { net.at(e, m + s * 9, s * laneOf(e, e.lanes - 1), S); this.stops.push({ x: S.x, z: S.z }); } }
 
     // maletines y paquetes a pie: reparto fijo para que la partida guardada sea coherente
     const by = (k: string) => plan.footSpots.filter((f) => f.kind === k);
@@ -61,7 +61,7 @@ export class Missions {
     this.points.push({ kind: 'garage', x: plan.garage.x, y: CURB, z: plan.garage.z, r: 4.5, id: 0, name: 'Talleres Ródenas', active: true });
     for (const p of this.points) if (p.kind === 'delivery' || p.kind === 'package') this.reroll(p);
 
-    const radar = (x: number, z: number, name: string) => { const n = net.nearest(x, z, (e) => !e.oneway && !e.dead); net.at(n.e, Math.max(n.e.sa + 8, Math.min(n.e.len - n.e.sb - 8, n.s)), 0, S); this.radars.push({ x: S.x, z: S.z, half: n.e.w / 2, heading: Math.atan2(S.hx, S.hz), name, cool: 0, side: 1 }); };
+    const radar = (x: number, z: number, name: string) => { const n = net.nearest(x, z, (e) => !e.oneway && !e.dead && !isHilly(e)); net.at(n.e, Math.max(n.e.sa + 8, Math.min(n.e.len - n.e.sb - 8, n.s)), 0, S); this.radars.push({ x: S.x, z: S.z, half: n.e.w / 2, heading: Math.atan2(S.hx, S.hz), name, cool: 0, side: 1 }); };
     radar(-201, 60, 'Avenida del Puerto'); radar(193, 60, 'Gran Avenida'); radar(150, -187, 'Avenida Central'); radar(-20, 191, 'Avenida del Sol'); radar(-385, -20, 'Paseo Marítimo'); radar(745, -200, 'Ronda B-10');
     this.zones = plan.driftZones.map((z) => ({ ...z, score: 0, inside: false, idle: 0, cool: 0 }));
   }

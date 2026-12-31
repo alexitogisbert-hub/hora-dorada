@@ -1,6 +1,6 @@
 /** Persona animada: capturas elegidas por `Motion`, acciones sueltas, pies que pisan de verdad, reacciones con muelles, caídas con física y gestos de la cara. */
 import * as THREE from 'three';
-import type { ColliderGrid } from '../core/collision';
+import type { ColliderGrid, Ground } from '../core/collision';
 import { clamp } from '../core/util';
 import { BONES, type Motion, quick } from './motion';
 import { Ragdoll, type Obstacle } from './ragdoll';
@@ -178,7 +178,7 @@ export class Figure {
   }
 
   // ------------------------------------------------------------- caídas
-  fall(grid: ColliderGrid, ground: (x: number, z: number) => number, vel: THREE.Vector3, spin: THREE.Vector3, tone = 1) {
+  fall(grid: ColliderGrid, ground: Ground, vel: THREE.Vector3, spin: THREE.Vector3, tone = 1) {
     if (this.doll) { this.doll.push(vel); return; }
     this.root.updateWorldMatrix(true, true); this.shot = null;
     this.doll = new Ragdoll(this.bones, grid, ground, vel, spin, tone); this.pain = 1;

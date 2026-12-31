@@ -1,42 +1,42 @@
 /** Calzadas, bordillos, aceras, marcas viales y semáforos sobre la red de calles. */
 import * as THREE from 'three';
 import { patch } from '../render/materials';
-import type { Batcher } from './batch';
+import type { Batch, Batcher } from './batch';
 import { area, clip, dist, frame, type P } from './geo';
-import { type Edge, type Spot } from './network';
+import { isHilly, isOut as outside, type Edge, type Spot } from './network';
 import { CURB, type CityPlan, type PropAt } from './plan';
 import * as Props from './props';
 import type { Pbr } from './textures';
 
 const C = (h: number) => new THREE.Color(h), WHITE = C(0xffffff);
 export const roadMeshes: THREE.Mesh[] = [];
-const S: Spot = { x: 0, z: 0, hx: 0, hz: 1 };
-const outside = (e: Edge) => e.kind === 'ronda' || e.kind === 'carretera' || e.kind === 'barrio';
+const S: Spot = { x: 0, z: 0, hx: 0, hz: 1, y: 0 };
 
 /** Franja que sigue un tramo entre dos distancias laterales; `f` recibe las cuatro esquinas de cada pieza. */
-function along(p: CityPlan, e: Edge, s0: number, s1: number, o0: number, o1: number, step: number, f: (a: P, b: P, c: P, d: P, s: number) => void) {
-  const cuts = [s0, ...(e.pts.length > 2 ? Array.from({ length: Math.max(0, Math.ceil((s1 - s0) / step) - 1) }, (_, k) => s0 + ((s1 - s0) * (k + 1)) / Math.ceil((s1 - s0) / step)) : []), s1]; let a: P | null = null, b: P | null = null, was = s0;
-  for (const s of cuts) { p.net.at(e, s, 0, S); const l: P = [S.x - S.hz * o0, S.z + S.hx * o0], r: P = [S.x - S.hz * o1, S.z + S.hx * o1]; if (a && b) f(a, b, r, l, was); a = l; b = r; was = s; }
+function along(p: CityPlan, e: Edge, s0: number, s1: number, o0: number, o1: number, step: number, f: (a: P, b: P, c: P, d: P, s: number, y0: number, y1: number) => void) {
+  const cuts = [s0, ...(e.pts.length > 2 ? Array.from({ length: Math.max(0, Math.ceil((s1 - s0) / step) - 1) }, (_, k) => s0 + ((s1 - s0) * (k + 1)) / Math.ceil((s1 - s0) / step)) : []), s1]; let a: P | null = null, b: P | null = null, was = s0, y = 0;
+  for (const s of cuts) { p.net.at(e, s, 0, S); const l: P = [S.x - S.hz * o0, S.z + S.hx * o0], r: P = [S.x - S.hz * o1, S.z + S.hx * o1]; if (a && b) f(a, b, r, l, was, y, S.y!); a = l; b = r; was = s; y = S.y!; }
 }
 
-export function roadSurface(p: CityPlan, B: Batcher, group: THREE.Group, asphalt: Pbr) {
+export function roadSurface(p: CityPlan, B: Batcher, group: THREE.Group, asphalt: Pbr, earth: Pbr, each: (m: THREE.Mesh) => void) {
   const road = patch(new THREE.MeshStandardMaterial({ map: asphalt.map, normalMap: asphalt.normalMap, roughnessMap: asphalt.orm, aoMap: asphalt.orm, roughness: 1, normalScale: new THREE.Vector2(0.9, 0.9) }), 'road');
   // los cascos se cortan en losas para que la interpolación de la niebla sea precisa y se descarten fuera de cámara
-  const T = 96, tiles = new Map<string, P[][]>(), put = (q: P[]) => { const cx = q.reduce((s, v) => s + v[0], 0) / q.length, cz = q.reduce((s, v) => s + v[1], 0) / q.length, k = `${Math.floor(cx / T / 2)},${Math.floor(cz / T / 2)}`; tiles.has(k) ? tiles.get(k)!.push(q) : tiles.set(k, [q]); };
+  const T = 96, tiles = new Map<string, { q: P[]; y: number[] | null }[]>(), put = (q: P[], y: number[] | null = null, dirt = false) => { const cx = q.reduce((s, v) => s + v[0], 0) / q.length, cz = q.reduce((s, v) => s + v[1], 0) / q.length, k = `${Math.floor(cx / T / 2)},${Math.floor(cz / T / 2)}${dirt ? 't' : ''}`; tiles.has(k) ? tiles.get(k)!.push({ q, y }) : tiles.set(k, [{ q, y }]); };
   for (const O of p.towns) {
     const x0 = Math.min(...O.map((v) => v[0])), x1 = Math.max(...O.map((v) => v[0])), z0 = Math.min(...O.map((v) => v[1])), z1 = Math.max(...O.map((v) => v[1]));
     for (let x = x0; x < x1; x += T) for (let z = z0; z < z1; z += T) { let q = clip(O, -1, 0, -x); q = clip(q, 1, 0, x + T); q = clip(q, 0, -1, -z); q = clip(q, 0, 1, z + T); if (q.length > 2 && Math.abs(area(q)) > 0.5) put(q); }
   }
-  const disc = (x: number, z: number, r: number) => put(Array.from({ length: 24 }, (_, k): P => { const a = (-k / 24) * 6.28319; return [x + Math.cos(a) * r, z + Math.sin(a) * r]; }));
-  for (const e of p.net.edges) if (e.out || outside(e)) along(p, e, 0, e.len, -e.w / 2, e.w / 2, e.out ? 9 : 5, (a, b, c, d) => put([a, d, c, b]));
-  for (const n of p.net.nodes) { const w = Math.max(0, ...n.es.map((i) => p.net.edges[i]).filter((e) => e.out || outside(e)).map((e) => e.w)); if (w) disc(n.x, n.z, w / 2 - 0.02); }
+  const disc = (x: number, z: number, r: number, y = 0, dirt = false) => put(Array.from({ length: 40 }, (_, k): P => { const a = (-k / 40) * 6.28319; return [x + Math.cos(a) * r, z + Math.sin(a) * r]; }), Array(40).fill(y), dirt);
+  for (const e of p.net.edges) if (e.out || outside(e)) along(p, e, 0, e.len, -e.w / 2, e.w / 2, e.out ? 9 : 5, (a, b, c, d, _s, y0, y1) => put([a, d, c, b], [y0, y1, y1, y0], e.kind === 'pista'));
+  for (const n of p.net.nodes) { const es = n.es.map((i) => p.net.edges[i]).filter((e) => e.out || outside(e)), w = Math.max(0, ...es.map((e) => e.w)); if (!w || es.some((e) => e.kind === 'autopista') || (n.es.length === 2 && es[0].y)) continue; const e = es[0]; disc(n.x, n.z, w / 2 - 0.02, e.y ? (e.a === n.id ? e.y[0] : e.y[e.y.length - 1]) : 0, es.every((q) => q.kind === 'pista')); }
   for (const [x, z] of p.out.bulbs) disc(x, z, 9);
-  for (const l of tiles.values()) {
+  const dirt = patch(new THREE.MeshStandardMaterial({ map: earth.map, normalMap: earth.normalMap, roughness: 1, color: 0xd6cfc0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), 'soil');
+  for (const [key, l] of tiles) {
     const pos: number[] = [], idx: number[] = [];
-    for (const q of l) { const i = pos.length / 3; for (const [x, z] of q) pos.push(x, 0, z); for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(q.map(([x, z]) => new THREE.Vector2(x, z)), [])) { const up = (q[b][0] - q[a][0]) * (q[c][1] - q[a][1]) - (q[b][1] - q[a][1]) * (q[c][0] - q[a][0]) < 0; idx.push(i + a, i + (up ? b : c), i + (up ? c : b)); } }
+    for (const { q, y } of l) { const i = pos.length / 3; q.forEach(([x, z], k) => pos.push(x, y ? y[k] : 0, z)); for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(q.map(([x, z]) => new THREE.Vector2(x, z)), [])) { const up = (q[b][0] - q[a][0]) * (q[c][1] - q[a][1]) - (q[b][1] - q[a][1]) * (q[c][0] - q[a][0]) < 0; idx.push(i + a, i + (up ? b : c), i + (up ? c : b)); } }
     const g = new THREE.BufferGeometry(), n = pos.length / 3, nor = new Float32Array(n * 3), uv = new Float32Array(n * 2); for (let i = 0; i < n; i++) { nor[i * 3 + 1] = 1; uv[i * 2] = pos[i * 3] / 9; uv[i * 2 + 1] = -pos[i * 3 + 2] / 9; }
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx); g.computeBoundingSphere();
-    const m = new THREE.Mesh(g, road); m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m); roadMeshes.push(m);
+    const m = new THREE.Mesh(g, key.endsWith('t') ? dirt : road); m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m); if (m.material === road) roadMeshes.push(m); each(m);
   }
 
   // manzanas: losa y bordillo
@@ -62,10 +62,37 @@ export function roadSurface(p: CityPlan, B: Batcher, group: THREE.Group, asphalt
     }
   }
   roadEnds(p, B);
+  // arcenes de tierra que cosen la calzada con el terreno, y tableros de los puentes
+  const soil = C(0xbdb8a4), slab = C(0xb4afa5);
+  for (const e of p.net.edges) if (isHilly(e)) for (const sd of [-1, 1]) {
+    const o = (sd * e.w) / 2, out = sd * (e.w / 2 + (e.kind === 'pista' ? 0.7 : 1.7));
+    const cut = (n: number, s: number) => (p.net.nodes[n].es.some((i) => !isHilly(p.net.edges[i])) ? s : 0); // en un cruce con la ciudad no hay arcén
+    along(p, e, cut(e.a, e.sa), e.len - cut(e.b, e.sb), Math.min(o, out), Math.max(o, out), 6, (a, b, c, d, s0, y0, y1) => {
+      const i = e.cum.findIndex((q) => q > s0 + 0.1), deck = !!e.deck && i > 0 && (e.deck[i - 1] || e.deck[i]), [i0, i1, o1, o0] = sd > 0 ? [a, d, c, b] : [b, c, d, a]; // interior y exterior del arcén
+      if (deck) { const k = B.get('concrete', i0[0], i0[1]), t = 1.15, l = dist(i0, i1) / 3; if (sd > 0) fascia(k, i0, i1, y0, y1, t, l, slab); else fascia(k, i1, i0, y1, y0, t, l, slab); return; }
+      const h0 = Math.min(p.land.height(...o0), y0 - 0.06) - 0.12, h1 = Math.min(p.land.height(...o1), y1 - 0.06) - 0.12, k = B.get('path', i0[0], i0[1]), v = (q: P) => [q[0] / 3, -q[1] / 3];
+      if (sd > 0) k.quad([i0[0], y0 - 0.005, i0[1]], [o0[0], h0, o0[1]], [o1[0], h1, o1[1]], [i1[0], y1 - 0.005, i1[1]], [0, 1, 0], [...v(i0), ...v(o0), ...v(o1), ...v(i1)], soil); else k.quad([o0[0], h0, o0[1]], [i0[0], y0 - 0.005, i0[1]], [i1[0], y1 - 0.005, i1[1]], [o1[0], h1, o1[1]], [0, 1, 0], [...v(o0), ...v(i0), ...v(i1), ...v(o1)], soil);
+    });
+  }
+  bridges(p, B, slab);
+}
+/** Canto de un tablero, visto desde fuera, de A a B. */
+function fascia(k: Batch, a: P, b: P, y0: number, y1: number, t: number, l: number, col: THREE.Color) { const d = dist(a, b) || 1, tx = (b[0] - a[0]) / d, tz = (b[1] - a[1]) / d; k.quad([b[0], y1 - t, b[1]], [a[0], y0 - t, a[1]], [a[0], y0, a[1]], [b[0], y1, b[1]], [-tz, 0, tx], [0, 0, l, 0, l, 0.4, 0, 0.4], col); }
+/** Cara inferior, pilares y estribos. */
+function bridges(p: CityPlan, B: Batcher, col: THREE.Color) {
+  for (const e of p.net.edges) if (e.deck) {
+    const on = (s: number) => { const i = Math.max(1, e.cum.findIndex((q) => q >= s)); return e.deck![i - 1] || e.deck![i]; }; let s0 = 0; while (s0 < e.len) {
+      while (s0 < e.len && !on(s0)) s0 += 1; if (s0 >= e.len) break; let s1 = s0; while (s1 < e.len && on(s1)) s1 += 1; const h = e.w / 2;
+      along(p, e, s0, s1, -h, h, 6, (a, b, c, d, _s, y0, y1) => B.get('concrete', a[0], a[1]).quad([d[0], y1 - 1.15, d[1]], [c[0], y1 - 1.15, c[1]], [b[0], y0 - 1.15, b[1]], [a[0], y0 - 1.15, a[1]], [0, -1, 0], [0, 0, e.w / 3, 0, e.w / 3, 2, 0, 2], C(0x8d887e)));
+      const n = Math.max(1, Math.round((s1 - s0) / 26)); // pilares: solo donde no hay calzada ni cauce debajo
+      for (let i = 0; i <= n; i++) { p.net.at(e, s0 + ((s1 - s0) * i) / n, 0, S); const { x, z, hx, hz } = S, y = S.y! - 1.1, a = Math.atan2(hx, hz), end = i === 0 || i === n, g = Math.min(p.land.height(x, z), p.land.height(x + hx * 5, z + hz * 5), p.land.height(x - hx * 5, z - hz * 5)) - 1.5; if (!end && (p.land.water(x, z) < 4 || p.land.paved(x, z, y - 2.5))) continue; B.frame = frame(x, z, a); if (end) B.get('concrete', 0, 0).box(-h, g, -0.6, h, y, 0.6, 1 / 3, col); else for (const u of [-h * 0.55, h * 0.55]) B.get('concrete', 0, 0).box(u - 0.55, g, -0.55, u + 0.55, y, 0.55, 1 / 3, col); B.frame = null; }
+      s0 = s1 + 1;
+    }
+  }
 }
 function roadEnds(p: CityPlan, B: Batcher) {
   for (const e of p.out.ends) {
-    const f = frame(e.x - e.hx * 3, e.z - e.hz * 3, Math.atan2(e.hx, e.hz)), h = e.w / 2 + 1.5; B.frame = f; const c = B.get('concrete', 0, 0), n = Math.round((2 * h) / 2.2);
+    const f = frame(e.x - e.hx * 3, e.z - e.hz * 3, Math.atan2(e.hx, e.hz)), h = e.w / 2 + 1.5; f.y = p.land.ground(f.x, f.z); B.frame = f; const c = B.get('concrete', 0, 0), n = Math.round((2 * h) / 2.2);
     for (let i = 0; i < n; i++) { const x0 = -h + (2 * h * i) / n + 0.04, x1 = -h + (2 * h * (i + 1)) / n - 0.04, col = C(i % 2 ? 0xe9e6de : 0xc8371f); c.box(x0, -0.05, -0.32, x1, 0.32, 0.32, 0.5, col, false); c.box(x0, 0.32, -0.16, x1, 1, 0.16, 0.5, col, false); }
     B.frame = null;
   }
@@ -74,12 +101,16 @@ function roadEnds(p: CityPlan, B: Batcher) {
 /** Triángulos y rayas pintadas: siempre a partir de la distancia recorrida y la separación al eje. */
 export function markings(p: CityPlan, B: Batcher) {
   const W = C(0xe8e6df), Y = 0.012, net = p.net;
-  const line = (e: Edge, off: number, s0: number, s1: number, w: number, step = 6) => { if (s1 - s0 < 0.3) return; along(p, e, s0, s1, off - w / 2, off + w / 2, step, (a, b, c, d, s) => { const l = dist(a, d) * 0.31, u = s * 0.31; B.get('paint', a[0], a[1]).quad([a[0], Y, a[1]], [b[0], Y, b[1]], [c[0], Y, c[1]], [d[0], Y, d[1]], [0, 1, 0], [0, u, w * 0.31, u, w * 0.31, u + l, 0, u + l], W); }); };
+  const line = (e: Edge, off: number, s0: number, s1: number, w: number, step = 6) => { if (s1 - s0 < 0.3) return; along(p, e, s0, s1, off - w / 2, off + w / 2, step, (a, b, c, d, s, y0, y1) => { const l = dist(a, d) * 0.31, u = s * 0.31; B.get('paint', a[0], a[1]).quad([a[0], y0 + Y, a[1]], [b[0], y0 + Y, b[1]], [c[0], y1 + Y, c[1]], [d[0], y1 + Y, d[1]], [0, 1, 0], [0, u, w * 0.31, u, w * 0.31, u + l, 0, u + l], W); }); };
   const dash = (e: Edge, off: number, s0: number, s1: number, len: number, gap: number, w: number) => { for (let q = s0; q < s1 - len; q += len + gap) line(e, off, q, q + len, w, 3); };
   for (const e of net.edges) {
     const ends = [[e.a, e.sa], [e.b, e.sb]].map(([n, s]) => ({ n: net.nodes[n], s })), far = outside(e), big = ends.map((q) => q.n.es.length > 2), near = ends.map((q, i) => (big[i] ? q.s + (far ? 2 : 6.5) : 0)), s0 = near[0], s1 = e.len - near[1], half = e.w / 2;
+    if (e.kind === 'pista') continue;
+    if (e.kind === 'autopista') { // los carriles no se interrumpen en los enlaces; la línea de la derecha, sí
+      for (const d of [-1, 1]) { line(e, d * 0.55, 0, e.len, 0.12); dash(e, d * 3.75, 0, e.len, 4, 8, 0.13); line(e, d * (half - 1.7), big[0] ? 62 : 0, e.len - (big[1] ? 62 : 0), 0.16); } continue;
+    }
     if (e.kind === 'barrio') { dash(e, 0, s0, s1, 2, 5, 0.1); continue; }
-    if (e.oneway) { line(e, -half + 0.4, 0, e.len, 0.12); line(e, half - 0.4, 0, e.len, 0.12); continue; }
+    if (e.oneway) { const q = e.kind === 'enlace' ? [net.nodes[e.a].es.some((i) => net.edges[i].kind === 'autopista') ? 58 : 14, net.nodes[e.b].es.some((i) => net.edges[i].kind === 'autopista') ? 58 : 14] : [0, 0]; line(e, -half + 0.4, q[0], e.len - q[1], 0.12); line(e, half - 0.4, q[0], e.len - q[1], 0.12); continue; }
     if (e.lanes === 2) { line(e, -0.14, s0, s1, 0.12); line(e, 0.14, s0, s1, 0.12); for (const d of [-1, 1]) dash(e, d * 3.75, s0, s1, 2.6, 4.9, 0.13); } else dash(e, 0, s0, s1, 2.8, 3.7, 0.13);
     if (e.w > 10 || far) for (const d of [-1, 1]) line(e, d * (e.parking && !(e.out && e.out.side === d) ? half - 2.45 : half - 0.35), s0, s1, 0.11);
     if (far) continue;

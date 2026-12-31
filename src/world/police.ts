@@ -1,6 +1,6 @@
 /** Policía: denuncias, nivel de búsqueda, patrulleros con física propia y agentes a pie. */
 import * as THREE from 'three';
-import type { ColliderGrid } from '../core/collision';
+import type { ColliderGrid, Ground } from '../core/collision';
 import type { Rig } from '../core/models';
 import { clamp, makeRng, wrapAngle } from '../core/util';
 import { CarPhysics, collideBodies, collideStatic, type CarInput, type Hit } from '../entities/carPhysics';
@@ -48,7 +48,7 @@ export class Police {
   private rng = makeRng(91); private call: { w: Walker; t: number; heat: number; x: number; z: number } | null = null;
   private trail: { x: number; z: number }[] = []; private last = { x: 0, z: 0 }; private wait = 0; private over = false;
 
-  constructor(private plan: CityPlan, private grid: ColliderGrid, private ground: (x: number, z: number) => number, private traffic: Traffic, private people: People, rigs: Rig[], scene: THREE.Object3D) {
+  constructor(private plan: CityPlan, private grid: ColliderGrid, private ground: Ground, private traffic: Traffic, private people: People, rigs: Rig[], scene: THREE.Object3D) {
     const m = traffic.spec(0);
     for (let i = 0; i < FLEET; i++) {
       const v = traffic.addCop(), p = new CarPhysics();
@@ -100,7 +100,7 @@ export class Police {
   private beat(u: Unit, view: View) { this.park(u); if (this.traffic.dispatch(u.v!, view)) u.state = 'ronda'; }
   /** Pasa de circular con el tráfico a perseguir. */
   private engage(u: Unit) {
-    const v = u.v!; u.p.place(v.x, v.z, v.heading); u.p.vx = v.vx; u.p.vz = v.vz; v.mode = 'cop'; v.npc = true; v.turn = null; v.siren = true; u.state = 'coche';
+    const v = u.v!; u.p.place(v.x, v.z, v.heading, v.y); u.p.vx = v.vx; u.p.vz = v.vz; v.mode = 'cop'; v.npc = true; v.turn = null; v.siren = true; u.state = 'coche';
     u.stuck = u.back = u.lost = u.far = 0; u.path = []; u.think = 0; u.goal.x = this.last.x; u.goal.z = this.last.z; u.p.tuning = { topSpeed: TOP[this.level] * 1.04, accel: PUSH[this.level], grip: 1.04 }; u.p.nitro = 0;
   }
   private sendOne(me: Suspect, view: View) {
@@ -165,7 +165,7 @@ export class Police {
     if (u.state === 'ronda') { u.v!.siren = false; return false; }
     const { w, p } = u, afoot = w.on, x = afoot ? w.x : p.x, z = afoot ? w.z : p.z, d = Math.hypot(me.x - x, me.z - z);
     if ((u.think -= dt) <= 0) { u.think = TICK; this.look(u, me, d, x, z, afoot); }
-    const away = (px: number, pz: number) => { const dx = px - view.x, dz = pz - view.z, l = Math.hypot(dx, dz); return l > 160 || (l > 35 && ((dx * view.fx + dz * view.fz) / l < 0.2 || !this.clear(view.x, 1.6, view.z, px, 1.3, pz))); };
+    const away = (px: number, pz: number) => { const dx = px - view.x, dz = pz - view.z, l = Math.hypot(dx, dz); return l > 160 || (l > 35 && ((dx * view.fx + dz * view.fz) / l < 0.2 || !this.clear(view.x, this.ground(view.x, view.z) + 1.6, view.z, px, this.ground(px, pz) + 1.3, pz))); };
     let grab = false;
 
     if (u.state === 'retira') {
@@ -202,13 +202,13 @@ export class Police {
   /** Vista y ruta, cinco veces por segundo. */
   private look(u: Unit, me: Suspect, d: number, x: number, z: number, afoot: boolean) {
     if (u.state === 'retira') { if (!u.path.length || this.ends(u) < 14) { const near = this.plan.net.nodes.filter((n) => Math.hypot(n.x - u.p.x, n.z - u.p.z) < 420 && Math.hypot(n.x - u.p.x, n.z - u.p.z) > 60), n = this.rng.pick(near.length ? near : this.plan.net.nodes); u.goal.x = n.x; u.goal.z = n.z; u.path = this.plan.net.route(u.p.x, u.p.z, n.x, n.z).pts; } return; }
-    const eye = afoot ? this.ground(x, z) + 1.6 : 1.35; u.sees = !(afoot && u.w.down) && !me.dead && d < (afoot ? 45 : me.inCar ? 85 : 60) && this.clear(x, eye, z, me.x, me.y + (me.inCar ? 1.1 : 1.45), me.z);
+    const eye = afoot ? this.ground(x, z, u.w.root.position.y) + 1.6 : u.p.y + 1.35; u.sees = !(afoot && u.w.down) && !me.dead && d < (afoot ? 45 : me.inCar ? 85 : 60) && this.clear(x, eye, z, me.x, me.y + (me.inCar ? 1.1 : 1.45), me.z);
     if (afoot || u.state !== 'coche') return;
     if (this.seen || this.hidden < 1.5) { u.goal.x = me.x; u.goal.z = me.z; }
     else if (Math.hypot(u.goal.x - u.p.x, u.goal.z - u.p.z) < 22 || this.ends(u) < 10) { // sin verlo: rastrea los alrededores del último sitio
       const k = 45 + this.hidden * 6; const n = this.plan.net.nearest(this.last.x + this.rng.range(-k, k), this.last.z + this.rng.range(-k, k)), q = this.plan.net.at(n.e, n.s, 0, S); u.goal.x = q.x; u.goal.z = q.z;
     }
-    u.direct = u.sees && d < 65 && this.grid.sweep(u.p.x, 0.7, u.p.z, me.x, 0.7, me.z, 0.95) >= 1;
+    u.direct = u.sees && d < 65 && this.grid.sweep(u.p.x, u.p.y + 0.7, u.p.z, me.x, me.y + 0.7, me.z, 0.95) >= 1;
     u.path = this.plan.net.route(u.p.x, u.p.z, u.goal.x, u.goal.z).pts;
   }
   /** Metros que quedan hasta el final de la ruta. */
@@ -273,7 +273,7 @@ export class Police {
   // ---------------------------------------------------------------- a pie
   /** Punto de la calle junto a la puerta del conductor. */
   private door(u: Unit) { const p = u.p, s = Math.sin(p.heading), c = Math.cos(p.heading), W = p.halfW + 0.55; const at = (m: number) => ({ x: p.x + s * 0.1 + c * m * W, z: p.z + c * 0.1 - s * m * W }), a = at(1); return this.people.open(a.x, a.z) || !this.people.open(at(-1).x, at(-1).z) ? a : at(-1); }
-  private dismount(u: Unit) { const a = this.door(u), v = u.v!; u.state = 'pie'; u.stuck = 0; v.npc = false; this.people.deploy(u.w, a.x, a.z, u.p.heading); }
+  private dismount(u: Unit) { const a = this.door(u), v = u.v!; u.state = 'pie'; u.stuck = 0; v.npc = false; this.people.deploy(u.w, a.x, a.z, u.p.heading, u.p.y); }
   private mount(u: Unit) { u.w.on = false; u.w.root.visible = false; u.v!.npc = true; u.stuck = u.back = 0; u.think = 0; }
   private toCar(w: Walker, c: CarPhysics) { const dx = w.x - c.x, dz = w.z - c.z, s = Math.sin(c.heading), k = Math.cos(c.heading); return Math.hypot(Math.max(0, Math.abs(dx * s + dz * k) - c.halfL), Math.max(0, Math.abs(dx * k - dz * s) - c.halfW)); }
   /** Va derecho si lo ve; si no, por el último punto visible del rastro del jugador. */

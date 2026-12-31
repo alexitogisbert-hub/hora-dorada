@@ -8,7 +8,7 @@ export class Batch {
   /** Sistema local en el que llegan las piezas; sin él, son coordenadas del mundo. */
   f: Frame | null = null;
 
-  private at(x: number, y: number, z: number) { const f = this.f; if (f) this.pos.push(f.x + x * f.c + z * f.s, y, f.z - x * f.s + z * f.c); else this.pos.push(x, y, z); }
+  private at(x: number, y: number, z: number) { const f = this.f; if (f) this.pos.push(f.x + x * f.c + z * f.s, y + (f.y ?? 0), f.z - x * f.s + z * f.c); else this.pos.push(x, y, z); }
   private dir(x: number, y: number, z: number) { const f = this.f; if (f) this.nor.push(x * f.c + z * f.s, y, z * f.c - x * f.s); else this.nor.push(x, y, z); }
 
   quad(a: number[], b: number[], c: number[], d: number[], n: number[], uv: number[], color: THREE.Color) {

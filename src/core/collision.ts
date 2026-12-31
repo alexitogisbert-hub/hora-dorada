@@ -5,6 +5,9 @@
 
 import { toLocal, toWorld, type Frame } from '../world/geo';
 
+/** Altura del suelo; con `y`, no cuenta lo que quede por encima (un puente visto desde abajo). */
+export type Ground = (x: number, z: number, y?: number) => number;
+
 export type ColliderKind = 'wall' | 'pole' | 'fence' | 'step';
 
 /** Con `f`, las medidas horizontales van en ese sistema local girado. */

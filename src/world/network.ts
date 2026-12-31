@@ -4,7 +4,12 @@
  */
 import { dist, lineLen, type P } from './geo';
 
-export type RoadKind = 'calle' | 'avenida' | 'ronda' | 'barrio' | 'carretera';
+/** `enlace` es un ramal de autopista y `pista`, un camino de tierra. */
+export type RoadKind = 'calle' | 'avenida' | 'ronda' | 'barrio' | 'carretera' | 'autopista' | 'enlace' | 'pista';
+/** Carreteras fuera de los cascos, sin manzanas a los lados. */
+export const isOut = (e: { kind: RoadKind }) => e.kind !== 'calle' && e.kind !== 'avenida';
+/** Las que siguen el relieve; las demás son llanas, a cota 0. */
+export const isHilly = (e: { kind: RoadKind }) => e.kind === 'carretera' || e.kind === 'autopista' || e.kind === 'enlace' || e.kind === 'pista';
 export interface Edge {
   id: number; a: number; b: number; pts: P[]; cum: number[]; len: number;
   w: number; lanes: number; parking: boolean; kind: RoadKind;
@@ -14,6 +19,12 @@ export interface Edge {
   dead: boolean;
   /** Acera exterior donde no hay manzana: lado (1 derecha, -1 izquierda) y ancho. */
   out: { side: 1 | -1; w: number } | null;
+  /** Altura de cada punto; sin ella, la calle es llana. */
+  y: number[] | null;
+  /** Qué puntos van sobre un puente. */
+  deck: boolean[] | null;
+  /** Número de la línea del plano de la que sale (-1 en las ciudades). */
+  line: number;
   /** Metros desde cada cruce hasta donde empieza la calle libre. */
   sa: number; sb: number;
 }
@@ -25,7 +36,8 @@ export interface Node {
   /** Fase del semáforo de cada tramo de `es`, y número de fases. */
   phase: number[]; phases: number; off: number;
 }
-export interface Spot { x: number; z: number; hx: number; hz: number }
+/** `y` es la altura de la calzada y `up`, lo que sube por metro. */
+export interface Spot { x: number; z: number; hx: number; hz: number; y?: number; up?: number }
 export interface Near { e: Edge; s: number; off: number; d: number }
 
 /** Separación de cada carril respecto al eje. */
@@ -40,7 +52,7 @@ export class Network {
 
   node(x: number, z: number): number { this.nodes.push({ id: this.nodes.length, x, z, es: [], lights: false, phase: [], phases: 1, off: 0 }); return this.nodes.length - 1; }
   edge(a: number, b: number, pts: P[], o: Partial<Edge> & { w: number }): Edge {
-    const e: Edge = { id: this.edges.length, a, b, pts, cum: [], len: 0, lanes: 1, parking: false, kind: 'calle', oneway: false, dead: false, out: null, sa: 0, sb: 0, ...o };
+    const e: Edge = { id: this.edges.length, a, b, pts, cum: [], len: 0, lanes: 1, parking: false, kind: 'calle', oneway: false, dead: false, out: null, y: null, deck: null, line: -1, sa: 0, sb: 0, ...o };
     this.edges.push(e); return e;
   }
   /** Calcula longitudes, orden de los cruces, retranqueos, semáforos y el índice espacial. */
@@ -83,7 +95,16 @@ export class Network {
     if (n > 2) { // mezcla con el tramo vecino para que las curvas no vayan a saltos
       const j = t < 0.5 ? i - 1 : i + 1; if (j >= 1 && j < n) { const p = e.pts[j - 1], q = e.pts[j], m = c[j] - c[j - 1] || 1, k = Math.abs(t - 0.5); hx += ((q[0] - p[0]) / m - hx) * k; hz += ((q[1] - p[1]) / m - hz) * k; const h = Math.hypot(hx, hz) || 1; hx /= h; hz /= h; }
     }
-    out.x = x - hz * off; out.z = z + hx * off; out.hx = hx; out.hz = hz; return out;
+    out.x = x - hz * off; out.z = z + hx * off; out.hx = hx; out.hz = hz;
+    if (e.y) { out.y = e.y[i - 1] + (e.y[i] - e.y[i - 1]) * t; out.up = (e.y[i] - e.y[i - 1]) / l; } else out.y = out.up = 0;
+    return out;
+  }
+  /** Altura de la calzada a `s` metros del principio. */
+  height(e: Edge, s: number): number { return e.y ? this.at(e, s, 0, T).y! : 0; }
+  /** En la autopista no se cruza la mediana: solo valen los movimientos hacia delante. */
+  turnOk(from: Edge, n: number, to: Edge): boolean {
+    if (from.kind !== 'autopista' && to.kind !== 'autopista') return true; if (from.kind !== 'autopista' && from.kind !== 'enlace') return true;
+    let d = Math.abs(this.leave(to, n) - this.leave(from, n)); if (d > Math.PI) d = 2 * Math.PI - d; return d > 1.7;
   }
   private probe(ids: Iterable<number>, x: number, z: number, best: Near | null, ok?: (e: Edge) => boolean): Near | null {
     let d2 = best ? best.d * best.d : Infinity;
@@ -112,23 +133,33 @@ export class Network {
       o.push(f(lo)); for (let i = 0; i < e.pts.length; i++) if (e.cum[i] > lo + 0.5 && e.cum[i] < hi - 0.5) o.push(e.pts[i]); o.push(f(hi)); return s0 <= s1 ? o : o.reverse();
     };
     let best = Infinity, pts: P[] = [p(A), p(B)];
-    if (A.e === B.e && (!A.e.oneway || B.s >= A.s)) { best = Math.abs(A.s - B.s); pts = cut(A.e, A.s, B.s); }
-    const N = this.nodes.length, D = new Float64Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), heap: [number, number][] = [];
+    // en la autopista, el sentido lo da el lado por el que se va
+    const way = (n: Near) => (n.e.oneway ? 1 : n.e.kind === 'autopista' && Math.abs(n.off) > 0.5 ? Math.sign(n.off) : 0), wa = way(A), wb = way(B);
+    if (A.e === B.e && (!wa || (B.s - A.s) * wa >= 0)) { best = Math.abs(A.s - B.s); pts = cut(A.e, A.s, B.s); }
+    // se busca por tramo y sentido (tramo·2, +1 si se recorre de b hacia a): así cada giro prohibido se comprueba
+    const M = this.edges.length * 2, D = new Float64Array(M).fill(Infinity), from = new Int32Array(M).fill(-1), heap: [number, number][] = [];
     const push = (d: number, n: number) => { heap.push([d, n]); let i = heap.length - 1; while (i > 0) { const j = (i - 1) >> 1; if (heap[j][0] <= heap[i][0]) break; [heap[i], heap[j]] = [heap[j], heap[i]]; i = j; } };
     const pop = () => { const t = heap[0], l = heap.pop()!; if (heap.length) { heap[0] = l; let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[i][0] <= heap[c][0]) break; [heap[i], heap[c]] = [heap[c], heap[i]]; i = c; } } return t; };
-    const est = (n: number) => Math.hypot(this.nodes[n].x - bx, this.nodes[n].z - bz), start = (n: number, d: number) => { if (d < D[n]) { D[n] = d; from[n] = -1; push(d + est(n), n); } };
-    start(A.e.b, A.e.len - A.s); if (!A.e.oneway) start(A.e.a, A.s);
-    let end = -1;
+    const tip = (k: number) => { const e = this.edges[k >> 1]; return k & 1 ? e.a : e.b; }, est = (k: number) => { const n = this.nodes[tip(k)]; return Math.hypot(n.x - bx, n.z - bz); };
+    if (wa >= 0) { D[A.e.id * 2] = A.e.len - A.s; push(D[A.e.id * 2] + est(A.e.id * 2), A.e.id * 2); } if (wa <= 0) { D[A.e.id * 2 + 1] = A.s; push(A.s + est(A.e.id * 2 + 1), A.e.id * 2 + 1); }
+    let end = -1, back = false;
     while (heap.length) {
-      const [f, n] = pop(); if (f >= best + 60) break; if (f > D[n] + est(n) + 1e-6) continue;
-      const last = n === B.e.a ? D[n] + B.s : n === B.e.b && !B.e.oneway ? D[n] + B.e.len - B.s : Infinity; if (last < best) { best = last; end = n; }
-      for (const id of this.nodes[n].es) { const e = this.edges[id]; if (e.oneway && e.a !== n) continue; const m = e.a === n ? e.b : e.a, d = D[n] + e.len; if (d < D[m] - 1e-6) { D[m] = d; from[m] = id; push(d + est(m), m); } }
+      const [f, k] = pop(); if (f >= best) break; if (f > D[k] + est(k) + 1e-6) continue;
+      const n = tip(k), e = this.edges[k >> 1];
+      for (const id of this.nodes[n].es) {
+        const q = this.edges[id]; if (id === e.id && this.nodes[n].es.length > 1) continue; if (!this.turnOk(e, n, q)) continue;
+        for (const rev of [0, 1]) {
+          if ((rev ? q.b : q.a) !== n || (rev && q.oneway)) continue;
+          if (id === B.e.id && (rev ? wb <= 0 : wb >= 0)) { const d = D[k] + (rev ? q.len - B.s : B.s); if (d < best) { best = d; end = k; back = !!rev; } }
+          const o = id * 2 + rev, d = D[k] + q.len; if (d < D[o] - 1e-6) { D[o] = d; from[o] = k; push(d + est(o), o); }
+        }
+      }
     }
     if (end >= 0) {
-      const chain: [Edge, boolean][] = []; let n = end; while (from[n] >= 0) { const e = this.edges[from[n]], fwd = e.b === n; chain.push([e, fwd]); n = fwd ? e.a : e.b; }
-      pts = cut(A.e, A.s, n === A.e.b && !(n === A.e.a && A.s < A.e.len / 2) ? A.e.len : 0);
-      for (const [e, fwd] of chain.reverse()) pts.push(...(fwd ? e.pts : e.pts.slice().reverse()));
-      pts.push(...cut(B.e, end === B.e.a ? 0 : B.e.len, B.s));
+      const chain: number[] = []; let k = end; while (from[k] >= 0) { chain.push(k); k = from[k]; }
+      pts = cut(A.e, A.s, k & 1 ? 0 : A.e.len);
+      for (const q of chain.reverse()) { const e = this.edges[q >> 1]; pts.push(...(q & 1 ? e.pts.slice().reverse() : e.pts)); }
+      pts.push(...cut(B.e, back ? B.e.len : 0, B.s));
     }
     return { pts: pts.filter((q, i) => i === 0 || dist(q, pts[i - 1]) > 0.5), length: best === Infinity ? lineLen(pts) : best };
   }

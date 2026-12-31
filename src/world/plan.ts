@@ -4,13 +4,15 @@
  * así que lo que se ve y lo que choca nunca se desincroniza.
  */
 import type { Box } from '../core/collision';
+import { within } from '../core/collision';
 import { clamp, makeRng, type Rng } from '../core/util';
 import { furnishAlleys, type AlleyProps, type StreetProps } from './alleys';
 import { CORE, coreBlock } from './core';
+import { country, emptyWild, type Wild } from './country';
 import { fillBlock, furnishSidewalk, inBuilding, outerWalks, parkCars, type Shed } from './fill';
 import { frame, signed, toLocal, toWorld, type Frame, type P } from './geo';
 import { Land } from './land';
-import { BENJI, EAST, POLIGONO, type BlockKind } from './map';
+import { BENJI, POLIGONO, type BlockKind } from './map';
 import { Network } from './network';
 import { buildOutskirts, type Outskirts } from './outskirts';
 import { dock, suburbs, type Crane, type House } from './suburbs';
@@ -100,6 +102,10 @@ export interface CityPlan {
   street: StreetProps;
   /** Rectángulo que contiene todo lo jugable. */
   limit: Rect;
+  /** Zona con alumbrado: la que cubre la textura de luz nocturna. */
+  lit: Rect;
+  /** Campo, monte y costa. */
+  wild: Wild;
 }
 
 export function createPlan(): CityPlan {
@@ -116,7 +122,7 @@ export function createPlan(): CityPlan {
     parked: [], footSpots: [], driftZones: [],
     garage: { x: 0, z: 0, building: { x0: 0, z0: 0, x1: 0, z1: 0 }, h: 7 }, doors: [], home: { x: 0, z: 0, nx: 0, nz: 1, shop: -1, h: 0 },
     alley: { doors: [], shutters: [], lamps: [], acs: [], dumpsters: [] }, street: { shelters: [], cabinets: [], planters: [], racks: [] },
-    limit: { x0: -640, x1: EAST, z0: -1180, z1: 1180 },
+    limit: { x0: -640, x1: 4340, z0: -1680, z1: 1510 }, lit: { x0: -640, x1: 1165, z0: -1180, z1: 1180 }, wild: emptyWild(),
   };
   for (const b of blocks) if (b.core && b.type !== 'Z') coreBlock(plan, b);
   for (const b of blocks) if (!b.core || b.type === 'Z') fillBlock(plan, b, rng);
@@ -128,6 +134,9 @@ export function createPlan(): CityPlan {
   suburbs(plan, rng);
   plan.alley = furnishAlleys(plan);
   land.index(plan.walks);
+  country(plan);
+  // fuera los puntos de recogida que caen dentro de una pared
+  plan.footSpots = plan.footSpots.filter((s) => !plan.boxes.some((b) => b.y1 > s.y + 0.45 && b.y0 < s.y + 1.7 && within(b, s.x, s.z, 0.35)));
   return plan;
 }
 
@@ -163,7 +172,7 @@ export function bollardRow(p: CityPlan, ax: number, az: number, bx: number, bz: 
 /** r: orientación del brazo (hacia la calzada). */
 export function lamp(p: CityPlan, x: number, z: number, r: number, y = CURB) {
   p.lamps.push({ x, z, r, s: 1, y });
-  addPole(p, x, z, 0.13, 8);
+  addPole(p, x, z, 0.13, 8 + y);
 }
 
 export function makeBuilding(p: CityPlan, r: Rect, floors: number, style: Style, rng: Rng, opt: { shop?: boolean; tower?: boolean; f?: Frame; block: number }): Building {

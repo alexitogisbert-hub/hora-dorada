@@ -9,7 +9,7 @@ npm run dev
 
 ## Qué se puede hacer
 
-- Recorrer Benji City: el centro, el casco antiguo, el puerto, el polígono, tres barrios de chalés y las playas. El resto del mapa está en obras y se corta con barreras.
+- Recorrer Benji City: el centro, el casco antiguo, el puerto, el polígono, tres barrios de chalés y las playas. Fuera de la ciudad, la isla: autopista con enlaces, carreteras de sierra, pistas de tierra, bosques, el pico, el lago, el río, los campos, la cantera con rampas, el manglar y el faro. Mango Bay está en obras y San Telmo es todavía solo un cruce.
 - Conducir el deportivo o llevarse cualquier otro coche, con o sin conductor.
 - Encargos contrarreloj, radares, derrapes y veinte maletines.
 - Ir a pie: correr, saltar, subir por las escaleras de incendios y pelear. Caer desde más de 3 metros hace daño.

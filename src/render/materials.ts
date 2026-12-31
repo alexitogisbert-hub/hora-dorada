@@ -146,8 +146,8 @@ float rn1 = texture2D(uNoise, rwp * 0.0071).r;
 float rn2 = texture2D(uNoise, rwp * 0.043).g;
 float rn3 = texture2D(uNoise, rwp * 0.21).b;
 float wetK = rn1 * ${road ? '0.55 + rn2 * 0.33 + rn3 * 0.12' : '0.3 + rn2 * 0.45 + rn3 * 0.25'};
-float puddle = ${road ? 'smoothstep(0.63 - 0.13 * uWet, 0.675 - 0.1 * uWet, wetK)' : 'smoothstep(0.66 - 0.12 * uWet, 0.7 - 0.09 * uWet, wetK) * uWet'};
-float dampK = max(smoothstep(0.46, 0.66, wetK)${road ? '' : ' * 0.7'}, uWet * 0.92);
+float puddle = ${road ? 'smoothstep(0.63 - 0.13 * uWet, 0.675 - 0.1 * uWet, wetK) * max(uWet, smoothstep(0.45, 0.2, abs(vFogRay.y + cameraPosition.y)))' : 'smoothstep(0.66 - 0.12 * uWet, 0.7 - 0.09 * uWet, wetK) * uWet'};
+float dampK = max(smoothstep(0.46, 0.66, wetK)${road ? ' * (0.35 + 0.65 * smoothstep(0.45, 0.2, abs(vFogRay.y + cameraPosition.y)))' : ' * 0.7'}, uWet * 0.92);
 diffuseColor.rgb *= (0.78 + 0.44 * rn2) * mix(1.0, 0.62, max(dampK * 0.8, puddle));
 `;
 
@@ -183,7 +183,7 @@ if (uReflOn > 0.5) {
   refl /= wsum;
   float ndv = saturate(dot(normal, normalize(vViewPosition)));
   float Fr = 0.035 + 0.965 * pow(1.0 - ndv, 5.0);
-  float k = gloss * smoothstep(0.0, 0.02, ruv.x) * smoothstep(1.0, 0.98, ruv.x) * REFL_K;
+  float k = gloss * smoothstep(0.45, 0.2, abs(vFogRay.y + cameraPosition.y)) * smoothstep(0.0, 0.02, ruv.x) * smoothstep(1.0, 0.98, ruv.x) * REFL_K;
   outgoingLight = outgoingLight - reflectedLight.indirectSpecular * k + refl * Fr * k;
 }
 #include <opaque_fragment>`;
@@ -259,12 +259,13 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
       f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uCoast; uniform vec4 uCoastRect;');
       f = f.replace('#include <map_fragment>', /* glsl */ `
         vec2 rwp = vFogRay.xz + cameraPosition.xz;
-        float off = texture2D(uCoast, (rwp - uCoastRect.xy) * uCoastRect.zw).r * 90.0;
+        float off = texture2D(uCoast, (rwp - uCoastRect.xy) * uCoastRect.zw).r * 90.0; float pond = smoothstep(330.0, 230.0, distance(rwp, vec2(2860.0, 1085.0))); off = mix(off, max(off, 7.0 + 4.0 * texture2D(uNoise, rwp * 0.004).r), pond);
         float s1 = texture2D(uNoise, rwp * 0.011 + uTime * 0.002).r, s2 = texture2D(uNoise, rwp * 0.09 - uTime * 0.006).g;
         diffuseColor.rgb = mix(vec3(0.055, 0.2, 0.2), diffuseColor.rgb, smoothstep(2.0, 60.0, off + (s1 - 0.5) * 24.0));
         float w = fract(off / 11.0 + uTime * 0.075 + s1 * 1.4);
         float foam = smoothstep(0.86, 0.97, w) * smoothstep(1.0, 0.975, w) * smoothstep(34.0, 8.0, off) * smoothstep(0.38, 0.6, s2) + smoothstep(2.6, 0.4, off + s2 * 1.5) * 0.6;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.85, 0.87), clamp(foam, 0.0, 0.85));`);
+        diffuseColor.rgb *= 1.0 - pond * vec3(0.35, 0.55, 0.6);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.85, 0.87), clamp(foam * (1.0 - pond), 0.0, 0.85));`);
       f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, clamp(foam, 0.0, 1.0));');
     } else if (kind === 'paint') {
       v = v.replace('#include <fog_pars_vertex>', '#include <fog_pars_vertex>\nvarying vec3 vObj;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');

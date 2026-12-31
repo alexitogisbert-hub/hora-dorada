@@ -1,7 +1,6 @@
 /** Fuera del casco: chalés con su parcela, el muelle, cortes de carretera, arboledas y playas. */
 import type { Rng } from '../core/util';
-import { fbm, frame, signed, toWorld, type Frame, type P } from './geo';
-import { EAST } from './map';
+import { frame, signed, toWorld, type Frame, type P } from './geo';
 import { addBox, addPole, addTurned, CURB, lamp, type CityPlan, type Rect } from './plan';
 import { makeBlock } from './town';
 
@@ -26,21 +25,11 @@ export function suburbs(p: CityPlan, rng: Rng) {
     for (const [tx, tz] of [[side * -7.5, 8.5], [side * 7.6, -8.6], [side * -2, -9.6]] as const) if (rng.chance(0.5) && !(pool && tz < -8 && Math.abs(tx) < 6)) { const [wx, wz] = toWorld(f, tx + rng.range(-0.6, 0.6), tz); if (off(wx, wz) < 2) continue; if (rng.chance(0.2)) p.palms.push({ x: wx, z: wz, r: rng.range(0, 6), s: rng.range(0.75, 1), y: FIELD_Y }); else p.trees.push({ x: wx, z: wz, r: rng.range(0, 6), s: rng.range(0.65, 1), y: FIELD_Y }); addPole(p, wx, wz, 0.22, 4); }
   }
   // cortes de carretera
-  for (const e of p.out.ends) if (p.out.bulbs.every(([x, z]) => Math.hypot(x - e.x, z - e.z) > 4)) addTurned(p, e.x - e.hx * 3, e.z - e.hz * 3, Math.atan2(e.hx, e.hz), e.w / 2 + 1.5, 0.45, 1.3);
-  groves(p, rng); beach(p, rng);
+  for (const e of p.out.ends) if (p.out.bulbs.every(([x, z]) => Math.hypot(x - e.x, z - e.z) > 4)) { addTurned(p, e.x - e.hx * 3, e.z - e.hz * 3, Math.atan2(e.hx, e.hz), e.w / 2 + 1.5, 0.45, 1.3); const b = p.boxes[p.boxes.length - 1], y = p.land.ground(e.x - e.hx * 3, e.z - e.hz * 3); b.y0 += y - 1; b.y1 += y; }
+  beach(p, rng);
 }
 const FIELD_Y = -0.08;
 
-/** Arboledas sueltas por el campo. Los bosques cerrados llegan con el resto del mapa. */
-function groves(p: CityPlan, rng: Rng) {
-  const L = p.land; let n = 0;
-  for (let k = 0; k < 26000 && n < 1900; k++) {
-    const x = rng.range(-560, EAST + 180), z = rng.range(-1260, 1240); if (fbm(x / 120 + 3, z / 120 + 7, 3) < 0.475 + rng.range(0, 0.07)) continue;
-    if (L.coast(x, z) < 52 || L.inTown(x, z) || L.fromRoad(x, z) < (rng.chance(0.12) ? 7 : 31) || p.towns.some((t) => signed(t, x, z) < 21)) continue;
-    if (p.out.houses.some((h) => Math.abs(h.x - x) < 15 && Math.abs(h.z - z) < 15)) continue;
-    n++; p.trees.push({ x, z, r: rng.range(0, 6.28), s: rng.range(0.9, 1.7), y: L.height(x, z) - 0.08 }); if (x < EAST) p.boxes.push({ x0: x - 0.26, x1: x + 0.26, z0: z - 0.26, z1: z + 0.26, y0: -3, y1: L.height(x, z) + 4, kind: 'pole' });
-  }
-}
 function beach(p: CityPlan, rng: Rng) {
   const L = p.land; for (let k = 0; k < 9000; k++) {
     const x = rng.range(-560, 700), z = rng.range(-1050, 1200), d = L.coast(x, z); if (d < 6 || d > 60 || L.inTown(x, z) || L.fromRoad(x, z) < 20 || p.towns.some((t) => signed(t, x, z) < 20)) continue;

@@ -1,7 +1,7 @@
 /** Une los sistemas: estados, coche ↔ a pie, puntuación, efectos y HUD. */
 import * as THREE from 'three';
 import { GameAudio } from './core/audio';
-import { ColliderGrid } from './core/collision';
+import { ColliderGrid, type Ground } from './core/collision';
 import { Input } from './core/input';
 import { loadFonts } from './ui/fonts';
 import { loadModels } from './core/models';
@@ -25,6 +25,7 @@ import { gradeFor, type Grade } from './render/grading';
 import { Pipeline } from './render/pipeline';
 import { Hud } from './ui/hud';
 import { Minimap } from './ui/minimap';
+import { cliffs, SEA } from './world/relief';
 import { buildCity, cullDetails, roadMeshes, type City } from './world/city';
 import type { P } from './world/geo';
 import { PLACES } from './world/map';
@@ -60,8 +61,8 @@ export class Game {
   plan!: CityPlan; grid!: ColliderGrid; walk!: WalkBody; traffic!: Traffic; missions!: Missions; sky!: Sky; rig!: CameraRig; weather!: Weather; people!: People; police!: Police;
   private city!: City; private hud!: Hud; private map!: Minimap; private markers!: Markers; private fx!: Effects;
   private model!: PlayerCarModel; private person!: PlayerModel;
-  private ground!: (x: number, z: number) => number;
-  private spotL = new THREE.SpotLight(0xfff1d8, 0, 75, 0.46, 0.75, 1.35);
+  private ground!: Ground;
+  private spotL = new THREE.SpotLight(0xfff1d8, 0, 95, 0.52, 0.8, 1.1);
   private neonLight = new THREE.PointLight(0xffffff, 0, 7, 1.8);
   private acc = 0; private orbit = 0; private shiftGear = 1; private routeT = 0; private path: P[] | null = null;
   private exiting = false; private beepAt = 0; private last = 0; private driftHold = 0; private scrapeT = 0; private hornT = 0;
@@ -111,7 +112,7 @@ export class Game {
     this.person.root.visible = false;
     this.fx = new Effects(this.scene);
     this.weather = new Weather(this.scene, this.ground); this.weather.setMode(this.save.weather);
-    this.rig = new CameraRig(this.camera, this.grid);
+    this.rig = new CameraRig(this.camera, this.grid, this.ground);
     this.setupMissions();
     this.markers = new Markers(this.scene, this.missions);
     this.applyCar();
@@ -140,8 +141,8 @@ export class Game {
 
   /** Coloca el coche en el carril derecho de la calle más cercana, en el sentido que más se parezca al rumbo dado. */
   private onLane(x: number, z: number, heading: number) {
-    const net = this.plan.net, n = net.nearest(x, z), S = { x: 0, z: 0, hx: 0, hz: 1 }, s = clamp(n.s, Math.min(n.e.sa, n.e.len / 2), Math.max(n.e.len - n.e.sb, n.e.len / 2)); net.at(n.e, s, 0, S);
-    const d = n.e.oneway || Math.sin(heading) * S.hx + Math.cos(heading) * S.hz >= 0 ? 1 : -1; net.at(n.e, s, d * laneOf(n.e, 0), S); this.car.place(S.x, S.z, Math.atan2(S.hx * d, S.hz * d));
+    const net = this.plan.net, n = net.nearest(x, z, (e) => e.kind !== 'pista'), S = { x: 0, z: 0, hx: 0, hz: 1, y: 0 }, s = clamp(n.s, Math.min(n.e.sa, n.e.len / 2), Math.max(n.e.len - n.e.sb, n.e.len / 2)); net.at(n.e, s, 0, S);
+    const d = n.e.oneway || Math.sin(heading) * S.hx + Math.cos(heading) * S.hz >= 0 ? 1 : -1; net.at(n.e, s, d * laneOf(n.e, 0), S); this.car.place(S.x, S.z, Math.atan2(S.hx * d, S.hz * d), S.y);
   }
 
   private setupMissions() {
@@ -226,7 +227,7 @@ export class Game {
     return at(p.home) ? p.home : (p.doors.find(at) ?? null);
   }
   private swap(walk: WalkBody, grid: ColliderGrid, scene: THREE.Scene, inside: boolean) {
-    this.walk = this.hero.walk = walk; this.hero.grid = this.rig.grid = grid; scene.add(this.person.root); this.pipe.scene = scene; this.pipe.indoor = inside;
+    this.walk = this.hero.walk = walk; this.hero.grid = this.rig.grid = grid; this.rig.ground = walk.ground; scene.add(this.person.root); this.pipe.scene = scene; this.pipe.indoor = inside;
     this.person.stop(0); this.person.put(walk); this.person.floor = null; this.rig.yaw = walk.heading; this.rig.pitch = -0.1; this.rig.cut(1); this.acc = 0;
   }
   private dark = (on: boolean) => { this.hud.fade(on); return new Promise<void>((r) => setTimeout(r, on ? 300 : 0)); };
@@ -306,9 +307,9 @@ export class Game {
     const W = c.halfW + 0.5, L = c.halfL + 0.65;
     for (const [f, l] of [[0.1, W], [0.1, -W], [-L, 0], [L, 0], [-1.6, W + 0.1], [-1.6, -W - 0.1]]) {
       const x = c.x + s * f + k * l, z = c.z + k * f - s * l;
-      if (!this.walk.free(x, z)) continue;
+      const y = this.ground(x, z, c.y); if (Math.abs(y - c.y) > 1.6 || !this.walk.free(x, z, undefined, c.y)) continue;
       if (this.traffic.cars.some((v) => { if (v === this.ride) return false; const dx = x - v.x, dz = z - v.z, a = Math.sin(v.heading), b = Math.cos(v.heading); return Math.abs(dx * a + dz * b) < v.halfL + 0.4 && Math.abs(dx * b - dz * a) < v.halfW + 0.4; })) continue;
-      this.walk.place(x, z); this.walk.heading = c.heading;
+      this.walk.place(x, z, y); this.walk.heading = c.heading;
       this.person.reset(); this.person.put(this.walk);
       this.inCar = false; this.exiting = false;
       c.vx = c.vz = c.w = 0; c.nitroOn = false;
@@ -323,10 +324,10 @@ export class Game {
   }
   /** Coche al que se puede subir: 'own', uno de la calle o ninguno. */
   private nearCar(): 'own' | Vehicle | null {
-    const w = this.walk, c = this.own; if (this.inCar) return null; const low = Math.abs(w.y - this.ground(w.x, w.z)) < 1; if (!low && w.y > c.y + 1.2) return null;
+    const w = this.walk, c = this.own; if (this.inCar) return null; const low = Math.abs(w.y - this.ground(w.x, w.z, w.y)) < 1; if (!low && w.y > c.y + 1.2) return null;
     const dx = w.x - c.x, dz = w.z - c.z, s = Math.sin(c.heading), k = Math.cos(c.heading), d = Math.hypot(Math.max(0, Math.abs(dx * s + dz * k) - c.halfL), Math.max(0, Math.abs(dx * k - dz * s) - c.halfW));
     if (d < 1.7 && Math.abs(w.y - c.y) < 1.2) return 'own';
-    return low ? this.traffic.nearest(w.x, w.z, 1.7) : null;
+    return low ? this.traffic.nearest(w.x, w.y, w.z, 1.7) : null;
   }
   /** Empieza a subir: va a la puerta, tira de la manilla y, si hay conductor, lo saca. */
   private startBoard(t: 'own' | Vehicle) {
@@ -364,7 +365,7 @@ export class Game {
       Object.assign(c, { halfL: v.halfL, halfW: v.halfW, mass: v.mass, inertia: v.mass * 1.7, front: m.front, rear: m.rear, track: m.track, wheelRad: m.rad });
       c.eye = { z: v.halfL - (van ? 0.75 : 1.15), y: van ? 1.55 : suv ? 1.42 : 1.16, back: van ? 1.3 : suv ? 0.6 : 0.3, up: van ? 0.55 : suv ? 0.25 : 0.1 };
       c.tuning = v.cop ? { topSpeed: 52, accel: 6.4, grip: 1 } : [{ topSpeed: 46, accel: 5, grip: 0.86 }, { topSpeed: 43, accel: 4.7, grip: 0.88 }, { topSpeed: 44, accel: 4.6, grip: 0.8 }, { topSpeed: 36, accel: 3.6, grip: 0.74 }][v.type % 4];
-      c.place(v.x, v.z, v.heading); c.nitro = 0; this.traffic.take(v); this.ride = v; this.car = c;
+      c.place(v.x, v.z, v.heading, v.y); c.nitro = 0; this.traffic.take(v); this.ride = v; this.car = c;
     } else { this.car = this.own; this.ride = null; }
     this.inCar = true; this.person.root.visible = false; this.person.stop(0); this.rig.snapBehind(this.car.heading); this.rig.cut();
   }
@@ -418,6 +419,13 @@ export class Game {
     this.hero.revive(this.hero.max); this.goHome();
     this.hud.announce('Has perdido el conocimiento', bill ? `Te han atendido y llevado a casa. Factura: ${formatMoney(bill)}` : 'Te han atendido y llevado a casa', 'var(--ink)', 5); writeSave(s); this.busy = false; await this.dark(false);
   }
+  /** Al pie de un acantilado no hay salida: se vuelve a la carretera más cercana. */
+  private async rescue() {
+    this.busy = true; this.wetT = 0; await this.dark(true); const c = this.car, w = this.walk;
+    if (this.inCar) this.recover(); else { const n = this.plan.net.nearest(w.x, w.z, (e) => e.kind !== 'autopista'), S = { x: 0, z: 0, hx: 0, hz: 1, y: 0 }; this.plan.net.at(n.e, n.s, n.e.w / 2 - 0.8, S); w.place(S.x, S.z, S.y); w.heading = Math.atan2(S.hx, S.hz); this.rig.yaw = w.heading; this.rig.cut(1); this.person.reset(); this.person.put(w); }
+    c.w = 0; this.hud.pop('Te han sacado del agua'); this.busy = false; await this.dark(false);
+  }
+  private wetT = 0;
   private goHome() { const p = this.plan.home; this.walk.place(p.x, p.z); this.walk.heading = p.h; this.rig.yaw = p.h; this.rig.pitch = -0.1; this.rig.cut(1); this.person.put(this.walk); }
 
   /** Devuelve el coche a la calzada más cercana si se queda encajado. */
@@ -493,7 +501,7 @@ export class Game {
     while (this.acc >= STEP) {
       this.acc -= STEP;
       if (this.inCar || c.speed > 0.02 || Math.abs(c.w) > 0.01) {
-        c.step(STEP, drive, this.ground);
+        c.step(STEP, drive, this.ground); if (c.landed > 2.5 && this.inCar) { this.rig.kick(clamp(c.landed / 16, 0.1, 0.7)); if (c.landed > 7) this.audio.crash(c.landed * 0.7); else this.audio.land(c.landed * 1.5); }
         collideStatic(c, this.grid, this.onHit);
         this.keepInside();
       }
@@ -506,7 +514,7 @@ export class Game {
       if (!this.inCar && !hero.model.doll && !this.board) {
         this.walk.step(STEP, wx, wz, jump); jump = false;
         if (this.walk.landed > 0) hero.touchdown(this.walk.landed);
-        const hit = this.walk.y - this.ground(this.walk.x, this.walk.z) < 1.1 ? this.traffic.pushPerson(this.walk, 0.33, [c]) : null; if (hit) hero.hit(hit.vx, hit.vz, hit.side);
+        const hit = this.walk.y - this.ground(this.walk.x, this.walk.z, this.walk.y) < 1.1 ? this.traffic.pushPerson(this.walk, 0.33, [c]) : null; if (hit) hero.hit(hit.vx, hit.vz, hit.side);
       }
     }
     const who = this.inCar ? c : this.walk;
@@ -517,6 +525,7 @@ export class Game {
     const view = { x: who.x, z: who.z, fx: tmpV.x / fl, fz: tmpV.z / fl };
     this.traffic.update(dt, c, this.strays, this.ride ? o : null, view); this.police.update(dt, this.suspect, view); if (this.busy) return;
 
+    if (who.y < SEA + 0.3 && cliffs(who.z) > 0.2 && this.plan.land.coast(who.x, who.z) < 1) { if ((this.wetT += dt) > 2) { void this.rescue(); return; } } else this.wetT = 0;
     if (this.inCar) this.scoreDriving(dt);
     this.combo.update(dt);
     this.missions.update(dt, { x: who.x, y: who.y, z: who.z, inCar: this.inCar, kmh: c.kmh });
@@ -528,7 +537,7 @@ export class Game {
 
     // aviso al entrar en un barrio
     const at = PLACES.find((q) => ((who.x - q.x) / q.rx) ** 2 + ((who.z - q.z) / q.rz) ** 2 < 1)?.name ?? null; this.placeT -= dt;
-    if (at && at !== this.where && this.placeT <= 0 && !this.police.level) { if (this.where !== '') { this.hud.announce(at, 'Benji City', 'var(--ink)', 2.6); this.placeT = 20; } this.where = at; } else if (this.where === '') this.where = at ?? 'fuera';
+    if (at && at !== this.where && this.placeT <= 0 && !this.police.level) { if (this.where !== '') { this.hud.announce(at, who.x < 1165 && who.z > -1000 ? 'Benji City' : 'Isla Bunji', 'var(--ink)', 2.6); this.placeT = 20; } this.where = at; } else if (this.where === '') this.where = at ?? 'fuera';
 
     if (this.inCar) this.rig.car(dt, c, i); else this.rig.foot(dt, this.walk, this.person, i);
   }
@@ -583,7 +592,7 @@ export class Game {
     this.focus.addScaledVector(tmpV, sky.shadowRange * 0.55);
     sky.overcast = this.weather.rain;
     sky.update(playing ? dt : dt * 0.15, this.focus, this.camera);
-    if (this.state !== 'pause') this.city.update(dt);
+    if (this.state !== 'pause') this.city.update(dt, this.camera.position);
     const night = U.uNight.value, lights = Math.max(smoothstep(0.08, 0.3, U.uLit.value), this.weather.rain * 0.6);
 
     // coche
@@ -601,10 +610,10 @@ export class Game {
     m.head.emissiveIntensity = mine ? 1.6 + lights * 7 : 0.15;
     const s = Math.sin(c.heading), k = Math.cos(c.heading);
     this.spotL.position.set(c.x + s * (c.halfL + 0.05), c.y + 0.72, c.z + k * (c.halfL + 0.05));
-    this.spotL.target.position.set(c.x + s * 24, c.y - 0.5 - c.pitch * 22, c.z + k * 24); this.spotL.target.updateMatrixWorld();
-    this.spotL.intensity = this.inCar ? lights * 150 * (0.35 + 0.65 * night) : 0;
+    this.spotL.target.position.set(c.x + s * 24, c.y - 1.2 - c.pitch * 22, c.z + k * 24); this.spotL.target.updateMatrixWorld();
+    this.spotL.intensity = this.inCar ? lights * 520 * (0.35 + 0.65 * night) : 0;
     const nk = 0.35 + night * 0.9;
-    (m.neon.material as THREE.ShaderMaterial).uniforms.uK.value = nk; m.neon.position.y = 0.035 + Math.max(0, o.y);
+    (m.neon.material as THREE.ShaderMaterial).uniforms.uK.value = nk; m.neon.position.y = 0.035 + o.y; m.neon.rotation.x = o.tilt; m.neon.rotation.z = o.bank;
     this.neonLight.position.set(o.x, 0.25 + o.y, o.z); this.neonLight.intensity = m.neon.visible ? nk * 5 : 0;
     m.flames.forEach((f, i) => { f.visible = o.nitroOn && playing && mine; if (f.visible) f.scale.set(1, 1, 0.7 + Math.random() * 0.75 + i * 0.05); });
 
@@ -662,7 +671,7 @@ export class Game {
     this.focus.set(d.x + d.nx * 24, 0, d.z + d.nz * 24); sky.overcast = wx.rain; sky.update(playing ? dt : dt * 0.15, this.focus, out);
     const night = U.uNight.value, fog = (this.scene.fog as THREE.FogExp2).color;
     if (this.state !== 'pause') {
-      this.strays.length = 0; people.strays(this.strays); this.city.update(dt); wx.update(dt, playing, out, this.smokeCol.copy(fog).multiplyScalar(0.72).addScalar(0.1), this.pipe.renderer.domElement.height, 0);
+      this.strays.length = 0; people.strays(this.strays); this.city.update(dt, this.camera.position); wx.update(dt, playing, out, this.smokeCol.copy(fog).multiplyScalar(0.72).addScalar(0.1), this.pipe.renderer.domElement.height, 0);
       traffic.update(t, this.own, this.strays, null, { x: d.x, z: d.z, fx: d.nx, fz: d.nz });
       this.near.length = 0; this.near.push(this.own); traffic.around(d.x, d.z, 60, this.near as Vehicle[]);
       out.matrixWorld.decompose(eye.position, eye.quaternion, eye.scale); eye.lookAt(d.x + d.nx * 60, 1.6, d.z + d.nz * 60); eye.updateMatrixWorld(); people.update(t, eye, this.near, null, night, wx.rain);

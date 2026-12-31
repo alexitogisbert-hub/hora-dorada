@@ -1,7 +1,7 @@
 /** Peatones: recorren las aceras, se asustan, se defienden, se caen y se levantan. */
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import { within, type Box, type ColliderGrid } from '../core/collision';
+import { within, type Box, type ColliderGrid, type Ground } from '../core/collision';
 import { dress, type Rig } from '../core/models';
 import { clamp, damp, makeRng, wrapAngle } from '../core/util';
 import { Figure } from '../entities/figure';
@@ -48,14 +48,14 @@ export class Walker {
   put() { this.motion.place(this.x, this.z, this.heading); this.it.yaw = this.heading; this.turnV = 0; this.it.vx = this.it.vz = 0; this.lastX = this.x; this.lastZ = this.z; }
   /** Un roce: el hombro cede. */
   brush(x: number, z: number, k: number) { if (this.bumped > 0) return; this.bumped = 0.6; this.fig.jolt(x, z, k, x * Math.cos(this.heading) - z * Math.sin(this.heading) > 0 ? -k : k); }
-  pose(dt: number, speed: number, d: number, me: Me | null, ground: (x: number, z: number) => number) {
+  pose(dt: number, speed: number, d: number, me: Me | null, ground: Ground) {
     const it = this.it, f = this.fig, q = dt > 0 ? 1 / dt : 0, k = 1 - Math.exp(-dt * 14); this.bumped -= dt;
     let vx = (this.x - this.lastX) * q, vz = (this.z - this.lastZ) * q; if (vx * vx + vz * vz > 80) vx = vz = 0; this.lastX = this.x; this.lastZ = this.z;
     it.x = this.x; it.z = this.z; it.vx += (vx - it.vx) * k; it.vz += (vz - it.vz) * k; it.gx = Math.sin(this.heading) * speed; it.gz = Math.cos(this.heading) * speed;
     // el cuerpo gira con inercia hacia donde va
     const n = Math.max(1, Math.ceil(dt / 0.02)), h = dt / n, w = this.doing === 'pelear' || this.doing === 'perseguir' ? 17 : 11; for (let i = 0; i < n; i++) { this.turnV += (wrapAngle(this.heading - it.yaw) * w * w - 2 * w * this.turnV) * h; it.yaw = wrapAngle(it.yaw + this.turnV * h); } it.goal = this.heading;
     const M = this.motion, y0 = M.yaw; M.step(dt, it, f.shot ? 10 : 0);
-    this.root.position.set(M.x, damp(this.root.position.y, ground(this.x, this.z), 12, dt), M.z); this.root.rotation.y = M.yaw;
+    this.root.position.set(M.x, damp(this.root.position.y, ground(this.x, this.z, this.root.position.y), 12, dt), M.z); this.root.rotation.y = M.yaw;
     const v = Math.hypot(it.vx, it.vz), rate = dt > 0 ? wrapAngle(M.yaw - y0) * q : 0; f.tilt.rotation.z = damp(f.tilt.rotation.z, -clamp(rate * v * 0.008, -0.14, 0.14), 6, dt);
     // mira a quien tiene cerca, o hacia donde va a girar
     const L = this.look, near = this.curious && me && d < 9 && Math.hypot(me.x - this.x, me.z - this.z) < 4.5, a = near ? wrapAngle(Math.atan2(me!.x - this.x, me!.z - this.z) - M.yaw) : wrapAngle(this.heading - M.yaw), can = Math.abs(a) < 1.7 && this.doing !== 'movil' && !f.shot;
@@ -73,16 +73,16 @@ export class People {
   onPunch: ((w: Walker) => void) | null = null;
   onThud: ((w: Walker, v: number) => void) | null = null;
 
-  constructor(private plan: CityPlan, private grid: ColliderGrid, private ground: (x: number, z: number) => number, rigs: Rig[], private scene: THREE.Object3D) {
+  constructor(private plan: CityPlan, private grid: ColliderGrid, private ground: Ground, rigs: Rig[], private scene: THREE.Object3D) {
     for (let i = 0; i < COUNT; i++) { const w = new Walker(rigs[i % rigs.length], i, false, Math.floor(i / rigs.length)); w.root.visible = false; scene.add(w.root); this.list.push(w); }
   }
 
   /** Agente guardado hasta que `Police` lo saque de un coche. */
   addOfficer(rig: Rig, seed: number): Walker { const w = new Walker(rig, seed, true); w.root.visible = false; this.scene.add(w.root); this.list.push(w); return w; }
   /** Baja del coche. */
-  deploy(w: Walker, x: number, z: number, h: number) {
+  deploy(w: Walker, x: number, z: number, h: number, y?: number) {
     w.x = x; w.z = z; w.heading = h; w.on = true; this.fresh(w); w.hp = 6; w.brave = true; w.doing = 'perseguir'; w.goal = null; w.stuck = w.squeeze = 0; w.side = this.rng.chance(0.5) ? 1 : -1;
-    w.root.position.y = this.ground(x, z); w.root.rotation.y = h;
+    w.root.position.y = this.ground(x, z, y); w.root.rotation.y = h;
   }
   /** Se queda patrullando a pie por la acera más cercana. */
   stroll(w: Walker) { w.block = this.closest(w.x, w.z); w.lane = 0; w.want = w.off = LANES[0]; w.goal = null; this.rejoin(w); }

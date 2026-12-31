@@ -1,6 +1,6 @@
 /** Cuerpo que cae de verdad: quince puntos unidos por varillas que mueven el esqueleto. Mientras está consciente se protege: adelanta las manos, encoge las piernas y sujeta la cabeza. */
 import * as THREE from 'three';
-import type { Box, ColliderGrid, Obb } from '../core/collision';
+import type { Box, ColliderGrid, Obb, Ground } from '../core/collision';
 import { clamp } from '../core/util';
 
 type V3 = THREE.Vector3;
@@ -29,7 +29,7 @@ export class Ragdoll {
   /** Mayor golpe contra el suelo o una pared desde la última consulta, en m/s. */
   bump = 0;
 
-  constructor(bones: Map<string, THREE.Object3D>, private grid: ColliderGrid, private ground: (x: number, z: number) => number, vel: V3, spin: V3, private tone = 1) {
+  constructor(bones: Map<string, THREE.Object3D>, private grid: ColliderGrid, private ground: Ground, vel: V3, spin: V3, private tone = 1) {
     this.bones = JOINTS.map((n) => bones.get(n)!); this.spine = ['Bip01_Spine', 'Bip01_Spine1', 'Bip01_Spine2'].map((n) => bones.get(n)!);
     for (const b of this.bones) this.p.push(b.getWorldPosition(new THREE.Vector3()));
     this.p[2].addScaledVector(A.subVectors(this.p[2], this.p[1]).normalize(), 0.1);
@@ -48,7 +48,7 @@ export class Ragdoll {
   step(dt: number, cars: Obstacle[]) {
     if (this.settled) return;
     this.age += dt; this.acc = Math.min(this.acc + dt, 0.06);
-    const p = this.p, near = this.grid.query(p[0].x - 1.6, p[0].z - 1.6, p[0].x + 1.6, p[0].z + 1.6, this.buf), g = this.ground(p[0].x, p[0].z);
+    const p = this.p, near = this.grid.query(p[0].x - 1.6, p[0].z - 1.6, p[0].x + 1.6, p[0].z + 1.6, this.buf), g = this.ground(p[0].x, p[0].z, p[0].y);
     const cs = cars.filter((c) => (c.x - p[0].x) ** 2 + (c.z - p[0].z) ** 2 < 22);
     while (this.acc >= SUB) {
       this.acc -= SUB; let v2 = 0;

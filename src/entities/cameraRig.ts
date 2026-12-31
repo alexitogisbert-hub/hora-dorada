@@ -1,6 +1,6 @@
 /** Cámara: persecución con FOV dinámico, capó, tercera y primera persona, sin atravesar paredes. */
 import * as THREE from 'three';
-import type { ColliderGrid } from '../core/collision';
+import type { ColliderGrid, Ground } from '../core/collision';
 import type { Input } from '../core/input';
 import { clamp, damp, lerp, smoothstep, wrapAngle } from '../core/util';
 import type { CarPhysics } from './carPhysics';
@@ -31,13 +31,13 @@ export class CameraRig {
   private lookX = 0; private lookY = 0; private time = 0;
   private trauma = 0; private fov = new Spring(0.2); private roll = new Spring(0.16);
   // persecución
-  private chase = new Spring(0.13); private dist = new Spring(0.22); private lift = new Spring(0.12); private side = new Spring(0.2); private nod = new Spring(0.18);
+  private chase = new Spring(0.13); private dist = new Spring(0.22); private lift = new Spring(0.12); private side = new Spring(0.2); private nod = new Spring(0.18); private grade = new Spring(0.28);
   // a pie: el punto que sigue la cámara va con algo de retraso
   private ax = new Spring(0.07); private ay = new Spring(0.1); private az = new Spring(0.07); private back = new Spring(0.2); private shoulder = new Spring(0.3); private far = true; private clear = 1;
   private pos = new THREE.Vector3(); private look = new THREE.Vector3();
   private blend = 1; private fromPos = new THREE.Vector3(); private fromQ = new THREE.Quaternion();
 
-  constructor(readonly cam: THREE.PerspectiveCamera, public grid: ColliderGrid) { this.fov.set(62); this.dist.set(5); this.back.set(2.75); this.shoulder.set(0.42); }
+  constructor(readonly cam: THREE.PerspectiveCamera, public grid: ColliderGrid, public ground: Ground) { this.fov.set(62); this.dist.set(5); this.back.set(2.75); this.shoulder.set(0.42); }
 
   /** Transición suave al subir o bajar del coche o cambiar de vista. */
   cut(t = 0) { this.blend = t; this.far = true; this.clear = 1; this.fromPos.copy(this.cam.position); this.fromQ.copy(this.cam.quaternion); }
@@ -64,11 +64,11 @@ export class CameraRig {
     const far = this.carView === 1;
     // el coche tira de la cámara al acelerar, se le echa encima al frenar y se desplaza en las curvas
     const d = this.dist.to((far ? 7.6 : 5.15) + c.eye.back + sp * 1.4 + (c.nitroOn ? 0.9 : 0) + clamp(c.gLong * 0.05, -0.55, 0.4), dt), y = this.chase.v + this.lookX;
-    const h = (far ? 2.55 : 1.55) + c.eye.up + this.lookY * 4.5 - sp * 0.18, cy = this.lift.to(c.y, dt, Math.abs(this.lift.v - c.y) > 3 ? 1e-3 : 0.12), sl = this.side.to(clamp(c.gLat * 0.022, -0.32, 0.32) * (Math.abs(this.lookX) > 0.6 ? 0 : 1), dt), nd = this.nod.to(clamp(c.gLong * 0.012, -0.16, 0.1), dt);
-    this.pos.set(c.x - Math.sin(y) * d + Math.cos(y) * sl, cy + h + nd * 0.5, c.z - Math.cos(y) * d - Math.sin(y) * sl);
+    const h = (far ? 2.55 : 1.55) + c.eye.up + this.lookY * 4.5 - sp * 0.18, cy = this.lift.to(c.y, dt, Math.abs(this.lift.v - c.y) > 3 ? 1e-3 : 0.12), sl = this.side.to(clamp(c.gLat * 0.022, -0.32, 0.32) * (Math.abs(this.lookX) > 0.6 ? 0 : 1), dt), gr = this.grade.to(clamp(Math.tan(c.tilt), -0.5, 0.5), dt), nd = this.nod.to(clamp(c.gLong * 0.012, -0.16, 0.1), dt);
+    this.pos.set(c.x - Math.sin(y) * d + Math.cos(y) * sl, cy + h + nd * 0.5 + gr * d * 0.75, c.z - Math.cos(y) * d - Math.sin(y) * sl);
     this.unclip(dt, c.x, cy + 1.02 + c.eye.up, c.z);
     const ahead = 2.4 + sp * 2.5;
-    this.look.set(c.x + Math.sin(y) * ahead, cy + 0.92 + c.eye.up * 0.7 - nd, c.z + Math.cos(y) * ahead);
+    this.look.set(c.x + Math.sin(y) * ahead, cy + 0.92 + c.eye.up * 0.7 - nd - gr * ahead * 0.8, c.z + Math.cos(y) * ahead);
     this.finish(dt, this.roll.to(clamp(-c.gLat * 0.0026, -0.045, 0.045), dt), v, 1);
   }
 
@@ -122,7 +122,7 @@ export class CameraRig {
     this.trauma = Math.max(0, this.trauma - dt * 1.5); cam.position.copy(this.pos); cam.up.set(0, 1, 0);
     // sacudida: sobre todo giro, con ruido y al cuadrado, para que los golpes pequeños apenas se noten
     const k = this.trauma * this.trauma, road = smoothstep(30, 85, v) * 0.0035, breath = 0.0016 * hand, s = 17;
-    cam.position.x += noise(t * s, 1) * k * 0.09; cam.position.y = Math.max(cam.position.y + noise(t * s, 2) * k * 0.11, 0.25); cam.position.z += noise(t * s, 3) * k * 0.09;
+    cam.position.x += noise(t * s, 1) * k * 0.09; cam.position.y = Math.max(cam.position.y + noise(t * s, 2) * k * 0.11, this.ground(cam.position.x, cam.position.z, cam.position.y) + 0.25); cam.position.z += noise(t * s, 3) * k * 0.09;
     cam.lookAt(this.look); cam.rotateX(noise(t * s, 4) * k * 0.045 + noise(t * 13, 5) * road + noise(t * 0.55, 6) * breath); cam.rotateY(noise(t * s, 7) * k * 0.045 + noise(t * 11, 8) * road * 0.6 + noise(t * 0.45, 9) * breath); cam.rotateZ(roll + noise(t * s, 10) * k * 0.05);
     if (this.blend < 1) {
       this.blend = Math.min(1, this.blend + dt / 0.75);

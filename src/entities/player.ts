@@ -1,6 +1,6 @@
 /** Personaje a pie: controlador con gravedad, escalones y azoteas, y mezcla de animaciones capturadas. */
 import * as THREE from 'three';
-import { within, type Box, type ColliderGrid } from '../core/collision';
+import { within, type Box, type ColliderGrid, type Ground } from '../core/collision';
 import type { Rig } from '../core/models';
 import { clamp, damp, wrapAngle } from '../core/util';
 import { patch } from '../render/materials';
@@ -23,7 +23,7 @@ export class WalkBody {
   landed = 0;
   private buf: Box[] = [];
 
-  constructor(private grid: ColliderGrid, readonly ground: (x: number, z: number) => number, private limit: { x0: number; x1: number; z0: number; z1: number }, private confine: ((b: WalkBody, m: number) => void) | null = null) {}
+  constructor(private grid: ColliderGrid, readonly ground: Ground, private limit: { x0: number; x1: number; z0: number; z1: number }, private confine: ((b: WalkBody, m: number) => void) | null = null) {}
 
   place(x: number, z: number, y = this.ground(x, z)) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = this.ax = this.az = this.gx = this.gz = 0; this.grounded = true; }
   /** Tiempo de respuesta: frenar y dar la vuelta cuesta más cuanto más rápido se va. */
@@ -31,10 +31,10 @@ export class WalkBody {
   get speed() { return Math.hypot(this.vx, this.vz); }
 
   /** ¿Cabe de pie una persona en este punto? */
-  free(x: number, z: number, r = RADIUS + 0.05) {
+  free(x: number, z: number, r = RADIUS + 0.05, y0?: number) {
     const l = this.limit;
     if (x < l.x0 + r || x > l.x1 - r || z < l.z0 + r || z > l.z1 - r) return false;
-    const y = this.ground(x, z); return !this.grid.query(x - r, z - r, x + r, z + r, this.buf).some((b) => b.y1 > y + 0.35 && b.y0 < y + HEIGHT && within(b, x, z, r));
+    const y = this.ground(x, z, y0); return !this.grid.query(x - r, z - r, x + r, z + r, this.buf).some((b) => b.y1 > y + 0.35 && b.y0 < y + HEIGHT && within(b, x, z, r));
   }
 
   step(dt: number, wishX: number, wishZ: number, jump: boolean) {
@@ -71,7 +71,7 @@ export class WalkBody {
     this.x = clamp(this.x, this.limit.x0 + RADIUS, this.limit.x1 - RADIUS); this.z = clamp(this.z, this.limit.z0 + RADIUS, this.limit.z1 - RADIUS);
 
     // apoyo: el suelo o la caja más alta que se pueda pisar
-    let top = this.ground(this.x, this.z), metal = false;
+    let top = this.ground(this.x, this.z, feet), metal = false;
     for (const b of q) if (b.y1 <= feet + STEP && b.y1 > top && this.over(b, PROBE)) { top = b.y1; metal = b.kind === 'step'; }
     const snap = this.grounded && this.vy <= 0 && this.y - top < STEP;
     if (this.y <= top || snap) {
@@ -80,9 +80,9 @@ export class WalkBody {
     } else this.grounded = false;
   }
   /** Lo que hay bajo los pies a partir de una altura: el suelo o la caja pisable más alta. */
-  support(x: number, z: number, y: number) { let top = this.ground(x, z); for (const b of this.grid.query(x - 0.05, z - 0.05, x + 0.05, z + 0.05, this.buf)) if (b.y1 <= y + 0.15 && b.y1 > top && within(b, x, z, 0)) top = b.y1; return top; }
+  support(x: number, z: number, y: number) { let top = this.ground(x, z, y); for (const b of this.grid.query(x - 0.05, z - 0.05, x + 0.05, z + 0.05, this.buf)) if (b.y1 <= y + 0.15 && b.y1 > top && within(b, x, z, 0)) top = b.y1; return top; }
   /** Suelo de la calle; las cajas chocan aparte. */
-  floor(x: number, z: number) { return this.ground(x, z); }
+  floor(x: number, z: number) { return this.ground(x, z, this.y); }
   private over(b: Box, r: number) { return within(b, this.x, this.z, r); }
 }
 

@@ -8,12 +8,13 @@ import { LANDING, STAIR_GAP, STAIR_LANE, STEPS, STEP_RUN } from './core';
 import { decalAtlas, placeDecals } from './decals';
 import { area, signed, toWorld } from './geo';
 import * as Kit from './kit';
-import { border, container, dockCranes, greens, houses, parasol, sheds } from './outside';
+import { container, dockCranes, greens, houses, parasol, sheds } from './outside';
 import * as Props from './props';
 import { markings, roadMeshes, roadSurface, trafficSignals, type SignalFn } from './roads';
 import { homeFront, SHOP_N, shopDoorAt, shopfronts } from './shopfronts';
 import { landMeshes, photo, seaMesh } from './terrain';
 import * as Tex from './textures';
+import { meadow, pine, pineFar, wildMeshes } from './wildMesh';
 import { CELL_SIZE, CURB, SHOP_H, Style, type Building, type CityPlan, type PropAt, type Rect } from './plan';
 
 const C = (h: number) => new THREE.Color(h);
@@ -23,7 +24,7 @@ type RGB = [number, number, number];
 export interface City {
   group: THREE.Group;
   setSignals: (phase: SignalFn, x: number, z: number) => void;
-  update(dt: number): void;
+  update(dt: number, cam: THREE.Vector3): void;
 }
 
 export async function buildCity(plan: CityPlan, tick: (label: string) => Promise<void>): Promise<City> {
@@ -56,13 +57,14 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const [grassP, sandP, rockP, leavesP, tileP, sheetP] = await Promise.all(['hierba', 'arena', 'roca', 'hojarasca', 'teja', 'chapa'].map(photo));
   await tick('Plantando árboles');
 
+  const earth = Tex.dirtPath(), sea = seaMesh(plan.land, group);
   const mats: Record<string, THREE.Material> = {
     paving: patch(pbr(paving), 'ground'),
     lot: patch(pbr(asphalt), 'ground'),
     concrete: patch(pbr(concrete)),
     gravel: patch(pbr(Tex.gravelRoof())),
     grass: patch(pbr(Tex.grass()), 'soil'),
-    path: patch(pbr(Tex.dirtPath()), 'soil'),
+    path: patch(pbr(Tex.dirtPath(), { side: THREE.DoubleSide }), 'soil'),
     paint: patch(new THREE.MeshStandardMaterial({ map: wornT, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, roughness: 0.5, vertexColors: true })),
     shop: patch(new THREE.MeshStandardMaterial({ map: shopT.map, emissiveMap: shopT.emissiveMap, emissive: 0xffffff, emissiveIntensity: 0.62, roughnessMap: shopT.orm, metalnessMap: shopT.orm, metalness: 1, roughness: 1 }), 'shop'),
     sign: patch(new THREE.MeshStandardMaterial({ map: signT.map, emissiveMap: signT.emissiveMap, emissive: 0xffffff, emissiveIntensity: 3.4, roughness: 0.5 }), 'night'),
@@ -74,20 +76,24 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
     hedge: patch(new THREE.MeshStandardMaterial({ map: grassP.map, normalMap: grassP.normalMap, color: 0x74905c, roughness: 0.95, vertexColors: true, normalScale: new THREE.Vector2(1.6, 1.6) })),
     teja: patch(new THREE.MeshStandardMaterial({ map: tileP.map, normalMap: tileP.normalMap, roughness: 0.9, vertexColors: true })),
     chapa: patch(new THREE.MeshStandardMaterial({ map: sheetP.map, normalMap: sheetP.normalMap, roughness: 0.42, metalness: 0.35, vertexColors: true })),
+    madera: patch(new THREE.MeshStandardMaterial({ map: earth.map, normalMap: earth.normalMap, roughness: 0.85, vertexColors: true })),
     piscina: patch(new THREE.MeshStandardMaterial({ color: 0x2f9fb4, roughness: 0.06, metalness: 0.1 })),
     warm: patch(new THREE.MeshStandardMaterial({ color: 0x20160c, emissive: 0xffc58a, emissiveIntensity: 1.5 }), 'night'),
   };
 
+  const leafMat = patch(new THREE.MeshStandardMaterial({ map: Tex.leafCard(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.75, vertexColors: true }), 'foliage');
+  const kit = patch(std(sheet, { side: THREE.DoubleSide }));
   const B = new Batcher();
-  roadSurface(plan, B, group, asphalt);
-  landMeshes(plan.land, group, grassP, sandP, rockP, leavesP);
+  roadSurface(plan, B, group, asphalt, earth, (m) => details.push({ m, far: 1300, near: 0 }));
+  landMeshes(plan.land, group, grassP, sandP, rockP, leavesP, (m) => details.push({ m, far: 1700, near: 0 }));
   markings(plan, B);
   chooseHome(plan);
   const roofs: Roofs = { units: [], vents: [], ducts: [], dishes: [], solar: [] };
   for (const b of plan.buildings) { B.frame = b.f; building(plan, b, B, rng, roofs); }
   B.frame = null;
   garage(plan, B);
-  greens(plan, B, group); sheds(plan, B); dockCranes(plan, B); border(plan, B);
+  greens(plan, B, group); sheds(plan, B); dockCranes(plan, B);
+  const late: (() => void)[] = [], flow = wildMeshes(plan, B, (list, g, m, far, cast = false, tints) => late.push(() => scatter(group, list, g, m, cast, tints, far)), (m, far) => { m.geometry.computeBoundingSphere(); group.add(m); details.push({ m, far, near: 0 }); }, rockP, leafMat, sea, kit);
   const FB = new Batcher(); houses(plan, B, FB);
   placeDecals(plan, B);
   await tick('Fundiendo geometría');
@@ -102,13 +108,14 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   FB.build(Object.fromEntries(facades.map((m, i) => ['f' + i, m])), group, {}, (m) => details.push({ m, far: 1300, near: 0 }));
 
   // ---- instancias
+  const grass = meadow(plan, group);
+  for (const f of late) f();
   const metalMat = patch(new THREE.MeshStandardMaterial({ color: 0x2b2f33, roughness: 0.45, metalness: 0.8 }));
   const furniture = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 }));
   const lampGlow = patch(new THREE.MeshStandardMaterial({ color: 0x35302a, emissive: 0xffc07a, emissiveIntensity: 9 }), 'night');
   const lp = Props.lampPost();
-  const leafMat = patch(new THREE.MeshStandardMaterial({ map: Tex.leafCard(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.75, vertexColors: true }), 'foliage');
   // piezas de superficie dura: una geometría por modelo, miles de copias
-  const kit = patch(std(sheet, { side: THREE.DoubleSide })), K = (list: PropAt[], g: THREE.BufferGeometry, far: number, tints?: number[]) => scatter(group, list, g, kit, true, tints, far);
+  const K = (list: PropAt[], g: THREE.BufferGeometry, far: number, tints?: number[]) => scatter(group, list, g, kit, true, tints, far);
   K(roofs.units, Kit.rooftopUnit(), 150, [0xffffff, 0xe8e2d4, 0xc9d0d4]); K(roofs.vents, Kit.roofVent(), 150); K(roofs.ducts, Kit.duct(), 150); K(roofs.dishes, Kit.dish(), 150); K(roofs.solar, Kit.solar(), 150);
   const { alley, street } = plan, lamp = Kit.wallLamp(), stop = Kit.busShelter();
   K(alley.doors, Kit.serviceDoor(), 75, [0x3d5a52, 0x6e2b24, 0x47525c, 0x7a6a45]); K(alley.shutters, Kit.shutter(), 75, [0x9aa1a5, 0x5b7280, 0x8a4a35, 0x586b4c]); K(alley.acs, Kit.wallAC(), 75, [0xffffff, 0xe6decb]);
@@ -125,6 +132,9 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const woodMat = patch(new THREE.MeshStandardMaterial({ map: bark.map, normalMap: bark.normalMap, color: 0x6d5848, roughness: 0.95 }));
   const palmMat = patch(new THREE.MeshStandardMaterial({ map: Tex.palmFrond(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.6, vertexColors: true }), 'foliage');
   lod(group, plan.trees, [0, 1, 2].map((v) => { const t = Props.tree(300 + v); return [[t.wood, woodMat], [t.leaves, leafMat]]; }), Props.treeFar(300), leafMat);
+  const pineMat = patch(new THREE.MeshStandardMaterial({ map: Tex.pineBranch(), alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.8, vertexColors: true }), 'foliage');
+  lod(group, plan.wild.pines, [0, 1, 2].map((v) => { const t = pine(400 + v); return [[t.wood, woodMat], [t.leaves, pineMat]]; }), pineFar(), pineMat);
+  lod(group, plan.wild.mangroves, [[...(({ wood, leaves }) => [[wood, woodMat], [leaves, leafMat]] as [THREE.BufferGeometry, THREE.Material][])(Props.tree(311))]], Props.treeFar(311), leafMat);
   const pm = Props.palm();
   lod(group, plan.palms, [[[pm.wood, woodMat], [pm.leaves, palmMat]]], null, palmMat);
   scatter(group, plan.containers, container(), kit, true, [0xa8432e, 0x2f5f8a, 0x3e6b4a, 0xc2a13c, 0x8a8f94, 0x7a3550], 520);
@@ -136,7 +146,6 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   grassTufts(plan, group);
 
   const signals = trafficSignals(plan, group, metalMat, (l, g, m) => scatter(group, l, g, m, true));
-  const sea = seaMesh(plan.land, group);
   U.uLightMap.value = lightMap(plan);
   // las superficies que usan el reflejo no pueden dibujarse dentro de él
   for (const o of group.children) if (o.name === 'paving' || o.name === 'lot') roadMeshes.push(o as THREE.Mesh);
@@ -144,7 +153,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   return {
     group,
     setSignals: signals,
-    update(dt) { sea.offset.x += dt * 0.006; sea.offset.y += dt * 0.004; },
+    update(dt, cam) { grass(cam.x, cam.z, cam.y); sea.offset.x += dt * 0.006; sea.offset.y += dt * 0.004; flow.offset.x -= dt * 0.012; flow.offset.y += dt * 0.02; },
   };
 }
 
@@ -454,7 +463,7 @@ function lod(group: THREE.Group, list: PropAt[], full: [THREE.BufferGeometry, TH
 // ---------------------------------------------------------------- luz nocturna de toda la ciudad en una textura
 
 function lightMap(p: CityPlan): THREE.Texture {
-  const N = 3072, m = 34, L = p.limit;
+  const N = 3072, m = 34, L = p.lit;
   const x0 = L.x0 - m, z0 = L.z0 - m, W = L.x1 - L.x0 + 2 * m, D = L.z1 - L.z0 + 2 * m;
   const [c, x] = Tex.canvas(N);
   x.fillStyle = '#04050a'; x.fillRect(0, 0, N, N);

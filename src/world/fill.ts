@@ -187,7 +187,7 @@ export function furnishSidewalk(p: CityPlan, b: Block, rng: Rng) {
 
 /** Aceras del borde de la ciudad y paseo marítimo. */
 export function outerWalks(p: CityPlan, rng: Rng) {
-  const { net } = p, q = { x: 0, z: 0, hx: 0, hz: 1 };
+  const { net } = p, q = { x: 0, z: 0, hx: 0, hz: 1, y: 0 };
   const clear = (x: number, z: number, m = 1.2) => net.close(x, z).every((id) => { const e = net.edges[id]; return e.kind === 'calle' || e.kind === 'avenida' || distTo(e, x, z) > e.w / 2 + m; }), isDock = (x: number, z: number) => p.blocks.some((b) => b.type === 'D' && signed(b.kerb, x, z) < 1);
   for (const e of net.edges) if (e.out) {
     const sea = e.out.w > 6, n = Math.max(2, Math.round(e.len / 5)), h = e.w / 2, W: { i: P; o: P; ok: boolean; hx: number; hz: number }[] = [];
@@ -208,7 +208,7 @@ export function outerWalks(p: CityPlan, rng: Rng) {
   }
   // farolas de las carreteras de fuera
   for (const e of net.edges) if (!e.out && (e.kind === 'ronda' || e.kind === 'barrio' || e.kind === 'carretera')) {
-    const step = e.kind === 'ronda' ? 42 : 38; for (let s = step / 2, k = e.id; s < e.len - 6; s += step, k++) { const sd = k % 2 ? 1 : -1; net.at(e, s, sd * (e.w / 2 + 0.9), q); if (signed(p.towns[0], q.x, q.z) < 6 || !clear(q.x, q.z, 0.6)) continue; lamp(p, q.x, q.z, Math.atan2(sd * q.hz, -sd * q.hx), 0); }
+    const step = e.kind === 'ronda' ? 42 : 38; for (let s = step / 2, k = e.id; s < e.len - 6; s += step, k++) { const sd = k % 2 ? 1 : -1; net.at(e, s, sd * (e.w / 2 + 0.9), q); if (q.x > 1100 || q.z < -960 || signed(p.towns[0], q.x, q.z) < 6 || !clear(q.x, q.z, 0.6)) continue; lamp(p, q.x, q.z, Math.atan2(sd * q.hz, -sd * q.hx), q.y ?? 0); }
   }
 }
 function distTo(e: Edge, x: number, z: number) { let d = 1e9; for (let i = 1; i < e.pts.length; i++) { const a = e.pts[i - 1], b = e.pts[i], dx = b[0] - a[0], dz = b[1] - a[1], t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1); d = Math.min(d, Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)); } return d; }

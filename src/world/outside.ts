@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { patch } from '../render/materials';
 import type { Batcher } from './batch';
 import { CELL_SIZE, CURB, Style, type CityPlan, type Rect } from './plan';
-import { EAST } from './map';
 import * as Kit from './kit';
 import * as Props from './props';
 
@@ -69,12 +68,6 @@ export function dockCranes(p: CityPlan, B: Batcher) {
     for (const x of [-15.4, -14]) m.box(x - 0.05, 14, -0.05, x + 0.05, 25, 0.05, 1, C(0x222222), false); m.box(-15.9, 13.5, -3, -13.5, 14, 3, 1, C(0xd9a02c));
   }
   B.frame = null;
-}
-
-/** Valla de obra donde termina, por ahora, el mapa. */
-export function border(p: CityPlan, B: Batcher) {
-  const L = p.land, col = C(0x9aa0a4);
-  for (let z = -1380; z < 1330; z += 6) { if (L.coast(EAST, z) < -4 || L.coast(EAST, z + 6) < -4) continue; const y0 = L.height(EAST, z), y1 = L.height(EAST, z + 6), m = B.get('rail', EAST, z); m.quad([EAST, y0, z], [EAST, y1, z + 6], [EAST, y1 + 1.9, z + 6], [EAST, y0 + 1.9, z], [-1, 0, 0], [0, 0, 3, 0, 3, 1, 0, 1], col); B.get('metal', EAST, z).box(EAST - 0.05, y0 - 0.5, z - 0.05, EAST + 0.05, y0 + 2.05, z + 0.05, 1, col, false); }
 }
 
 export function greens(p: CityPlan, B: Batcher, group: THREE.Group) {
