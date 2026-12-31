@@ -1,14 +1,18 @@
-/** Persona animada: mezcla de clips capturados, acciones sueltas, caídas con física y gestos de la cara. */
+/** Persona animada: capturas elegidas por `Motion`, acciones sueltas, pies que pisan de verdad, reacciones con muelles, caídas con física y gestos de la cara. */
 import * as THREE from 'three';
 import type { ColliderGrid } from '../core/collision';
-import { clamp, smoothstep } from '../core/util';
+import { clamp } from '../core/util';
+import { BONES, type Motion, quick } from './motion';
 import { Ragdoll, type Obstacle } from './ragdoll';
 
 /** Acción suelta en curso. `hold` la deja en el último fotograma; `manual` la avanza quien la lanzó. */
-export interface Shot { name: string; t: number; to: number; speed: number; in: number; out: number; hold: boolean; manual: boolean; age: number; done: boolean }
+export interface Shot { name: string; t: number; to: number; speed: number; in: number; out: number; hold: boolean; manual: boolean; done: boolean }
 /** Levantarse: dónde está la cadera (m) y hacia dónde apunta la cabeza en el primer fotograma, respecto al punto final. */
 const RISE = { levantar_a: { x: -0.15, z: 0.65, head: -0.103 }, levantar_b: { x: 0.56, z: -0.08, head: 1.875 } };
-const MAIN = ['Bip01', 'Bip01_Spine', 'Bip01_Spine1', 'Bip01_Spine2', 'Bip01_Neck', 'Bip01_Head', ...['L', 'R'].flatMap((s) => ['Clavicle', 'UpperArm', 'Forearm', 'Hand', 'Thigh', 'Calf', 'Foot'].map((b) => `Bip01_${s}_${b}`))];
+const NB = BONES.length;
+/** Extras de un fotograma: mirada, suelo para los pies y si pisa. */
+export interface Extra { look?: { yaw: number; pitch: number; lean: number }; floor?: (x: number, z: number) => number; grounded?: boolean; time?: number }
+interface Foot { thigh: THREE.Object3D; calf: THREE.Object3D; foot: THREE.Object3D; toe: THREE.Object3D; bit: number; on: boolean; lx: number; lz: number; ox: number; oz: number; dx: number; dz: number; gy: number; fresh: boolean; A: THREE.Vector3; T: THREE.Vector3; qA: THREE.Quaternion }
 
 export class Figure {
   readonly root = new THREE.Group();
@@ -18,9 +22,14 @@ export class Figure {
   readonly bones = new Map<string, THREE.Object3D>();
   shot: Shot | null = null;
   doll: Ragdoll | null = null;
-  private main: THREE.Object3D[];
-  private clean: THREE.Quaternion[]; private cleanPos = new THREE.Vector3(); private dirty = false;
-  private froz: THREE.Quaternion[]; private frozPos = new THREE.Vector3(); private frozT = 0; private frozDur = 0;
+  private main: THREE.Object3D[]; private hipK: number;
+  // postura del mezclador, postura de este fotograma y desfase que se va apagando (giro y velocidad de giro)
+  private mix = new Float32Array(NB * 4 + 3); private pose = new Float32Array(NB * 4 + 3); private out = new Float32Array(NB * 4 + 3); private wasPose = new Float32Array(NB * 4 + 3);
+  private off = new Float32Array(NB * 3 + 3); private vel = new Float32Array(NB * 3 + 3); private speed = new Float32Array(NB * 3 + 3);
+  private from = ''; private playing: THREE.AnimationAction | null = null; private baseT = 0; private pending = 0; private half = 0.1; private young = false; private live = false;
+  private feet: Foot[]; private plant = 0; private sink = 0; private sinkV = 0;
+  /** Tronco y cabeza sobre muelles: cabeceo, balanceo y giro. */
+  private jx = 0; private jz = 0; private jy = 0; private vx = 0; private vz = 0; private vy = 0; private hx = 0; private hz = 0; private hvx = 0; private hvz = 0;
   private face: THREE.Mesh | null = null; private blink = 2; private gaze = 0; private gx = 0; private gy = 0;
   /** 0..1: ceño y boca de esfuerzo o de dolor. */
   strain = 0; pain = 0;
@@ -28,53 +37,121 @@ export class Figure {
   constructor(scene: THREE.Object3D, clips: Map<string, THREE.AnimationClip>) {
     this.root.add(this.tilt); this.tilt.add(scene);
     this.mixer = new THREE.AnimationMixer(scene);
-    for (const [n, c] of clips) { const a = this.mixer.clipAction(c); a.play(); a.enabled = false; a.setEffectiveWeight(0); this.act.set(n, a); }
-    scene.traverse((o) => { if (MAIN.includes(o.name)) this.bones.set(o.name, o); const m = o as THREE.Mesh; if (m.isMesh && m.morphTargetDictionary?.parpadeo !== undefined) this.face = m; });
-    this.main = MAIN.map((n) => this.bones.get(n)!); this.clean = this.main.map(() => new THREE.Quaternion()); this.froz = this.main.map(() => new THREE.Quaternion());
+    for (const [n, c] of clips) { const a = this.mixer.clipAction(c); a.play(); a.enabled = false; a.timeScale = 0; a.setEffectiveWeight(0); this.act.set(n, a); }
+    scene.traverse((o) => { if (BONES.includes(o.name)) this.bones.set(o.name, o); const m = o as THREE.Mesh; if (m.isMesh && m.morphTargetDictionary?.parpadeo !== undefined) this.face = m; });
+    this.main = BONES.map((n) => this.bones.get(n)!); this.hipK = this.main[0].position.y; this.read(this.mix);
+    const v = () => new THREE.Vector3();
+    this.feet = ['L', 'R'].map((s, i) => ({ thigh: this.bones.get(`Bip01_${s}_Thigh`)!, calf: this.bones.get(`Bip01_${s}_Calf`)!, foot: this.bones.get(`Bip01_${s}_Foot`)!, toe: this.bones.get(`Bip01_${s}_Toe0`)!, bit: 1 << i, on: false, lx: 0, lz: 0, ox: 0, oz: 0, dx: 0, dz: 0, gy: 0, fresh: true, A: v(), T: v(), qA: new THREE.Quaternion() }));
+    this.eval(clips.has('quieto') ? 'quieto' : [...clips.keys()][0], 0, 0); // deja las manos relajadas
   }
 
   play(name: string, o: { from?: number; to?: number; speed?: number; in?: number; out?: number; hold?: boolean; manual?: boolean } = {}): Shot {
-    const a = this.act.get(name)!; if (this.shot) this.freeze(0.14);
-    return (this.shot = { name, t: o.from ?? 0, to: o.to ?? a.getClip().duration, speed: o.speed ?? 1, in: o.in ?? 0.12, out: o.out ?? 0.22, hold: !!o.hold, manual: !!o.manual, age: 0, done: false });
+    const i = o.in ?? 0.12; this.pending = Math.max(0.02, i * 0.7);
+    return (this.shot = { name, t: o.from ?? 0, to: o.to ?? this.act.get(name)!.getClip().duration, speed: o.speed ?? 1, in: i, out: o.out ?? 0.22, hold: !!o.hold, manual: !!o.manual, done: false });
   }
-  stop(fade = 0.2) { if (this.shot) { this.freeze(fade); this.shot = null; } }
-  /** Guarda la postura actual y la funde con la siguiente durante `dur` segundos. */
-  freeze(dur: number) { this.main.forEach((b, i) => this.froz[i].copy(b.quaternion)); this.frozPos.copy(this.main[0].position); this.frozT = 0; this.frozDur = dur; }
+  stop(fade = 0.2) { if (this.shot) { this.pending = Math.max(0.02, fade * 0.6); this.shot = null; } }
+  /** Empujón al tronco: dirección en el mundo y fuerza (1 = puñetazo fuerte). El cuerpo cede y vuelve solo. */
+  jolt(x: number, z: number, k: number, twist = 0) { const h = this.root.rotation.y, s = Math.sin(h), c = Math.cos(h), f = x * s + z * c, l = x * c - z * s; this.vx += f * k * 5.5; this.vz -= l * k * 5.5; this.hvx -= f * k * 7; this.hvz += l * k * 7; this.vy += twist * k * 6; }
+  /** Las rodillas absorben una caída a `v` m/s. */
+  absorb(v: number) { this.sinkV -= clamp(v, 0, 9) * 0.34; this.vx += clamp(v, 0, 9) * 0.35; }
 
+  private read(p: Float32Array) { this.main.forEach((b, i) => b.quaternion.toArray(p, i * 4)); this.main[0].position.toArray(p, NB * 4); }
+  private write(p: Float32Array) { this.main.forEach((b, i) => b.quaternion.fromArray(p, i * 4)); this.main[0].position.fromArray(p, NB * 4); }
   /** El mezclador no reescribe los huesos que no cambian: hay que devolverles su valor antes de avanzar. */
-  private restore() { if (!this.dirty) return; this.main.forEach((b, i) => b.quaternion.copy(this.clean[i])); this.main[0].position.copy(this.cleanPos); this.dirty = false; }
-  private keep() { if (this.dirty) return; this.main.forEach((b, i) => this.clean[i].copy(b.quaternion)); this.cleanPos.copy(this.main[0].position); this.dirty = true; }
-
-  update(dt: number, base: [string, number][], look?: { yaw: number; pitch: number; lean: number }) {
-    const s = this.shot; let w = 0;
-    if (s) {
-      s.age += dt; if (!s.manual) s.t += dt * s.speed;
-      w = smoothstep(0, s.in, s.age);
-      if (!s.hold && !s.manual) w *= smoothstep(0, s.out * s.speed, s.to - s.t);
-      if (s.t >= s.to) { s.t = s.to; if (!s.hold && !s.manual) { s.done = true; this.shot = null; w = 0; } }
-    }
-    this.restore();
-    for (const a of this.act.values()) a.setEffectiveWeight(0);
-    let sum = w; for (const [n, x] of base) { const a = this.act.get(n)!, q = x * (1 - w); if (q > 0.003) { a.enabled = true; a.setEffectiveWeight(a.getEffectiveWeight() + q); sum += q; } }
-    if (s && w > 0.003) { const a = this.act.get(s.name)!; a.enabled = true; a.timeScale = 0; a.time = Math.min(s.t, a.getClip().duration - 1e-3); a.setEffectiveWeight(a.getEffectiveWeight() + w); }
-    for (const a of this.act.values()) if (a.getEffectiveWeight() <= 0.003) a.enabled = false;
-    if (sum > 0.01) this.mixer.update(dt);
-    if (this.frozT < this.frozDur || look) this.keep();
-    if (this.frozT < this.frozDur) {
-      this.frozT += dt; const k = smoothstep(0, 1, this.frozT / this.frozDur);
-      this.main.forEach((b, i) => b.quaternion.slerpQuaternions(this.froz[i], this.clean[i], k)); this.main[0].position.lerpVectors(this.frozPos, this.cleanPos, k);
-    }
-    if (look) this.bend(look, 1 - w);
+  private eval(name: string, t: number, dt: number) {
+    const a = this.act.get(name)!; this.write(this.mix);
+    if (this.playing !== a) { if (this.playing) { this.playing.enabled = false; this.playing.setEffectiveWeight(0); } a.enabled = true; a.setEffectiveWeight(1); this.playing = a; }
+    a.time = Math.min(t, a.getClip().duration - 1e-3); this.mixer.update(dt); this.read(this.mix);
   }
-  /** Inclina el tronco y gira la cabeza hacia donde se mira. */
-  private bend(l: { yaw: number; pitch: number; lean: number }, k: number) {
-    this.root.updateWorldMatrix(true, true); this.root.getWorldQuaternion(R); Ri.copy(R).invert();
-    const turn = (n: string, x: number, y: number) => {
-      const b = this.bones.get(n)!; b.parent!.getWorldQuaternion(P); T.copy(R).multiply(D.setFromEuler(E.set(x, y, 0, 'YXZ'))).multiply(Ri);
-      b.quaternion.copy(D.copy(P).invert().multiply(T).multiply(P).multiply(b.quaternion)); b.updateWorldMatrix(false, false);
+
+  update(dt: number, base: string | Motion, x: Extra = {}) {
+    let s = this.shot;
+    if (s) {
+      if (!s.manual) s.t += dt * s.speed;
+      // el final de la toma ya se funde con lo siguiente
+      if (!s.hold && !s.manual && s.to - s.t < s.out * s.speed * 0.6) { s.done = true; this.pending = Math.max(0.05, s.out * 0.5); this.shot = s = null; }
+      else if (s.t > s.to) s.t = s.to;
+    }
+    const m = !s && typeof base !== 'string' ? base : null, name = s ? s.name : m ? '' : (base as string);
+    // --- postura de origen
+    if (m) { this.pose.set(m.q); this.pose[NB * 4] = m.h[0] * 100; this.pose[NB * 4 + 1] = (m.h[1] * this.hipK) / m.db.hip; this.pose[NB * 4 + 2] = m.h[2] * 100; }
+    else { if (name !== this.from) this.baseT = 0; this.baseT += dt; this.eval(name, s ? s.t : x.time ?? this.baseT % this.act.get(name)!.getClip().duration, dt); this.pose.set(this.mix); }
+    if (this.live) {
+      if (this.pending) this.shift(this.pending, dt); else if (name !== this.from) this.shift(0.12, dt); else if (m?.jumped) this.shift(0.085, dt);
+    }
+    this.pending = 0; this.from = name; this.settle(dt); this.write(this.out);
+    this.root.updateWorldMatrix(true, false);
+    if (x.look) this.bend(dt, x.look, s ? 0.35 : 1);
+    if (x.floor) this.ground(dt, x.floor, x.grounded !== false && !(s && FREE.includes(s.name)), m); else { this.plant = 0; this.feet.forEach((f) => { f.on = false; f.fresh = true; }); }
+  }
+
+  // ------------------------------------------------------- transiciones con inercia
+  /** Cambio de toma: el salto entre la postura dibujada y la nueva se convierte en un desfase que se apaga conservando la velocidad. */
+  private shift(half: number, dt: number) {
+    const { out, pose, off, vel, speed } = this; this.half = half; this.young = true;
+    for (let i = 0; i < NB; i++) { qa.fromArray(out, i * 4); qb.fromArray(pose, i * 4).invert(); rotvec(qa.multiply(qb), va); for (let k = 0; k < 3; k++) { const v = clamp(speed[i * 3 + k], -14, 14); off[i * 3 + k] = va.getComponent(k) + v * dt; vel[i * 3 + k] = v; } }
+    for (let k = 0; k < 3; k++) { const v = clamp(speed[NB * 3 + k], -400, 400); off[NB * 3 + k] = out[NB * 4 + k] - pose[NB * 4 + k] + v * dt; vel[NB * 3 + k] = v; }
+  }
+  private settle(dt: number) {
+    const { out, pose, off, vel, speed, wasPose } = this, y = quick(this.half), e = Math.exp(-y * dt), first = this.young, idt = dt > 1e-4 ? 1 / dt : 0;
+    // en el segundo fotograma ya se sabe a qué velocidad va la toma nueva: se resta del desfase
+    if (this.after && !first && idt) { for (let i = 0; i < NB; i++) { qa.fromArray(pose, i * 4); qc.fromArray(wasPose, i * 4).invert(); rotvec(qa.multiply(qc), va); for (let k = 0; k < 3; k++) vel[i * 3 + k] -= clamp(va.getComponent(k) * idt, -14, 14); } for (let k = 0; k < 3; k++) vel[NB * 3 + k] -= clamp((pose[NB * 4 + k] - wasPose[NB * 4 + k]) * idt, -400, 400); }
+    for (let i = 0; i < NB; i++) {
+      qb.fromArray(pose, i * 4);
+      for (let k = 0; k < 3; k++) { const j = i * 3 + k; if (!first) { const w = vel[j] + off[j] * y; off[j] = e * (off[j] + w * dt); vel[j] = e * (vel[j] - w * y * dt); } }
+      const a = off[i * 3], b = off[i * 3 + 1], c = off[i * 3 + 2], l = Math.hypot(a, b, c);
+      if (l > 1e-4) { qa.setFromAxisAngle(va.set(a / l, b / l, c / l), l); qb.premultiply(qa); }
+      // velocidad con la que se mueve el hueso, para la próxima transición
+      if (idt && this.live) { qc.fromArray(out, i * 4).invert(); rotvec(qc.premultiply(qb), va); speed[i * 3] = va.x * idt; speed[i * 3 + 1] = va.y * idt; speed[i * 3 + 2] = va.z * idt; }
+      qb.toArray(out, i * 4);
+    }
+    for (let k = 0; k < 3; k++) { const j = NB * 3 + k, p = NB * 4 + k; if (!first) { const w = vel[j] + off[j] * y; off[j] = e * (off[j] + w * dt); vel[j] = e * (vel[j] - w * y * dt); } const n = pose[p] + off[j]; if (idt && this.live) speed[j] = (n - out[p]) * idt; out[p] = n; }
+    this.after = first && dt > 0; if (this.after) wasPose.set(pose); if (dt > 0) this.young = false; this.live = true;
+  }
+  private after = false;
+
+  // ------------------------------------------------------- tronco y mirada
+  private bend(dt: number, l: { yaw: number; pitch: number; lean: number }, k: number) {
+    // muelles poco amortiguados: el tronco cede a los golpes y la cabeza va detrás
+    const n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.vx += (-150 * this.jx - 13 * this.vx) * h; this.vz += (-150 * this.jz - 13 * this.vz) * h; this.vy += (-130 * this.jy - 12 * this.vy) * h; this.jx += this.vx * h; this.jz += this.vz * h; this.jy += this.vy * h;
+      this.hvx += (-110 * this.hx - 9 * this.hvx) * h; this.hvz += (-110 * this.hz - 9 * this.hvz) * h; this.hx += this.hvx * h; this.hz += this.hvz * h;
+    }
+    this.root.getWorldQuaternion(R); Ri.copy(R).invert();
+    const turn = (n: string, x: number, y: number, z: number) => {
+      if (Math.abs(x) + Math.abs(y) + Math.abs(z) < 0.002) return;
+      const b = this.bones.get(n)!; b.parent!.updateWorldMatrix(true, false); b.parent!.matrixWorld.decompose(V, P, W); T.copy(R).multiply(D.setFromEuler(E.set(x, y, z, 'YXZ'))).multiply(Ri);
+      b.quaternion.copy(D.copy(P).invert().multiply(T).multiply(P).multiply(b.quaternion));
     };
-    if (Math.abs(l.lean) > 0.004) { turn('Bip01_Spine', l.lean * 0.5 * k, 0); turn('Bip01_Spine1', l.lean * 0.5 * k, 0); turn('Bip01_Neck', -l.lean * 0.6 * k, 0); }
-    if (Math.abs(l.yaw) + Math.abs(l.pitch) > 0.01) { turn('Bip01_Spine2', 0, l.yaw * 0.16 * k); turn('Bip01_Neck', l.pitch * 0.35 * k, l.yaw * 0.34 * k); turn('Bip01_Head', l.pitch * 0.5 * k, l.yaw * 0.5 * k); }
+    const jx = clamp(this.jx, -0.6, 0.6), jz = clamp(this.jz, -0.5, 0.5), jy = clamp(this.jy, -0.7, 0.7), a = l.lean * k;
+    turn('Bip01_Spine1', a * 0.5 + jx * 0.45, jy * 0.5, jz * 0.45); turn('Bip01_Spine2', a * 0.5 + jx * 0.55, l.yaw * 0.16 * k + jy * 0.5, jz * 0.55);
+    turn('Bip01_Neck', l.pitch * 0.35 * k - a * 0.5 + this.hx * 0.5, l.yaw * 0.34 * k, this.hz * 0.5); turn('Bip01_Head', l.pitch * 0.5 * k - a * 0.3 + this.hx * 0.5, l.yaw * 0.5 * k, this.hz * 0.5);
+  }
+
+  // ------------------------------------------------------- pies
+  /** Clava en el suelo el pie que apoya, lo adapta a bordillos y escalones y baja la cadera si no llega. */
+  private ground(dt: number, floor: (x: number, z: number) => number, on: boolean, m: Motion | null) {
+    const base = this.root.position.y; this.plant += ((on ? 1 : 0) - this.plant) * Math.min(1, dt * (on ? 16 : 11)); let low = 0;
+    for (const f of this.feet) {
+      f.toe.updateWorldMatrix(true, false); f.A.setFromMatrixPosition(f.foot.matrixWorld); f.T.setFromMatrixPosition(f.toe.matrixWorld); f.foot.matrixWorld.decompose(V, f.qA, W);
+      const step = on && (m ? (m.contact & f.bit) !== 0 : f.T.y - base < 0.06);
+      const dx0 = f.dx, dz0 = f.dz; let tx = 0, tz = 0;
+      if (step && !f.on && !f.fresh) { f.on = true; f.lx = f.T.x + f.dx; f.lz = f.T.z + f.dz; f.ox = f.oz = 0; }
+      else if (f.on && (!step || Math.hypot(f.lx - f.T.x, f.lz - f.T.z) > 0.2)) { f.on = false; f.ox = dx0; f.oz = dz0; }
+      f.fresh = false;
+      if (f.on) { tx = f.lx - f.T.x; tz = f.lz - f.T.z; }
+      const e = Math.exp(-dt * 11); f.ox *= e; f.oz *= e; f.dx = tx + (f.on ? 0 : f.ox); f.dz = tz + (f.on ? 0 : f.oz);
+      // altura del suelo bajo el talón y la punta: el pie que avanza ya sube para el siguiente escalón
+      const g = Math.max(floor(f.A.x + f.dx, f.A.z + f.dz), floor(f.T.x + f.dx, f.T.z + f.dz)), d = clamp(g - base, -0.42, 0.42); f.gy += (d - f.gy) * (1 - Math.exp(-dt * (d > f.gy ? 26 : 15)));
+      low = Math.min(low, f.gy);
+    }
+    // cadera: baja con el pie más hundido y amortigua las recepciones
+    const n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n; for (let i = 0; i < n; i++) { this.sinkV += ((low - this.sink) * 210 - this.sinkV * 23) * h; this.sink += this.sinkV * h; } this.sink = clamp(this.sink, -0.55, 0.05);
+    if (m?.still) m.lean((this.feet[0].dx + this.feet[1].dx) / 2, (this.feet[0].dz + this.feet[1].dz) / 2, dt);
+    const w = this.plant; if (w < 0.02) return;
+    const hip = this.main[0]; hip.position.y += this.sink * w * 100;
+    for (const f of this.feet) { f.thigh.updateWorldMatrix(true, false); f.calf.updateWorldMatrix(false, false); f.foot.updateWorldMatrix(false, false); V.set(f.A.x + f.dx * w, f.A.y + f.gy * w, f.A.z + f.dz * w); reach(f, V); }
   }
 
   /** Parpadeo, mirada y gestos. */
@@ -93,10 +170,10 @@ export class Figure {
   }
 
   // ------------------------------------------------------------- caídas
-  fall(grid: ColliderGrid, ground: (x: number, z: number) => number, vel: THREE.Vector3, spin: THREE.Vector3) {
+  fall(grid: ColliderGrid, ground: (x: number, z: number) => number, vel: THREE.Vector3, spin: THREE.Vector3, tone = 1) {
     if (this.doll) { this.doll.push(vel); return; }
-    this.root.updateWorldMatrix(true, true); this.keep(); this.shot = null; this.frozT = this.frozDur = 0;
-    this.doll = new Ragdoll(this.bones, grid, ground, vel, spin); this.pain = 1;
+    this.root.updateWorldMatrix(true, true); this.shot = null;
+    this.doll = new Ragdoll(this.bones, grid, ground, vel, spin, tone); this.pain = 1;
   }
   /** Avanza la caída. El grupo raíz sigue a la cadera. */
   stepDoll(dt: number, cars: Obstacle[], floor: (x: number, z: number) => number) {
@@ -111,11 +188,29 @@ export class Figure {
     this.root.position.x = x; this.root.position.z = z; this.root.rotation.y = heading; this.tilt.rotation.set(0, 0, 0); this.root.updateWorldMatrix(true, true);
     this.doll = null; const shot = this.play(n, { speed, in: 0.01, out: 0.45 });
     hip.parent!.worldToLocal(V); hip.position.copy(V); hip.quaternion.copy(hip.parent!.getWorldQuaternion(P).invert().multiply(R));
-    this.freeze(0.6);
+    this.read(this.out); this.speed.fill(0); this.pending = 0.2; this.from = ''; this.sink = this.sinkV = 0;
     return { x, z, heading, time: (shot.to - shot.t) / speed };
   }
   /** Vuelve de golpe a estar de pie (al reaparecer). */
-  reset() { this.doll = null; this.shot = null; this.frozT = this.frozDur = 0; this.pain = this.strain = 0; this.tilt.rotation.set(0, 0, 0); }
+  reset() { this.doll = null; this.shot = null; this.live = false; this.pending = 0; this.off.fill(0); this.vel.fill(0); this.sink = this.sinkV = 0; this.jx = this.jy = this.jz = this.vx = this.vy = this.vz = this.hx = this.hz = this.hvx = this.hvz = 0; for (const f of this.feet) { f.on = false; f.fresh = true; f.dx = f.dz = f.ox = f.oz = f.gy = 0; } this.pain = this.strain = 0; this.tilt.rotation.set(0, 0, 0); }
 }
 export const clampYaw = (a: number) => clamp(a, -1.15, 1.15);
-const V = new THREE.Vector3(), R = new THREE.Quaternion(), Ri = new THREE.Quaternion(), P = new THREE.Quaternion(), T = new THREE.Quaternion(), D = new THREE.Quaternion(), E = new THREE.Euler();
+/** Acciones en las que los pies no pisan el suelo o lo hacen de rodillas. */
+const FREE = ['levantar_a', 'levantar_b', 'salir', 'aire', 'saltar', 'brincar'];
+/** Giro como vector eje × ángulo, por el camino corto. */
+function rotvec(q: THREE.Quaternion, out: THREE.Vector3) { const s = q.w < 0 ? -1 : 1, l = Math.hypot(q.x, q.y, q.z), k = l < 1e-6 ? 2 * s : (2 * Math.atan2(l, q.w * s) * s) / l; return out.set(q.x * k, q.y * k, q.z * k); }
+/** Dobla muslo y rodilla para que el tobillo llegue a un punto, sin cambiar hacia dónde apunta la rodilla ni el pie. */
+function reach(f: Foot, to: THREE.Vector3) {
+  f.thigh.matrixWorld.decompose(a, qt, W); f.calf.matrixWorld.decompose(b, qk, W); c.setFromMatrixPosition(f.foot.matrixWorld); f.thigh.parent!.matrixWorld.decompose(va, qp, W);
+  const l1 = a.distanceTo(b), l2 = b.distanceTo(c), d = clamp(a.distanceTo(to), 0.25, (l1 + l2) * 0.997); if (c.distanceToSquared(to) < 1e-7) return;
+  ab.subVectors(b, a).normalize(); ac.subVectors(c, a).normalize(); n.crossVectors(ac, ab); if (n.lengthSq() < 1e-6) return; n.normalize();
+  const angA = Math.acos(clamp(ab.dot(ac), -1, 1)), angB = Math.acos(clamp(-ab.dot(cb.subVectors(c, b).normalize()), -1, 1));
+  const wantA = Math.acos(clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1)), wantB = Math.acos(clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1));
+  const r1 = q1.setFromAxisAngle(n, wantA - angA), r2 = q2.setFromAxisAngle(n, wantB - angB), aim = q3.setFromUnitVectors(ac, cb.subVectors(to, a).normalize());
+  // la rodilla gira lo que le falta además de lo que arrastra el muslo
+  qk.premultiply(r2).premultiply(r1).premultiply(aim); qt.premultiply(r1).premultiply(aim);
+  f.thigh.quaternion.copy(q1.copy(qp).invert().multiply(qt)); f.calf.quaternion.copy(q1.copy(qt).invert().multiply(qk)); f.foot.quaternion.copy(q1.copy(qk).invert().multiply(f.qA));
+}
+const V = new THREE.Vector3(), W = new THREE.Vector3(), R = new THREE.Quaternion(), Ri = new THREE.Quaternion(), P = new THREE.Quaternion(), T = new THREE.Quaternion(), D = new THREE.Quaternion(), E = new THREE.Euler();
+const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion(), va = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), ab = new THREE.Vector3(), ac = new THREE.Vector3(), cb = new THREE.Vector3();
+const qt = new THREE.Quaternion(), qk = new THREE.Quaternion(), qp = new THREE.Quaternion(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Quaternion();

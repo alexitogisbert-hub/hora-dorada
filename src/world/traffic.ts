@@ -11,6 +11,9 @@ type Axis = 'x' | 'z';
 interface Lane { axis: Axis; road: number; dir: 1 | -1; lane: number; next: number }
 interface Turn { x0: number; z0: number; x1: number; z1: number; x2: number; z2: number; t: number; len: number; to: Lane }
 
+/** Con `vp` y `vr` la carrocería se balancea sola sobre muelles; sin ellos la mueve la física completa. */
+interface Lean { pitch: number; roll: number; steer: number; vp?: number; vr?: number; v0?: number; h0?: number; al?: number; at?: number }
+
 export interface Vehicle extends Body {
   type: number;
   plate: number;
@@ -31,8 +34,10 @@ export interface Vehicle extends Body {
   cool: number;
   /** Giro acumulado de las ruedas y última posición dibujada. */
   roll?: number; px?: number; pz?: number;
-  /** Inclinación de la carrocería y dirección cuando lo lleva el jugador. */
-  lean?: { pitch: number; roll: number; steer: number };
+  /** Inclinación de la carrocería y dirección. */
+  lean?: Lean;
+  /** Aceleración con la que se mueve el conductor: sube y baja poco a poco. */
+  acc?: number;
   taken?: number;
   /** Coche de policía y si lleva las luces puestas. */
   cop?: boolean; siren?: boolean;
@@ -177,6 +182,7 @@ export class Traffic {
       if (v.mode === 'drive') this.drive(v, dt, player, people, own);
       else if (v.mode === 'loose') this.slide(v, dt);
       else if (v.npc && v.mode === 'parked') v.still += dt;
+      if (v.mode === 'drive' || v.mode === 'loose') this.sway(v, dt); else if (v.mode === 'parked' && v.lean?.vp !== undefined && Math.abs(v.lean.vp) + Math.abs(v.lean.vr!) + Math.abs(v.lean.roll) + Math.abs(v.lean.pitch) > 0.002) this.sway(v, dt);
       if (v.npc && v.mode !== 'cop') {
         const d = Math.hypot(v.x - view.x, v.z - view.z);
         const lost = d > FAR || (d > 90 && (v.wait > 16 || (v.mode !== 'drive' && v.still > 10)) && ((v.x - view.x) * view.fx + (v.z - view.z) * view.fz) / d < 0.3);
@@ -258,11 +264,23 @@ export class Traffic {
     } else if (v.plan === 'straight' && l.dir * (np - X.c) > 0) { v.lane = this.option(l, 'straight')!; this.choose(v); }
   }
 
+  /** Pisa y suelta los pedales con progresión; solo frena en seco si hace falta. */
   private accelerate(v: Vehicle, target: number, dt: number) {
-    const a = target > v.speed ? 2.6 : target < v.speed - 4 ? 9 : 5;
-    v.braking = target < v.speed - 0.35 || v.speed < 0.3;
-    v.speed += clamp(target - v.speed, -a * dt, a * dt);
-    if (v.speed < 0.02 && target < 0.05) v.speed = 0;
+    const max = target > v.speed ? 2.6 : target < v.speed - 4 ? 9 : 5, want = clamp((target - v.speed) * 3.2, -max, max), a = v.acc ?? 0, jerk = want < a ? 26 : 9;
+    v.acc = a + clamp(want - a, -jerk * dt, jerk * dt);
+    v.braking = v.acc < -0.5 || v.speed < 0.3;
+    v.speed = Math.max(0, v.speed + v.acc * dt);
+    if (v.speed < 0.06 && target < 0.05) { v.speed = 0; v.acc = 0; }
+  }
+  /** Balanceo de la carrocería: cabecea al frenar, se inclina en las curvas y encaja los golpes. */
+  private sway(v: Vehicle, dt: number) {
+    if (dt <= 0) return; const s = Math.sin(v.heading), c = Math.cos(v.heading), loose = v.mode === 'loose';
+    const f = loose ? v.vx * s + v.vz * c : v.speed, l = (v.lean ??= { pitch: 0, roll: 0, steer: 0, vp: 0, vr: 0, v0: f, h0: v.heading, al: 0, at: 0 }); l.vp ??= 0; l.vr ??= 0;
+    const turn = clamp(wrapAngle(v.heading - (l.h0 ?? v.heading)) / dt, -2.5, 2.5), al = clamp((f - (l.v0 ?? f)) / dt, -45, 45); l.h0 = v.heading; l.v0 = f;
+    l.al = damp(l.al ?? 0, al, 14, dt); l.at = damp(l.at ?? 0, turn * f, 8, dt); l.steer = damp(l.steer, f > 0.5 && !loose ? clamp(Math.atan((turn * 2.7) / Math.max(f, 2)), -0.55, 0.55) : l.steer, 7, dt);
+    const n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n;
+    for (let i = 0; i < n; i++) { l.vp += (-118 * l.pitch - 7.5 * l.vp - l.al * 0.72) * h; l.vr += (-105 * l.roll - 7 * l.vr + l.at * 1.05) * h; l.pitch += l.vp * h; l.roll += l.vr * h; }
+    l.pitch = clamp(l.pitch, -0.12, 0.12); l.roll = clamp(l.roll, -0.14, 0.14);
   }
 
   /** Coche golpeado: patina hasta pararse. */
@@ -365,7 +383,7 @@ export class Traffic {
       const lod = v.type + (d2 > LOD * LOD ? this.models.length / 2 : 0), k = n[lod]; if (k >= MAX) continue;
       n[lod]++;
       if (v.lean) M.makeRotationFromEuler(eul.set(v.lean.pitch, v.heading, v.lean.roll, 'YXZ')); else M.makeRotationY(v.heading);
-      M.setPosition(v.x, v.y, v.z);
+      M.setPosition(v.x, v.y, v.z); if (v.lean) MY.makeRotationY(v.heading).setPosition(v.x, v.y, v.z); else MY.copy(M);
       const m = this.meshes[lod];
       for (const q of [m.paint, m.trim, m.glass, m.head, m.tail, m.plates]) q.setMatrixAt(k, M);
       const pn = v.plate; m.plates.setColorAt(k, col.setRGB((pn % 4) / 4, Math.floor(pn / 4) / 8, 0));
@@ -374,7 +392,7 @@ export class Traffic {
       v.px = v.x; v.pz = v.z;
       if (d2 < NEAR * NEAR && wheels < NEAR_CARS * 4) for (const h of T.hubs) {
         W.makeRotationFromEuler(eul.set((h.x < 0 ? -1 : 1) * v.roll!, (h.x < 0 ? Math.PI : 0) + (h.z > 0 && v.lean ? v.lean.steer : 0), 0, 'YXZ')).scale(tmpS.setScalar(T.wheelRad / SPORT_WHEEL.rad)).setPosition(h);
-        this.wheel.setMatrixAt(wheels++, W.premultiply(M));
+        this.wheel.setMatrixAt(wheels++, W.premultiply(MY)); // las ruedas no se inclinan con la carrocería
       } else m.wheels.setMatrixAt(far[lod]++, M);
       const on = v.npc || v.mode === 'player';
       if (on && d2 < 60 * 60 && drivers < NPCS) this.driver.setMatrixAt(drivers++, W.makeTranslation(T.driver).premultiply(M));
@@ -401,4 +419,4 @@ export class Traffic {
 const big: Obb = { x: 0, z: 0, heading: 0, halfL: 0, halfW: 0 };
 const ct: Contact = { nx: 0, nz: 0, depth: 0, px: 0, pz: 0 };
 const W = new THREE.Matrix4(), eul = new THREE.Euler(), tmpS = new THREE.Vector3();
-const M = new THREE.Matrix4(), dirV = new THREE.Vector3(), col = new THREE.Color();
+const M = new THREE.Matrix4(), MY = new THREE.Matrix4(), dirV = new THREE.Vector3(), col = new THREE.Color();

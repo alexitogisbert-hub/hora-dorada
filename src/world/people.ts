@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import type { Box, ColliderGrid } from '../core/collision';
 import type { Rig } from '../core/models';
-import { clamp, damp, dampAngle, makeRng, wrapAngle } from '../core/util';
+import { clamp, damp, makeRng, wrapAngle } from '../core/util';
 import { Figure } from '../entities/figure';
+import { type Intent, Motion } from '../entities/motion';
 import { carKick, type Obstacle } from '../entities/ragdoll';
 import { CURB, type Block, type CityPlan } from './plan';
 
@@ -13,7 +14,6 @@ const COUNT = 46, NEAR = 14, FAR = 78, R = 0.3;
 const LANES = [2.8, 3.5, 2.4, 3.1, 2.05];
 type Doing = 'andar' | 'pasear' | 'quieto' | 'mirar' | 'movil' | 'huir' | 'pelear' | 'dolido' | 'caido' | 'levantarse' | 'perseguir';
 const HP = 4;
-const NATIVE: Record<string, number> = { andar: 1.01, pasear: 0.85, correr: 2.9, sprint: 5.1 };
 export interface Car extends Obstacle { speed: number; cop?: boolean }
 export interface Me { x: number; y: number; z: number; heading: number; down: boolean }
 
@@ -28,24 +28,36 @@ export class Walker {
   goal: { x: number; z: number } | null = null; hunt = false; hits = false; side = 1; hold = 0;
   /** Segundos en que puede escurrirse entre coches pegados. */
   squeeze = 0;
-  private w = new Map<string, number>(); private t = new Map<string, number>();
+  /** Rapidez actual: nadie arranca ni frena de golpe. */
+  v = 0;
+  readonly motion: Motion;
+  private it: Intent = { x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0, gx: 0, gz: 0, yaw: 0, goal: 0, half: 0.18 };
+  private turnV = 0; private lastX = 0; private lastZ = 0; private look = { yaw: 0, pitch: 0, lean: 0 }; private bumped = 0; private curious: boolean;
   constructor(rig: Rig, seed: number, readonly cop = false) {
     const o = clone(rig.scene); o.scale.setScalar(0.01 * (0.97 + (seed % 7) * 0.01));
-    this.fig = new Figure(o, new Map([...rig.clips].filter(([n]) => cop || n !== 'sprint'))); this.root = this.fig.root;
-    for (const [n, c] of rig.clips) this.t.set(n, (seed * 0.37) % c.duration);
+    this.fig = new Figure(o, rig.clips); this.root = this.fig.root; this.motion = new Motion(rig.motion, seed + 1, 0.2); this.motion.rest(seed * 47); this.curious = seed % 3 !== 0;
   }
   get down() { return this.doing === 'caido' || this.doing === 'levantarse'; }
-  pose(dt: number, speed: number) {
-    const d = this.doing, n = d === 'huir' || ((d === 'pelear' || d === 'perseguir') && speed > 1.6) ? (this.cop && speed > 4 && this.fig.act.has('sprint') ? 'sprint' : 'correr') : d === 'pelear' || d === 'perseguir' ? (speed > 0.2 ? 'andar' : 'quieto') : d === 'dolido' || this.down ? 'quieto' : d;
-    if (!this.w.size) this.w.set(n, 1);
-    if (!this.w.has(n)) this.w.set(n, 0);
-    const base: [string, number][] = [];
-    for (const [k, v] of this.w) {
-      const q = damp(v, k === n ? 1 : 0, 7, dt); if (q < 0.004 && k !== n) { this.w.delete(k); continue; } this.w.set(k, q); base.push([k, q]);
-      const a = this.fig.act.get(k)!, dur = a.getClip().duration, rate = NATIVE[k] ? Math.max(0.3, speed / NATIVE[k]) : 1;
-      const t = (this.t.get(k)! + dt * rate) % dur; this.t.set(k, t); a.timeScale = 0; a.time = t;
-    }
-    this.fig.update(dt, base);
+  /** Cambia de rapidez poco a poco (m/s²). */
+  go(speed: number, acc: number, dt: number) { return (this.v += clamp(speed - this.v, -acc * 1.5 * dt, acc * dt)); }
+  /** Coloca la animación donde está el cuerpo. */
+  put() { this.motion.place(this.x, this.z, this.heading); this.it.yaw = this.heading; this.turnV = 0; this.it.vx = this.it.vz = 0; this.lastX = this.x; this.lastZ = this.z; }
+  /** Un roce: el hombro cede. */
+  brush(x: number, z: number, k: number) { if (this.bumped > 0) return; this.bumped = 0.6; this.fig.jolt(x, z, k, x * Math.cos(this.heading) - z * Math.sin(this.heading) > 0 ? -k : k); }
+  pose(dt: number, speed: number, d: number, me: Me | null, ground: (x: number, z: number) => number) {
+    const it = this.it, f = this.fig, q = dt > 0 ? 1 / dt : 0, k = 1 - Math.exp(-dt * 14); this.bumped -= dt;
+    let vx = (this.x - this.lastX) * q, vz = (this.z - this.lastZ) * q; if (vx * vx + vz * vz > 80) vx = vz = 0; this.lastX = this.x; this.lastZ = this.z;
+    it.x = this.x; it.z = this.z; it.vx += (vx - it.vx) * k; it.vz += (vz - it.vz) * k; it.gx = Math.sin(this.heading) * speed; it.gz = Math.cos(this.heading) * speed;
+    // el cuerpo gira con inercia hacia donde va
+    const n = Math.max(1, Math.ceil(dt / 0.02)), h = dt / n, w = this.doing === 'pelear' || this.doing === 'perseguir' ? 17 : 11; for (let i = 0; i < n; i++) { this.turnV += (wrapAngle(this.heading - it.yaw) * w * w - 2 * w * this.turnV) * h; it.yaw = wrapAngle(it.yaw + this.turnV * h); } it.goal = this.heading;
+    const M = this.motion, y0 = M.yaw; M.step(dt, it, f.shot ? 10 : 0);
+    this.root.position.set(M.x, damp(this.root.position.y, ground(this.x, this.z), 12, dt), M.z); this.root.rotation.y = M.yaw;
+    const v = Math.hypot(it.vx, it.vz), rate = dt > 0 ? wrapAngle(M.yaw - y0) * q : 0; f.tilt.rotation.z = damp(f.tilt.rotation.z, -clamp(rate * v * 0.008, -0.14, 0.14), 6, dt);
+    // mira a quien tiene cerca, o hacia donde va a girar
+    const L = this.look, near = this.curious && me && d < 9 && Math.hypot(me.x - this.x, me.z - this.z) < 4.5, a = near ? wrapAngle(Math.atan2(me!.x - this.x, me!.z - this.z) - M.yaw) : wrapAngle(this.heading - M.yaw), can = Math.abs(a) < 1.7 && this.doing !== 'movil' && !f.shot;
+    L.yaw = damp(L.yaw, can ? clamp(a, -1.05, 1.05) * 0.8 : 0, 4.5, dt);
+    const still = (this.doing === 'mirar' || this.doing === 'movil') && v < 0.25 && !f.shot;
+    f.update(dt, still ? this.doing : M, d < 24 ? { look: L, floor: d < 17 ? ground : undefined } : {});
   }
 }
 
@@ -66,7 +78,7 @@ export class People {
   /** Baja del coche. */
   deploy(w: Walker, x: number, z: number, h: number) {
     w.x = x; w.z = z; w.heading = h; w.on = true; this.fresh(w); w.hp = 6; w.brave = true; w.doing = 'perseguir'; w.goal = null; w.stuck = w.squeeze = 0; w.side = this.rng.chance(0.5) ? 1 : -1;
-    w.root.position.set(x, this.ground(x, z), z); w.root.rotation.y = h;
+    w.root.position.y = this.ground(x, z); w.root.rotation.y = h;
   }
   /** Se queda patrullando a pie por la acera más cercana. */
   stroll(w: Walker) { w.block = this.plan.blocks.reduce((a, b) => (gap(b, w.x, w.z) < gap(a, w.x, w.z) ? b : a)); w.lane = 0; w.want = w.off = LANES[0]; w.goal = null; this.rejoin(w); }
@@ -99,7 +111,7 @@ export class People {
     w.root.rotation.y = w.heading; this.fresh(w);
     return true;
   }
-  private fresh(w: Walker) { w.fig.reset(); w.hp = HP; w.brave = this.rng.chance(0.3); w.cool = 0; w.swing = -1; w.out = 0; w.wary = 0; w.vx = w.vz = 0; w.root.position.y = CURB; }
+  private fresh(w: Walker) { w.fig.reset(); w.hp = HP; w.brave = this.rng.chance(0.3); w.cool = 0; w.swing = -1; w.out = 0; w.wary = 0; w.vx = w.vz = w.v = 0; w.put(); w.root.position.set(w.x, CURB, w.z); }
   private choose(w: Walker, walk: boolean) {
     const r = this.rng;
     if (walk) { w.doing = r.chance(0.7) ? 'andar' : 'pasear'; w.left = r.range(12, 40); } else { w.doing = r.pick(['quieto', 'mirar', 'movil', 'movil'] as const); w.left = w.doing === 'mirar' ? 4.6 : r.range(6, 16); }
@@ -119,12 +131,11 @@ export class People {
       if (!w.on) { if (i < quota) for (let k = 0; k < (first ? 200 : 6) && !this.spawn(w, c, fx, fz, first); k++); w.root.visible = false; if (!w.on) return; }
       if (w.doing === 'caido') { this.lie(w, dt); w.root.visible = d < 6 || (w.x - c.x) * fx + (w.z - c.z) * fz > d * 0.3; return; }
       const speed = dt > 0 ? this.move(w, dt, walker) : 0; if (w.fig.doll) return;
-      w.root.position.set(w.x, damp(w.root.position.y, this.ground(w.x, w.z), 12, dt), w.z); w.root.rotation.y = dampAngle(w.root.rotation.y, w.heading, w.doing === 'pelear' ? 11 : 7, dt);
       const ahead = (w.x - c.x) * fx + (w.z - c.z) * fz;
       w.root.visible = d < 6 || ahead > d * 0.3;
       // lejos basta con animar uno de cada dos o tres fotogramas
       w.skip += dt;
-      if (w.root.visible && (d < 28 || (this.frame + i) % (d < 50 ? 2 : 3) === 0)) { w.pose(Math.min(w.skip, 0.1), speed); w.skip = 0; }
+      if (w.root.visible && (d < 28 || (this.frame + i) % (d < 50 ? 2 : 3) === 0)) { w.pose(Math.min(w.skip, 0.1), speed, d, walker, this.ground); w.skip = 0; }
     });
   }
 
@@ -139,10 +150,11 @@ export class People {
     if ((w.out -= dt) > 0) return;
     const r = f.rise(1.15); w.x = r.x; w.z = r.z; w.heading = r.heading; w.doing = 'levantarse'; w.left = r.time; w.hp = Math.max(w.hp, 2);
     if (!this.free(w.x, w.z, 0.05)) { w.x = d.p[0].x; w.z = d.p[0].z; }
+    w.v = 0; w.put();
   }
   /** Derriba a alguien. `out` son los segundos que tarda en levantarse. */
   topple(w: Walker, vel: THREE.Vector3, spin: THREE.Vector3, out: number) {
-    w.root.position.set(w.x, w.root.position.y, w.z); w.fig.fall(this.grid, this.ground, vel, spin); w.doing = 'caido'; w.out = out; w.swing = -1;
+    w.root.updateWorldMatrix(true, true); w.fig.fall(this.grid, this.ground, vel, spin, out > 8 ? 0.3 : 1); w.doing = 'caido'; w.out = out; w.swing = -1;
   }
   /** Puñetazo del jugador. Devuelve si lo ha tumbado. */
   punch(w: Walker, from: { x: number; z: number }, power: number): boolean {
@@ -150,7 +162,7 @@ export class People {
     const dx = w.x - from.x, dz = w.z - from.z, l = Math.hypot(dx, dz) || 1, nx = dx / l, nz = dz / l; w.hp -= power; w.vx = nx * (1.2 + power); w.vz = nz * (1.2 + power);
     this.scare(w.x, w.z, 14, w);
     if (w.hp <= 0) { this.topple(w, V.set(nx * 2.6, 1.1, nz * 2.6), S.set(nz * 3.2, 0, -nx * 3.2), this.rng.range(9, 16)); return true; }
-    w.heading = Math.atan2(-nx, -nz); w.fig.play('recibir', { from: 0.12, speed: 1.35, in: 0.05, out: 0.25 }); w.doing = 'dolido'; w.left = 0.85; w.swing = -1;
+    w.heading = Math.atan2(-nx, -nz); w.fig.play('recibir', { from: 0.12, speed: 1.35, in: 0.05, out: 0.25 }); w.fig.jolt(nx, nz, 0.6 + power * 0.35, this.rng.range(-0.8, 0.8)); w.v = 0; w.doing = 'dolido'; w.left = 0.85; w.swing = -1;
     return false;
   }
   /** Quien ve una pelea o un atropello sale corriendo. */
@@ -166,7 +178,7 @@ export class People {
   eject(x: number, z: number, nx: number, nz: number, cam: THREE.Vector3): Walker | null {
     const w = this.list.filter((o) => !o.cop && (!o.on || Math.hypot(o.x - cam.x, o.z - cam.z) > 40)).sort((a, b) => +a.on - +b.on)[0]; if (!w) return null;
     w.block = this.plan.blocks.reduce((a, b) => (gap(b, x, z) < gap(a, x, z) ? b : a)); w.x = x; w.z = z; w.heading = Math.atan2(nx, nz); w.on = true; w.lane = 0; w.want = w.off = LANES[0];
-    this.fresh(w); w.doing = 'quieto'; w.root.position.set(x, this.ground(x, z), z); w.root.rotation.y = w.heading; w.root.visible = true; w.pose(0.016, 0);
+    this.fresh(w); w.doing = 'quieto'; w.root.position.set(x, this.ground(x, z), z); w.root.rotation.y = w.heading; w.root.visible = true; w.pose(0.016, 0, 0, null, this.ground);
     this.topple(w, V.set(nx * 2.4, 0.9, nz * 2.4), S.set(nz * 2.2, 1.5, -nx * 2.2), this.rng.range(0.4, 1.2)); w.hp = HP;
     return w;
   }
@@ -211,22 +223,22 @@ export class People {
     } else if (w.doing === 'pelear') speed = this.fight(w, dt, me);
     else if (w.doing === 'perseguir') speed = this.chase(w, dt, me);
     else if (w.doing === 'huir') {
-      speed = 4.6; const nx = w.x + w.fx * speed * dt, nz = w.z + w.fz * speed * dt;
+      speed = w.go(4.6, 9, dt); const nx = w.x + w.fx * speed * dt, nz = w.z + w.fz * speed * dt;
       if (this.free(nx, nz)) { w.x = nx; w.z = nz; } else { const [a, b] = [w.fx, w.fz], t = this.rng.chance(0.5) ? 1 : -1; w.fx = b * t; w.fz = -a * t; }
       w.heading = Math.atan2(w.fx, w.fz);
       if (w.left <= 0) this.rejoin(w);
     } else {
       if (w.left <= 0) this.choose(w, w.doing !== 'andar' && w.doing !== 'pasear' ? true : this.rng.chance(0.55));
-      if (w.doing === 'andar' || w.doing === 'pasear') {
-        speed = w.doing === 'andar' ? w.pace : 0.85;
+      const walk = w.doing === 'andar' ? w.pace : w.doing === 'pasear' ? 0.85 : 0; speed = w.go(walk, 1.9, dt);
+      if (speed > 0.05) {
         const b = w.block;
         // mira un paso por delante y cambia de carril si hay un obstáculo
         const q = this.at(b, w.s + w.dir * 1.3, w.want, P);
         if (!this.free(q.x, q.z)) { const o = LANES.findIndex((l) => { const k = this.at(b, w.s + w.dir * 1.3, l, P); return this.free(k.x, k.z); }); if (o >= 0) w.want = LANES[o]; else { w.dir *= -1; } }
-        w.off = damp(w.off, w.want, 2.2, dt); w.s += w.dir * speed * dt;
-        const p = this.at(b, w.s, w.off, P), dx = p.x - w.x, dz = p.z - w.z, l = Math.hypot(dx, dz);
-        if (l > 1e-5) w.heading = Math.atan2(dx, dz);
-        const k = Math.min(1, (speed * 1.5 * dt) / Math.max(l, 1e-6)); w.x += dx * k; w.z += dz * k;
+        // persigue un punto algo por delante: las esquinas salen redondeadas
+        w.off = damp(w.off, w.want, 2.2, dt); const p = this.at(b, w.s + w.dir * 0.55, w.off, P), dx = p.x - w.x, dz = p.z - w.z, l = Math.hypot(dx, dz);
+        if (l < 1.3) w.s += w.dir * speed * dt * clamp(1.6 - l, 0.4, 1.25);
+        if (l > 0.05) { w.heading = Math.atan2(dx, dz); const k = Math.min(1, (speed * dt) / l); w.x += dx * k; w.z += dz * k; }
       }
     }
     // nadie se atraviesa: ni otros peatones, ni el coche, ni el jugador
@@ -239,7 +251,7 @@ export class People {
       else if (speed > 0 && w.doing !== 'huir' && w.doing !== 'pelear' && w.doing !== 'perseguir' && -(dx * Math.sin(w.heading) + dz * Math.cos(w.heading)) > 0.4 * l) w.want = LANES[w.dir > 0 ? 1 : 2];
     }
     if (w.squeeze <= 0) for (const c of this.cars) if (loose || c === this.cars[0]) push(w, c.x, c.z, c.heading, c.halfL + R, c.halfW + R);
-    if (me && !me.down && me.y < 1.5) { const dx = w.x - me.x, dz = w.z - me.z, l = Math.hypot(dx, dz); if (l < 0.62 && l > 1e-4) { w.x += (dx / l) * (0.62 - l); w.z += (dz / l) * (0.62 - l); } }
+    if (me && !me.down && me.y < 1.5) { const dx = w.x - me.x, dz = w.z - me.z, l = Math.hypot(dx, dz); if (l < 0.6) w.brush(dx / (l || 1), dz / (l || 1), 0.3); if (l < 0.62 && l > 1e-4) { w.x += (dx / l) * (0.62 - l); w.z += (dz / l) * (0.62 - l); } }
     // ningún empujón mete a nadie dentro de un obstáculo; si se queda atascado, da la vuelta
     if (w.doing === 'perseguir' && w.goal && w.squeeze <= 0) { const near = (w.goal.x - w.x) ** 2 + (w.goal.z - w.z) ** 2 < 0.4 || (me && w.hunt && (me.x - w.x) ** 2 + (me.z - w.z) ** 2 < 2); w.stuck = !near && Math.hypot(w.x - ox, w.z - oz) < dt ? w.stuck + dt : 0; if (w.stuck > 0.6) { w.stuck = 0; w.squeeze = 0.9; } }
     if (this.free(w.x, w.z, 0.05)) { if (w.doing !== 'perseguir') w.stuck = 0; return speed; }
@@ -270,7 +282,7 @@ export class People {
     }
     if (!g) return 0;
     const dx = g.x - w.x, dz = g.z - w.z, d = Math.hypot(dx, dz); if (d < 0.35) return 0;
-    const v = d > 2.2 ? 5.7 : 2.4, a = Math.atan2(dx, dz); w.hold -= dt; w.squeeze -= dt;
+    const v = w.go(d > 2.2 ? 5.7 : 2.4, 11, dt), a = Math.atan2(dx, dz); w.hold -= dt; w.squeeze -= dt;
     for (const q of TURNS) {
       const h = a + q * w.side, s = Math.sin(h), k = Math.cos(h); if (q < 0 && w.hold > 0) continue;
       if (!(w.squeeze > 0 ? this.free(w.x + s * 0.4, w.z + k * 0.4) : this.open(w.x + s * Math.min(0.8, d), w.z + k * Math.min(0.8, d))) || !this.free(w.x + s * v * dt, w.z + k * v * dt)) continue;
@@ -286,7 +298,7 @@ export class People {
     w.heading = Math.atan2(dx, dz);
     if (this.swinging(w, dt, d)) return 0;
     if (d < 1.02) { if (w.cool <= 0) { w.swing = 0; w.fig.play(this.rng.chance(0.5) ? 'golpe1' : 'golpe2', { in: 0.08, out: 0.2 }); } return 0; }
-    const v = d > 3 ? 3.6 : 1.5, nx = w.x + (dx / d) * v * dt, nz = w.z + (dz / d) * v * dt; if (this.free(nx, nz)) { w.x = nx; w.z = nz; return v; }
+    const v = w.go(d > 3 ? 3.6 : 1.5, 9, dt), nx = w.x + (dx / d) * v * dt, nz = w.z + (dz / d) * v * dt; if (this.free(nx, nz)) { w.x = nx; w.z = nz; return v; }
     return 0;
   }
   /** Vuelve al recorrido por el punto más cercano del perímetro. */

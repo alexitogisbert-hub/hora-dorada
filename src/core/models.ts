@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
+import { loadMotion, type MotionDB } from '../entities/motion';
+
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 export const PEOPLE = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11'];
 /** Agentes: hombre y mujer. */
@@ -12,7 +14,7 @@ const WOMEN = 6;
 /** Acciones que también necesita la gente de la calle. */
 const STREET = ['golpe1', 'golpe2', 'recibir', 'levantar_a', 'levantar_b'];
 
-export interface Rig { scene: THREE.Object3D; clips: Map<string, THREE.AnimationClip> }
+export interface Rig { scene: THREE.Object3D; clips: Map<string, THREE.AnimationClip>; motion: MotionDB }
 export interface Models { car: Map<string, THREE.BufferGeometry>; player: Rig; people: Rig[]; officers: Rig[] }
 
 /** Deshace la cuantización del archivo para poder transformar la malla y usar sus coordenadas en los sombreadores. */
@@ -30,7 +32,7 @@ function bake(m: THREE.Mesh): THREE.BufferGeometry {
 }
 
 /** Ajusta la altura de la cadera de los clips a cada esqueleto: así los pies tocan el suelo. */
-function rigOf(g: GLTF, anim: GLTF, acts: GLTF, only: string[] | null): Rig {
+function rigOf(g: GLTF, anim: GLTF, acts: GLTF, only: string[] | null, motion: MotionDB): Rig {
   let hip = 0;
   g.scene.updateMatrixWorld(true);
   g.scene.traverse((o) => { if (o.name === 'Bip01') hip = o.position.y; });
@@ -50,14 +52,15 @@ function rigOf(g: GLTF, anim: GLTF, acts: GLTF, only: string[] | null): Rig {
     m.frustumCulled = false; m.castShadow = !hair; m.receiveShadow = true;
     mat.envMapIntensity = 0.8;
   });
-  return { scene: g.scene, clips };
+  return { scene: g.scene, clips, motion };
 }
 
 export async function loadModels(): Promise<Models> {
   const get = (n: string) => loader.loadAsync(`${import.meta.env.BASE_URL}modelos/${n}.glb`);
+  const moves = Promise.all(['m', 'f'].map((s) => loadMotion(`${import.meta.env.BASE_URL}modelos/mov_${s}.bin`)));
   const [car, am, af, acts, player, om, of, ...people] = await Promise.all(['deportivo', 'anim_m', 'anim_f', 'acciones', 'protagonista', ...OFFICERS, ...PEOPLE].map(get));
-  const parts = new Map<string, THREE.BufferGeometry>();
+  const [mm, mf] = await moves, parts = new Map<string, THREE.BufferGeometry>();
   car.scene.updateMatrixWorld(true);
   car.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) parts.set((m.material as THREE.Material).name, bake(m)); });
-  return { car: parts, player: rigOf(player, am, acts, null), people: people.map((g, i) => rigOf(g, i < WOMEN ? af : am, acts, STREET)), officers: [rigOf(om, am, acts, STREET), rigOf(of, af, acts, STREET)] };
+  return { car: parts, player: rigOf(player, am, acts, null, mm), people: people.map((g, i) => rigOf(g, i < WOMEN ? af : am, acts, STREET, i < WOMEN ? mf : mm)), officers: [rigOf(om, am, acts, STREET, mm), rigOf(of, af, acts, STREET, mf)] };
 }

@@ -85,10 +85,10 @@ export class Indoor {
   }
   update(dt: number) {
     const c = this.now?.clerk, i = this.now; if (!c || !i) return; this.t += dt;
-    const g = this.t % 14 > 9.4 ? 1 : 0; for (const [n, a] of c.act) { a.timeScale = 0; a.time = n === 'mirar' ? Math.min(a.getClip().duration - 0.01, Math.max(0, (this.t % 14) - 9.4)) : this.t % a.getClip().duration; }
+    const g = this.t % 14 > 9.4;
     // se vuelve hacia el cliente
     const p = c.root.position, yaw = Math.atan2(i.walk.x - i.x - p.x, i.walk.z - i.z - p.z) - i.head, w = Math.atan2(Math.sin(yaw), Math.cos(yaw));
-    c.update(dt, [['quieto', 1 - g], ['mirar', g]], { yaw: g ? 0 : Math.max(-0.9, Math.min(0.9, w)), pitch: 0, lean: 0 });
+    c.update(dt, g ? 'mirar' : 'quieto', { time: g ? Math.min(4.5, (this.t % 14) - 9.4) : undefined, look: { yaw: g ? 0 : Math.max(-0.9, Math.min(0.9, w)), pitch: 0, lean: 0 } });
   }
   leave() { if (this.now) this.now.room.group.visible = false; this.now = null; this.shop = HOME; }
 }

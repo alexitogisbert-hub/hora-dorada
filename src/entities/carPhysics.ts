@@ -16,7 +16,8 @@ export const GEARS = [0.17, 0.31, 0.46, 0.63, 0.81, 1.04];
 const G = 9.81, CG_H = 0.5;
 const IDLE = 900, REDLINE = 8200;
 
-export interface WheelState { x: number; z: number; ground: number }
+/** `y`: altura a la que va la rueda, que copia los baches; la carrocería cuelga de ella con un muelle. */
+export interface WheelState { x: number; z: number; ground: number; y: number }
 
 export class CarPhysics implements Body {
   x = 0; z = 0; heading = 0; vx = 0; vz = 0; w = 0;
@@ -38,8 +39,8 @@ export class CarPhysics implements Body {
   gLat = 0; gLong = 0;
 
   y = 0; vy = 0; pitch = 0; roll = 0;
-  private vPitch = 0; private vRoll = 0;
-  wheels: WheelState[] = [0, 1, 2, 3].map(() => ({ x: 0, z: 0, ground: 0 }));
+  private vPitch = 0; private vRoll = 0; private wasX = 0; private wasZ = 0; private pushL = 0; private pushT = 0;
+  wheels: WheelState[] = [0, 1, 2, 3].map(() => ({ x: 0, z: 0, ground: 0, y: 0 }));
   wheelRot = 0;
 
   get speed() { return Math.hypot(this.vx, this.vz); }
@@ -47,7 +48,7 @@ export class CarPhysics implements Body {
 
   place(x: number, z: number, heading: number) {
     this.x = x; this.z = z; this.heading = heading;
-    this.vx = this.vz = this.w = this.steer = this.pitch = this.roll = this.vPitch = this.vRoll = this.vy = 0;
+    this.vx = this.vz = this.w = this.steer = this.pitch = this.roll = this.vPitch = this.vRoll = this.vy = this.wasX = this.wasZ = this.pushL = this.pushT = 0;
     this.gear = 1; this.rpm = IDLE; this.reversing = false;
   }
 
@@ -180,28 +181,29 @@ export class CarPhysics implements Body {
     this.suspension(dt, ground);
   }
 
+  /** Cuatro muelles con amortiguador, uno por rueda, barras estabilizadoras y topes. Los golpes también mueven la carrocería. */
   private suspension(dt: number, ground: (x: number, z: number) => number) {
-    const s = Math.sin(this.heading), c = Math.cos(this.heading), A = this.front, Bz = this.rear, WB = A + Bz;
-    const g = this.wheels;
+    const s = Math.sin(this.heading), c = Math.cos(this.heading), g = this.wheels, v = Math.abs(this.forward);
+    const dx = clamp((this.vx - this.wasX) / dt, -160, 160), dz = clamp((this.vz - this.wasZ) / dt, -160, 160); this.wasX = this.vx; this.wasZ = this.vz;
+    this.pushL = damp(this.pushL, dx * s + dz * c, 28, dt); this.pushT = damp(this.pushT, dx * c - dz * s, 28, dt);
+    let lift = 0, nose = 0, bank = 0;
     for (let i = 0; i < 4; i++) {
-      const f = i < 2 ? A + 0.08 : -Bz - 0.05, l = i % 2 ? -this.track : this.track;
-      g[i].x = this.x + s * f + c * l;
-      g[i].z = this.z + c * f - s * l;
-      g[i].ground = ground(g[i].x, g[i].z);
+      const f = i < 2 ? this.front + 0.08 : -this.rear - 0.05, l = i % 2 ? -this.track : this.track, w = g[i];
+      w.x = this.x + s * f + c * l; w.z = this.z + c * f - s * l; w.ground = ground(w.x, w.z);
+      // irregularidades del asfalto: milímetros, pero son lo que da vida a la carrocería
+      const rough = v > 0.5 ? (Math.sin(w.x * 1.9 + w.z * 0.7) * Math.sin(w.z * 2.3 - w.x * 0.4) + 0.5 * Math.sin(w.x * 5.1 + 2) * Math.sin(w.z * 4.7)) * 0.0065 : 0;
+      const was = w.y; w.y = damp(w.y, w.ground + rough, 55, dt);
+      const corner = this.y - f * this.pitch + l * this.roll, speed = this.vy - f * this.vPitch + l * this.vRoll, x = w.y - corner, stop = Math.max(0, Math.abs(x) - 0.075) * Math.sign(x);
+      const F = (x * 150 + stop * 900 + ((w.y - was) / dt - speed) * 9.5) / 4;
+      lift += F; nose -= F * f; bank += F * l;
     }
-    const avg = (g[0].ground + g[1].ground + g[2].ground + g[3].ground) / 4;
-    const pitchG = Math.atan((g[2].ground + g[3].ground - g[0].ground - g[1].ground) / 2 / WB);
-    const rollG = Math.atan((g[0].ground + g[2].ground - g[1].ground - g[3].ground) / 2 / 1.7);
-    // muelle + amortiguador subamortiguado: el coche cabecea y se inclina de verdad
-    this.vy += ((avg - this.y) * 260 - this.vy * 17) * dt;
+    // reparto de masas (r² de cabeceo y de balanceo) y altura del centro de gravedad, algo exagerada para que se lea
+    this.vy += lift * dt; this.vPitch += (nose / 1.7 - this.pushL * 0.62 - (this.pitch - this.slope(g)) * 20) * dt; this.vRoll += (bank / 0.62 + this.pushT * 1.75 - (this.roll - this.camber(g)) * 75) * dt;
     this.y += this.vy * dt;
-    const pT = pitchG - clamp(this.gLong * 0.0052, -0.06, 0.045);
-    const rT = rollG + clamp(this.gLat * 0.0072, -0.1, 0.1);
-    this.vPitch += ((pT - this.pitch) * 150 - this.vPitch * 11) * dt;
-    this.vRoll += ((rT - this.roll) * 130 - this.vRoll * 9.5) * dt;
-    this.pitch += this.vPitch * dt;
-    this.roll += this.vRoll * dt;
+    this.pitch = clamp(this.pitch + this.vPitch * dt, -0.22, 0.22); this.roll = clamp(this.roll + this.vRoll * dt, -0.24, 0.24);
   }
+  private slope(g: WheelState[]) { return Math.atan((g[2].y + g[3].y - g[0].y - g[1].y) / 2 / (this.front + this.rear)); }
+  private camber(g: WheelState[]) { return Math.atan((g[0].y + g[2].y - g[1].y - g[3].y) / 4 / this.track); }
 }
 
 const contact: Contact = { nx: 0, nz: 0, depth: 0, px: 0, pz: 0 };

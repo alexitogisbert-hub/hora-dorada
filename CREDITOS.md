@@ -2,7 +2,7 @@
 
 ## Modelos (`public/modelos`)
 
-**Personas y animaciones** (`protagonista.glb`, `p01.glb` a `p11.glb`, `agente_m.glb`, `agente_f.glb`, `anim_m.glb`, `anim_f.glb`)
+**Personas y animaciones** (`protagonista.glb`, `p01.glb` a `p11.glb`, `agente_m.glb`, `agente_f.glb`, `anim_m.glb`, `anim_f.glb`, y parte de `mov_m.bin` y `mov_f.bin`)
 Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox
 Convertidas a glTF, con menos polígonos y texturas más pequeñas. A los agentes se les ha cambiado el color del uniforme y los rótulos, y se les han quitado las armas. Licencia MIT:
 
@@ -20,7 +20,7 @@ https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept
 Licencia Creative Commons Atribución 4.0 (https://creativecommons.org/licenses/by/4.0/deed.es).
 Cambios: simplificado, reproporcionado, sin las texturas originales, sin logotipos y con matrícula, escapes y pilotos nuevos.
 
-**Saltos, golpes, caídas y entrada al coche** (`acciones.glb`)
+**Saltos, golpes, caídas, entrada al coche y parte de la marcha y la carrera** (`acciones.glb`, `mov_m.bin`, `mov_f.bin`)
 Captura de movimiento de la CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
 Cambios: recortada, adaptada al esqueleto de Rocketbox y retocada.
 

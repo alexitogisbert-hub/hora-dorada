@@ -1,4 +1,4 @@
-/** Cuerpo que cae de verdad: quince puntos unidos por varillas que mueven el esqueleto. */
+/** Cuerpo que cae de verdad: quince puntos unidos por varillas que mueven el esqueleto. Mientras está consciente se protege: adelanta las manos, encoge las piernas y sujeta la cabeza. */
 import * as THREE from 'three';
 import type { Box, ColliderGrid, Obb } from '../core/collision';
 import { clamp } from '../core/util';
@@ -29,7 +29,7 @@ export class Ragdoll {
   /** Mayor golpe contra el suelo o una pared desde la última consulta, en m/s. */
   bump = 0;
 
-  constructor(bones: Map<string, THREE.Object3D>, private grid: ColliderGrid, private ground: (x: number, z: number) => number, vel: V3, spin: V3) {
+  constructor(bones: Map<string, THREE.Object3D>, private grid: ColliderGrid, private ground: (x: number, z: number) => number, vel: V3, spin: V3, private tone = 1) {
     this.bones = JOINTS.map((n) => bones.get(n)!); this.spine = ['Bip01_Spine', 'Bip01_Spine1', 'Bip01_Spine2'].map((n) => bones.get(n)!);
     for (const b of this.bones) this.p.push(b.getWorldPosition(new THREE.Vector3()));
     this.p[2].addScaledVector(A.subVectors(this.p[2], this.p[1]).normalize(), 0.1);
@@ -56,6 +56,7 @@ export class Ragdoll {
         A.subVectors(p[i], this.q[i]); if (A.length() > 0.35) A.setLength(0.35);
         v2 += A.lengthSq(); this.q[i].copy(p[i]); p[i].addScaledVector(A, 0.9985); p[i].y -= GRAV * SUB * SUB;
       }
+      this.brace(g);
       for (let it = 0; it < 8; it++) {
         STICKS.forEach(([a, b, k], i) => { A.subVectors(p[b], p[a]); const l = A.length() || 1e-4, d = ((l - this.len[i]) / l) * 0.5 * k; p[a].addScaledVector(A, d); p[b].addScaledVector(A, -d); });
         for (const [a, b, m] of APART) { A.subVectors(p[b], p[a]); const l = A.length() || 1e-4; if (l < m) { const d = ((l - m) / l) * 0.4; p[a].addScaledVector(A, d); p[b].addScaledVector(A, -d); } }
@@ -66,6 +67,21 @@ export class Ragdoll {
       this.calm = Math.sqrt(v2 / p.length) / SUB < 0.35 ? this.calm + SUB : 0;
       if ((this.calm > 0.35 && this.age > 0.8) || this.age > 7) { this.settled = true; break; }
     }
+  }
+  /** Músculos: fuerzas suaves hacia una postura de protección que se agotan en poco más de un segundo o con el golpe. */
+  private brace(ground: number) {
+    const p = this.p, q = this.q, k = this.tone * clamp(1.25 - this.age, 0, 1); if (this.bump > 4) this.tone *= 0.9985;
+    this.frames(Q1, Q2);
+    const pull = (i: number, t: V3, g: number) => { C.subVectors(t, p[i]); const l = C.length(); if (l > 0.5) C.setLength(0.5); p[i].addScaledVector(C, g); q[i].addScaledVector(C, g * 0.45); };
+    // el cuello nunca queda del todo suelto
+    A.set(0, 0.24, 0.05).applyQuaternion(Q2).add(p[1]); pull(2, A, 0.012 + 0.03 * k);
+    if (k < 0.02) return;
+    const vx = p[1].x - q[1].x, vz = p[1].z - q[1].z, v = Math.hypot(vx, vz), h = p[1].y - ground, near = clamp(1.7 - h, 0, 1) * clamp(h * 2.2, 0, 1);
+    if (v > 0.004) {
+      X.set(vx / v, 0, vz / v); Z.set(1, 0, 0).applyQuaternion(Q2);
+      for (const [i, side] of [[5, 1], [8, -1]] as const) { B.copy(p[1]).addScaledVector(X, 0.4).addScaledVector(Z, side * 0.2); B.y = Math.max(ground + 0.05, p[1].y - 0.42); pull(i, B, 0.028 * k * near); }
+    }
+    for (const [i, side] of [[10, 1], [13, -1]] as const) { B.set(side * 0.13, -0.24, 0.3).applyQuaternion(Q1).add(p[0]); pull(i, B, 0.012 * k); }
   }
   /** Rodillas y codos solo doblan hacia un lado. */
   private hinges() {

@@ -68,12 +68,12 @@ export class Hero {
   private lastBlow = 0;
   private connect(power: number, people: People | null) {
     const b = this.walk, t = people?.target(b.x, b.z, b.heading, 1.4, 0.9); if (!t) return;
-    const ko = people!.punch(t, b, power); this.audio.punch(ko ? 1.3 : 0.9); this.onKick?.(ko ? 0.35 : 0.2); this.onBlow?.(t, ko);
+    const ko = people!.punch(t, b, power); this.audio.punch(ko ? 1.3 : 0.9); this.model.jolt(-Math.sin(b.heading), -Math.cos(b.heading), 0.22); this.onKick?.(ko ? 0.35 : 0.2); this.onBlow?.(t, ko);
   }
   /** Le alcanza un puño. */
   struck(from: Walker) {
     if (this.dead || this.down) return;
-    const b = this.walk, dx = b.x - from.x, dz = b.z - from.z, l = Math.hypot(dx, dz) || 1; this.audio.punch(0.9); this.onKick?.(0.4);
+    const b = this.walk, dx = b.x - from.x, dz = b.z - from.z, l = Math.hypot(dx, dz) || 1; this.audio.punch(0.9); this.onKick?.(0.4); this.model.jolt(dx / l, dz / l, 0.8, Math.random() - 0.5);
     b.vx += (dx / l) * 1.6; b.vz += (dz / l) * 1.6; this.hurt(8); if (this.dead) { this.knock(V.set((dx / l) * 2.4, 0.8, (dz / l) * 2.4), S.set((dz / l) * 3, 0, (-dx / l) * 3)); return; }
     this.blow = -1; b.heading = Math.atan2(-dx, -dz); this.model.play('recibir', { from: 0.12, speed: 1.5, in: 0.05, out: 0.2 }); this.model.stagger = 0.35; this.model.guard = 4; this.model.pain = 1;
   }
@@ -102,7 +102,7 @@ export class Hero {
   /** Pierde el equilibrio y cae con física. */
   knock(vel: THREE.Vector3, spin: THREE.Vector3) {
     const b = this.walk; this.blow = -1; this.jumpT = -1; this.lieT = 0; this.model.root.position.set(b.x, b.y, b.z);
-    this.model.fall(this.grid, (x, z) => b.floor(x, z), vel, spin);
+    this.model.fall(this.grid, (x, z) => b.floor(x, z), vel, spin, this.dead ? 0.3 : 1);
   }
   private lie(dt: number, cars: Car[]) {
     const { walk: b, model: m } = this, d = m.doll!;
@@ -111,7 +111,7 @@ export class Hero {
     if (d.bump > 3) { this.audio.land(d.bump); if (d.bump > 8 && !this.dead) this.hurt((d.bump - 8) * 1.5); } d.bump = 0;
     if (!d.settled || this.dead) return;
     if ((this.lieT += dt) < 0.45) return;
-    const y = b.support(p.x, p.z, p.y), r = m.rise(1.45); b.place(r.x, r.z, y); b.heading = r.heading; this.riseT = r.time * 0.88;
+    const y = b.support(p.x, p.z, p.y), r = m.rise(1.45); b.place(r.x, r.z, y); b.heading = r.heading; m.align(b); this.riseT = r.time * 0.88;
   }
   /** Vuelve a estar de pie y sano. */
   revive(health: number) { this.model.reset(); this.model.stagger = 0; this.dead = false; this.health = health; this.riseT = 0; this.blow = -1; this.jumpT = -1; }

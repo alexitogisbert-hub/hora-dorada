@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import type { Box, ColliderGrid } from '../core/collision';
 import type { Rig } from '../core/models';
-import { clamp, damp, dampAngle, smoothstep, wrapAngle } from '../core/util';
+import { clamp, damp, wrapAngle } from '../core/util';
 import { patch } from '../render/materials';
 import { clampYaw, Figure } from './figure';
+import { type Intent, Motion, quick } from './motion';
 
 const RADIUS = 0.33, HEIGHT = 1.78, STEP = 0.42, PROBE = 0.2, GRAVITY = 13.5, JUMP = 4.5;
 /** Lo que dura en el aire un salto en llano, en segundos. */
@@ -14,6 +15,8 @@ const AIR = (2 * JUMP) / GRAVITY;
 export class WalkBody {
   x = 0; y = 0; z = 0;
   vx = 0; vy = 0; vz = 0;
+  /** Aceleración y velocidad deseada: el cuerpo tiene inercia, no cambia de golpe. */
+  ax = 0; az = 0; gx = 0; gz = 0;
   heading = 0;
   grounded = true;
   onMetal = false;
@@ -22,7 +25,9 @@ export class WalkBody {
 
   constructor(private grid: ColliderGrid, readonly ground: (x: number, z: number) => number, private limit: { x0: number; x1: number; z0: number; z1: number }) {}
 
-  place(x: number, z: number, y = this.ground(x, z)) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.grounded = true; }
+  place(x: number, z: number, y = this.ground(x, z)) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = this.ax = this.az = this.gx = this.gz = 0; this.grounded = true; }
+  /** Tiempo de respuesta: frenar y dar la vuelta cuesta más cuanto más rápido se va. */
+  get half() { const v = this.speed, g = Math.hypot(this.gx, this.gz), back = v > 0.5 && g > 0.5 ? 0.5 - (this.vx * this.gx + this.vz * this.gz) / (2 * v * g) : g > v ? 0 : 0.35; return 0.1 + Math.min(v, 6.5) * (0.007 + back * 0.026); }
   get speed() { return Math.hypot(this.vx, this.vz); }
 
   /** ¿Cabe de pie una persona en este punto? */
@@ -34,8 +39,11 @@ export class WalkBody {
 
   step(dt: number, wishX: number, wishZ: number, jump: boolean) {
     this.landed = 0;
-    const acc = this.grounded ? 9 : 1.6;
-    this.vx = damp(this.vx, wishX, acc, dt); this.vz = damp(this.vz, wishZ, acc, dt);
+    this.gx = wishX; this.gz = wishZ;
+    if (this.grounded) { // muelle crítico sobre la velocidad: arranca y frena con aceleración continua
+      const y = quick(this.half), e = Math.exp(-y * dt), jx = this.vx - wishX, jz = this.vz - wishZ, kx = this.ax + jx * y, kz = this.az + jz * y;
+      this.vx = e * (jx + kx * dt) + wishX; this.vz = e * (jz + kz * dt) + wishZ; this.ax = e * (this.ax - kx * y * dt); this.az = e * (this.az - kz * y * dt);
+    } else { this.vx = damp(this.vx, wishX, 1.6, dt); this.vz = damp(this.vz, wishZ, 1.6, dt); this.ax = this.az = 0; }
     if (jump && this.grounded) { this.vy = JUMP; this.grounded = false; }
     this.x += this.vx * dt; this.z += this.vz * dt;
     const wasY = this.y;
@@ -52,7 +60,7 @@ export class WalkBody {
       let dx = this.x - cx, dz = this.z - cz;
       const d2 = dx * dx + dz * dz;
       if (d2 >= RADIUS * RADIUS) continue;
-      if (d2 > 1e-9) { const d = Math.sqrt(d2), k = (RADIUS - d) / d; dx *= k; dz *= k; this.x += dx; this.z += dz; const l = Math.hypot(dx, dz) || 1, nx = dx / l, nz = dz / l, vn = this.vx * nx + this.vz * nz; if (vn < 0) { this.vx -= vn * nx; this.vz -= vn * nz; } }
+      if (d2 > 1e-9) { const d = Math.sqrt(d2), k = (RADIUS - d) / d; dx *= k; dz *= k; this.x += dx; this.z += dz; const l = Math.hypot(dx, dz) || 1, nx = dx / l, nz = dz / l, vn = this.vx * nx + this.vz * nz; if (vn < 0) { this.vx -= vn * nx; this.vz -= vn * nz; const an = this.ax * nx + this.az * nz; if (an < 0) { this.ax -= an * nx; this.az -= an * nz; } } }
       else { // centro dentro de la caja: salir por la cara más próxima
         const o = [this.x - b.x0, b.x1 - this.x, this.z - b.z0, b.z1 - this.z], m = Math.min(...o), i = o.indexOf(m);
         if (i === 0) this.x = b.x0 - RADIUS; else if (i === 1) this.x = b.x1 + RADIUS; else if (i === 2) this.z = b.z0 - RADIUS; else this.z = b.z1 + RADIUS;
@@ -76,85 +84,87 @@ export class WalkBody {
   private over(b: Box, r: number) { return this.x > b.x0 - r && this.x < b.x1 + r && this.z > b.z0 - r && this.z < b.z1 + r; }
 }
 
-/** Velocidad real de cada paso capturado, en m/s. A otra velocidad se acelera o frena el clip. */
-const GAIT = { andar: 1.01, correr: 2.9, sprint: 5.1 };
-
 /** Altura de caída, en metros, a la que equivale un golpe contra el suelo. */
 export const dropOf = (v: number) => (v * v) / (2 * GRAVITY);
 
-/** Protagonista: elige la mezcla de clips según lo que hace el cuerpo. */
+/** Protagonista: traduce lo que hace el cuerpo a capturas, saltos, mirada y pies en el suelo. */
 export class PlayerModel extends Figure {
-  phase = 0;
   /** Segundos que quedan con los puños en alto. */
   guard = 0;
   /** Segundos sin control tras una mala caída. */
   stagger = 0;
+  /** Vaivén de la cadera al andar, en metros, para que la cámara lo acompañe. */
+  readonly bob = { x: 0, y: 0 };
+  readonly motion: Motion;
   readonly jacket = { value: new THREE.Vector4(1, 1, 1, 0) };
   readonly trousers = { value: new THREE.Vector4(1, 1, 1, 0) };
-  private v = 0; private air = 0; private airT = 0; private fallW = 0; private still = 0; private lookK = 0; private turn = 0; private lean = 0; private yaw = 0; private pitch = 0; private guardK = 0; private wasV = 0;
+  private airT = 0; private still = 0; private turn = 0; private lean = 0; private yaw = 0; private pitch = 0; private face0 = 0; private face1 = 0;
+  private intent: Intent = { x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0, gx: 0, gz: 0, yaw: 0, goal: 0, half: 0.15 };
 
   constructor(rig: Rig) {
-    rig.scene.scale.setScalar(0.01); super(rig.scene, rig.clips);
+    rig.scene.scale.setScalar(0.01); super(rig.scene, rig.clips); this.motion = new Motion(rig.motion);
     rig.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.name === 'body') { m.userData.uniforms = { uJacket: this.jacket, uTrousers: this.trousers }; patch(m, 'ropa'); } else if (m?.name === 'head') patch(m, 'piel'); });
   }
 
+  /** Aparece de golpe en un sitio. */
+  put(b: WalkBody) { this.floor = null; this.align(b); this.root.position.set(b.x, b.y, b.z); this.root.rotation.y = b.heading; for (const n of ['turn', 'lean', 'yaw', 'pitch'] as const) this[n] = 0; }
+
+  /** Pone la animación donde está el cuerpo, sin mover lo dibujado (al levantarse del suelo). */
+  align(b: WalkBody) { this.motion.place(b.x, b.z, b.heading); this.face0 = b.heading; this.face1 = 0; }
+
   /** Empieza el gesto del salto. Devuelve los segundos que tarda en despegar. */
   jump(speed: number): number {
-    if (speed < 1.6) { this.play('saltar', { from: 0.27, speed: 1.75, manual: true, in: 0.09 }); return 0.13; }
+    if (speed < 1.6) { this.play('saltar', { from: 0.26, speed: 2, manual: true, in: 0.1 }); return 0.16; }
     this.play('brincar', { from: 0, manual: true, in: 0.08 }); return 0.02;
   }
 
   /** Avanza la animación. Devuelve true en el instante en que un pie toca el suelo. */
   animate(dt: number, b: WalkBody, bodyVisible: boolean, camYaw: number, camPitch: number): boolean {
-    this.v = damp(this.v, b.speed, 10, dt); this.air = damp(this.air, b.grounded ? 0 : 1, 11, dt);
-    const s = this.shot, leap = s && (s.name === 'saltar' || s.name === 'brincar') ? s : null;
+    const s = this.shot, leap = s && (s.name === 'saltar' || s.name === 'brincar') ? s : null, v = b.speed;
     // --- en el aire
     if (b.grounded) {
       if (this.airT > 0 && leap && leap.t > (leap.name === 'saltar' ? 0.5 : 0.05)) { // recepción
-        leap.manual = false; leap.t = Math.max(leap.t, leap.name === 'saltar' ? 0.93 : 0.74); leap.speed = leap.name === 'saltar' ? (b.speed > 1 ? 2 : 1.35) : 1; leap.out = b.speed > 1 ? 0.3 : 0.2;
-        if (leap.name === 'brincar') this.phase = 0.35 * Math.PI * 2;
-      } else if (leap?.manual) { leap.t += dt * leap.speed; if (leap.t > (leap.name === 'saltar' ? 0.6 : 0.3)) this.stop(0.2); }
+        const run = v > 1; leap.manual = false; leap.t = Math.max(leap.t, leap.name === 'saltar' ? 1.16 : 0.72); leap.speed = leap.name === 'saltar' ? (run ? 1.6 : 1.2) : 1; leap.out = run ? 0.3 : 0.2; leap.to = Math.min(leap.to, leap.t + (run ? 0.2 : 0.45));
+      } else if (leap?.manual) { leap.t += dt * leap.speed; if (leap.t > (leap.name === 'saltar' ? 0.75 : 0.3)) this.stop(0.2); }
+      if (this.airT > 0.12) this.absorb(this.fallV);
       this.airT = 0;
     } else {
-      this.airT += dt; const k = this.airT / AIR;
-      if (leap) { const [a, z] = leap.name === 'saltar' ? [0.5, 0.92] : [0.04, 0.74]; leap.t = a + (z - a) * Math.min(1, k); if (k > 1.3) this.stop(0.35); }
+      this.airT += dt; this.fallV = Math.max(0, -b.vy); const k = this.airT / AIR;
+      if (leap) { const [a, z] = leap.name === 'saltar' ? [0.58, 1.15] : [0.04, 0.72]; leap.t = a + (z - a) * Math.min(1, k); if (k > 1.3) this.stop(0.35); }
     }
-    this.fallW = damp(this.fallW, !b.grounded && !this.shot && this.airT > 0.12 ? 1 : 0, b.grounded ? 14 : 5, dt);
+    this.still = v < 0.2 && b.grounded ? this.still + dt : 0; this.guard = Math.max(0, this.guard - dt); this.stagger = Math.max(0, this.stagger - dt);
 
-    // --- pesos por velocidad: quieto → andar → trotar → correr
-    const v = this.v, move = smoothstep(0.12, 0.8, v), jog = smoothstep(1.5, 2.6, v), fast = smoothstep(3.4, 5.6, v), g = 1 - this.fallW;
-    this.still = v < 0.2 ? this.still + dt : 0; this.guard = Math.max(0, this.guard - dt); this.stagger = Math.max(0, this.stagger - dt);
-    this.lookK = damp(this.lookK, this.still > 6 && this.still % 17 < 4.6 ? 1 : 0, 3, dt); this.guardK = damp(this.guardK, this.guard > 0 ? 1 : 0, 6, dt);
-    const idle = (1 - move) * g * (1 - this.guardK);
-    const w: [string, number][] = [['andar', move * (1 - jog) * g], ['correr', move * jog * (1 - fast) * g], ['sprint', move * jog * fast * g], ['quieto', idle * (1 - this.lookK)], ['mirar', idle * this.lookK], ['guardia', (1 - move) * g * this.guardK], ['aire', this.fallW]];
-    const D = (n: string) => this.act.get(n)!.getClip().duration, native = GAIT.andar * (1 - jog) + (GAIT.correr * (1 - fast) + GAIT.sprint * fast) * jog;
-    const dur = D('andar') * (1 - jog) + (D('correr') * (1 - fast) + D('sprint') * fast) * jog, prev = Math.floor(this.phase / Math.PI);
-    if (b.grounded) this.phase += (dt / dur) * (v / native) * Math.PI * 2;
-    const stepNow = b.grounded && b.speed > 0.6 && Math.floor(this.phase / Math.PI) !== prev, u = (this.phase / (Math.PI * 2)) % 1;
-    for (const n of ['andar', 'correr', 'sprint']) { const a = this.act.get(n)!; a.timeScale = 0; a.time = u * D(n); }
-    // manoteo en una caída larga: va y viene por la toma
-    const fl = this.act.get('aire')!; fl.timeScale = 0; fl.time = (0.5 - 0.5 * Math.cos(this.airT * 7)) * D('aire') * 0.98;
-
-    // --- cuerpo: gira, se inclina en las curvas y echa el peso hacia donde acelera
+    // --- hacia dónde mira el cuerpo: un muelle, no un giro instantáneo
+    const y = quick(0.085 + Math.min(v, 6) * 0.007), e = Math.exp(-y * dt), j = wrapAngle(this.face0 - b.heading), k = this.face1 + j * y;
+    this.face0 = b.heading + e * (j + k * dt); this.face1 = e * (this.face1 - k * y * dt);
+    const it = this.intent; it.x = b.x; it.z = b.z; it.vx = b.vx; it.vz = b.vz; it.ax = b.ax; it.az = b.az; it.gx = b.gx; it.gz = b.gz; it.yaw = this.face0; it.goal = b.heading; it.half = b.half;
+    const h0 = this.motion.yaw; this.motion.step(dt, it, s ? 14 : 0);
     this.root.visible = bodyVisible;
-    if (!this.doll) {
-      // al bajar de un coche el clip termina a 53 cm del asiento: el cuerpo ya está en la acera
-      const k = this.shot?.name === 'salir' ? 1 : 0, sh = Math.sin(this.root.rotation.y), ch = Math.cos(this.root.rotation.y);
-      this.root.position.set(b.x - k * (0.53 * ch + 0.13 * sh), damp(this.root.position.y, b.y, b.grounded ? 18 : 60, dt), b.z - k * (0.13 * ch - 0.53 * sh));
-      if (Math.abs(this.root.position.y - b.y) > 1.2) this.root.position.y = b.y;
-      const h0 = this.root.rotation.y; this.root.rotation.y = dampAngle(h0, b.heading, v > 3 ? 8 : 10, dt);
-      const rate = dt > 0 ? wrapAngle(this.root.rotation.y - h0) / dt : 0, acc = dt > 0 ? (b.speed - this.wasV) / dt : 0; this.wasV = b.speed;
-      this.turn = damp(this.turn, clamp(rate * Math.min(v, 6) * 0.011, -0.2, 0.2), 7, dt);
-      this.lean = damp(this.lean, clamp(acc * 0.012, -0.1, 0.13) + fast * 0.13 + jog * (1 - fast) * 0.05, 6, dt);
-      this.tilt.rotation.set(this.lean * 0.45, 0, b.grounded ? -this.turn : 0);
-    }
-    if (this.guard > 0) this.strain = Math.max(this.strain, 0.45); if (fast > 0.6) this.strain = Math.max(this.strain, 0.3);
     if (this.doll) { if (bodyVisible) this.gesture(dt); return false; }
-    // la cabeza acompaña a la cámara, salvo que mire hacia atrás
-    const rel = wrapAngle(camYaw - this.root.rotation.y), can = Math.abs(rel) < 1.9 && b.grounded && !this.shot;
-    this.yaw = damp(this.yaw, can ? clampYaw(rel) * 0.85 : 0, 5, dt); this.pitch = damp(this.pitch, can ? clamp(-camPitch, -0.5, 0.5) * 0.7 : 0, 5, dt);
-    if (bodyVisible) { this.update(dt, w, { yaw: this.yaw, pitch: this.pitch, lean: this.lean * 1.1 }); this.gesture(dt); }
-    return stepNow;
+
+    // --- cuerpo: se inclina en las curvas y echa el peso hacia donde acelera
+    const M = this.motion, sh = Math.sin(M.yaw), ch = Math.cos(M.yaw), out = this.shot?.name === 'salir' ? 1 : 0; // al bajar de un coche el clip termina a 53 cm del asiento
+    this.root.position.set(M.x - out * (0.53 * ch + 0.13 * sh), damp(this.root.position.y, b.y, b.grounded ? 13 : 60, dt), M.z - out * (0.13 * ch - 0.53 * sh));
+    if (Math.abs(this.root.position.y - b.y) > 1.2) this.root.position.y = b.y;
+    this.root.rotation.y = M.yaw;
+    const rate = dt > 0 ? wrapAngle(M.yaw - h0) / dt : 0, push = b.ax * sh + b.az * ch;
+    this.turn = damp(this.turn, clamp(rate * Math.min(v, 6) * 0.009, -0.2, 0.2), 6, dt); this.lean = damp(this.lean, clamp(push * 0.011, -0.16, 0.16), 7, dt);
+    this.tilt.rotation.set(this.lean * 0.6, 0, b.grounded ? -this.turn : 0);
+    this.bob.x = damp(this.bob.x, M.h[0], 14, dt); this.bob.y = damp(this.bob.y, M.h[1] - M.db.hip, 18, dt);
+    if (this.guard > 0) this.strain = Math.max(this.strain, 0.45); if (v > 5) this.strain = Math.max(this.strain, 0.3);
+
+    // la cabeza acompaña a la cámara, salvo que mire hacia atrás, y se adelanta al girar
+    const rel = wrapAngle(camYaw - M.yaw), can = Math.abs(rel) < 1.9 && b.grounded && !this.shot;
+    this.yaw = damp(this.yaw, can ? clampYaw(rel) * 0.85 : clampYaw(wrapAngle(b.heading - M.yaw)) * 0.6, 6, dt); this.pitch = damp(this.pitch, can ? clamp(-camPitch, -0.5, 0.5) * 0.7 : 0, 5, dt);
+    if (bodyVisible) {
+      const idle = v < 0.3 && this.still > 0.35, base = !b.grounded && this.airT > 0.12 ? 'aire' : idle && this.guard > 0 ? 'guardia' : idle && this.still > 6 && this.still % 17 < 4.5 ? 'mirar' : M;
+      const fl = base === 'aire' ? (0.5 - 0.5 * Math.cos(this.airT * 7)) * this.act.get('aire')!.getClip().duration * 0.98 : undefined; // manoteo: va y viene por la toma
+      this.update(dt, base, { look: { yaw: this.yaw, pitch: this.pitch, lean: this.lean }, floor: this.floor ??= (x, z) => b.support(x, z, this.root.position.y + 0.25), grounded: b.grounded, time: fl }); this.gesture(dt);
+    }
+    return b.grounded && M.stepped;
   }
+  /** Suelo bajo los pies del cuerpo actual (cambia al entrar en un interior). */
+  floor: ((x: number, z: number) => number) | null = null;
+  private fallV = 0;
 }
 export const PERSON_HEIGHT = HEIGHT;

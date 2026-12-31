@@ -64,7 +64,7 @@ export class Game {
   private acc = 0; private orbit = 0; private shiftGear = 1; private routeT = 0; private path: P2[] | null = null;
   private exiting = false; private beepAt = 0; private last = 0; private driftHold = 0; private scrapeT = 0; private hornT = 0;
   /** Subiendo a un coche: null es el propio. */
-  private board: { v: Vehicle | null; t: number; x: number; z: number; h: number; x0: number; z0: number; side: number; end: number; pulled: boolean } | null = null;
+  private board: { v: Vehicle | null; t: number; x: number; z: number; h: number; h1: number; side: number; end: number; pulled: boolean; tug: boolean; sit: boolean } | null = null;
   /** Cuerpo a pie en la calle; dentro de un local se usa otro. */
   private street!: WalkBody; indoor!: Indoor; busy = false;
   private near: Car[] = []; private strays: { x: number; z: number }[] = []; private rideBox = new THREE.Object3D(); private deadT = 0; private ranOver = 0;
@@ -220,7 +220,7 @@ export class Game {
   }
   private swap(walk: WalkBody, grid: ColliderGrid, scene: THREE.Scene, inside: boolean) {
     this.walk = this.hero.walk = walk; this.hero.grid = this.rig.grid = grid; scene.add(this.person.root); this.pipe.scene = scene; this.pipe.indoor = inside;
-    this.person.stop(0); this.person.root.position.set(walk.x, walk.y, walk.z); this.person.root.rotation.y = walk.heading; this.rig.yaw = walk.heading; this.rig.pitch = -0.1; this.rig.cut(1); this.acc = 0;
+    this.person.stop(0); this.person.put(walk); this.person.floor = null; this.rig.yaw = walk.heading; this.rig.pitch = -0.1; this.rig.cut(1); this.acc = 0;
   }
   private dark = (on: boolean) => { this.hud.fade(on); return new Promise<void>((r) => setTimeout(r, on ? 300 : 0)); };
   async enterDoor(d: ShopDoor) {
@@ -302,7 +302,7 @@ export class Game {
       if (!this.walk.free(x, z)) continue;
       if (this.traffic.cars.some((v) => { if (v === this.ride) return false; const dx = x - v.x, dz = z - v.z, a = Math.sin(v.heading), b = Math.cos(v.heading); return Math.abs(dx * a + dz * b) < v.halfL + 0.4 && Math.abs(dx * b - dz * a) < v.halfW + 0.4; })) continue;
       this.walk.place(x, z); this.walk.heading = c.heading;
-      this.person.root.position.set(x, this.walk.y, z); this.person.root.rotation.y = c.heading;
+      this.person.reset(); this.person.put(this.walk);
       this.inCar = false; this.exiting = false;
       c.vx = c.vz = c.w = 0; c.nitroOn = false;
       if (this.ride) { this.syncRide(); this.traffic.leave(this.ride); this.ride = null; this.car = this.own; }
@@ -327,13 +327,18 @@ export class Game {
     let x = c.x + s * 0.05 + k * side * (c.halfW + 0.5), z = c.z + k * 0.05 - s * side * (c.halfW + 0.5);
     if (!this.walk.free(x, z)) { x = w.x; z = w.z; }
     if (v) { v.mode = 'loose'; v.still = 0; v.vx = v.vz = v.w = 0; v.speed = 0; }
-    this.board = { v, t: 0, x, z, h: Math.atan2(-k * side, s * side), x0: w.x, z0: w.z, side, end: v?.npc ? 1.35 : 0.8, pulled: !v?.npc };
-    this.person.play('puerta', { from: 0.25, speed: 1.15, in: 0.18, out: 0.2 });
+    this.board = { v, t: -Math.max(0.12, Math.hypot(x - w.x, z - w.z) / 2.6), x, z, h: Math.atan2(-k * side, s * side), h1: c.heading, side, end: v?.npc ? 1.9 : 1.3, pulled: !v?.npc, tug: false, sit: false };
   }
   private boarding(dt: number) {
     const b = this.board!, w = this.walk, c = b.v ?? this.own;
     if (this.hero.down || !this.hero.able) { this.board = null; return; }
-    b.t += dt; const k = smoothstep(0, 0.28, b.t); w.x = b.x0 + (b.x - b.x0) * k; w.z = b.z0 + (b.z - b.z0) * k; w.vx = w.vz = 0; w.heading = b.h;
+    // camina hasta la puerta, tira de la manilla y se sienta (la toma de salir, al revés)
+    const was = b.t, dx = b.x - w.x, dz = b.z - w.z; b.t += dt;
+    if (b.t < 0) { const v = 1 / Math.max(0.05, -b.t), q = Math.min(1, dt / Math.max(dt, -was)); w.gx = w.vx = dx * v; w.gz = w.vz = dz * v; w.x += dx * q; w.z += dz * q; if (b.t > -0.15 || Math.hypot(dx, dz) < 0.35) w.heading = b.h; else w.heading = Math.atan2(dx, dz); }
+    else { w.x = b.x; w.z = b.z; w.vx = w.vz = w.gx = w.gz = w.ax = w.az = 0; w.heading = b.sit ? b.h1 : b.h; }
+    if (!b.tug && b.t > -0.1) { b.tug = true; this.person.play('puerta', { from: 0.25, speed: 1.15, in: 0.2, out: 0.2 }); }
+    if (!b.sit && b.t > b.end - 0.52) { b.sit = true; this.audio.door(); if (b.side > 0) this.person.play('salir', { from: 1.75, speed: -1.9, in: 0.24, manual: true }); }
+    if (b.sit && this.person.shot?.name === 'salir') this.person.shot.t = Math.max(0.72, this.person.shot.t - dt * 1.9);
     if (b.v) { b.v.still = 0; b.v.vx = b.v.vz = 0; }
     if (!b.pulled && b.t > 0.62) {
       b.pulled = true; this.audio.door(); b.v!.npc = false;
@@ -354,7 +359,7 @@ export class Game {
       c.tuning = v.cop ? { topSpeed: 52, accel: 6.4, grip: 1 } : [{ topSpeed: 46, accel: 5, grip: 0.86 }, { topSpeed: 43, accel: 4.7, grip: 0.88 }, { topSpeed: 44, accel: 4.6, grip: 0.8 }, { topSpeed: 36, accel: 3.6, grip: 0.74 }][v.type % 4];
       c.place(v.x, v.z, v.heading); c.nitro = 0; this.traffic.take(v); this.ride = v; this.car = c;
     } else { this.car = this.own; this.ride = null; }
-    this.inCar = true; this.person.root.visible = false; this.person.stop(0); this.rig.snapBehind(this.car.heading); this.rig.cut(); this.audio.door();
+    this.inCar = true; this.person.root.visible = false; this.person.stop(0); this.rig.snapBehind(this.car.heading); this.rig.cut();
   }
   /** El vehículo prestado se dibuja con el tráfico: hay que contarle dónde está. */
   private syncRide() {
@@ -406,7 +411,7 @@ export class Game {
     this.hero.revive(this.hero.max); this.goHome();
     this.hud.announce('Has perdido el conocimiento', bill ? `Te han atendido y llevado a casa. Factura: ${formatMoney(bill)}` : 'Te han atendido y llevado a casa', 'var(--ink)', 5); writeSave(s); this.busy = false; await this.dark(false);
   }
-  private goHome() { const p = this.plan.home; this.walk.place(p.x, p.z); this.walk.heading = p.h; this.rig.yaw = p.h; this.rig.pitch = -0.1; this.rig.cut(1); this.person.root.position.set(p.x, this.walk.y, p.z); this.person.root.rotation.y = p.h; }
+  private goHome() { const p = this.plan.home; this.walk.place(p.x, p.z); this.walk.heading = p.h; this.rig.yaw = p.h; this.rig.pitch = -0.1; this.rig.cut(1); this.person.put(this.walk); }
 
   /** Devuelve el coche a la calzada más cercana si se queda encajado. */
   recover() {
@@ -577,7 +582,7 @@ export class Game {
     m.root.position.set(o.x, 0, o.z); m.root.rotation.y = o.heading;
     m.body.position.y = o.y; m.body.rotation.set(o.pitch, 0, o.roll);
     m.wheels.forEach((w, i) => {
-      w.steer.position.y = SPORT_WHEEL.rad + o.wheels[i].ground;
+      w.steer.position.y = SPORT_WHEEL.rad + o.wheels[i].y;
       if (i < 2) w.steer.rotation.y = o.steer;
       w.spin.rotation.x = o.handbrake && mine && i > 1 ? w.spin.rotation.x : o.wheelRot + (i > 1 ? o.wheelspin * o.wheelRot * 0.2 : 0);
     });
