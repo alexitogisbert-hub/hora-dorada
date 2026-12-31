@@ -86,6 +86,39 @@ function interior(x: X, g: Goods, wall: string, X0: number, Y0: number, w: numbe
   x.restore();
 }
 
+/** Posición de la puerta a lo ancho del local, 0..1, vista desde la calle. */
+export const shopDoorAt = (k: number) => [85 / W, 0.5, 1 - 85 / W][SHOPS[k].door];
+export const shopInfo = (k: number) => SHOPS[k];
+
+/** Portal de la casa del jugador: sillería, dos ventanas con reja y puerta de madera con montante de cristal. */
+export function homeFront(): { map: THREE.Texture; emissiveMap: THREE.Texture; orm: THREE.Texture } {
+  const K = 1.6, [c, x] = canvas(W * K, H * K), [ce, e] = canvas(W * K, H * K), [co, o] = canvas(W, H), rng = makeRng(77);
+  x.scale(K, K); e.scale(K, K); e.fillStyle = '#000'; e.fillRect(0, 0, W, H); o.fillStyle = 'rgb(0,215,0)'; o.fillRect(0, 0, W, H);
+  // sillares
+  x.fillStyle = '#b9a98c'; x.fillRect(0, 0, W, H);
+  for (let r = 0, y = 0; y < H - 56; r++, y += 38) for (let a = r % 2 ? -46 : 0; a < W; a += 92) { const v = rng.range(-9, 9); x.fillStyle = `rgb(${188 + v},${172 + v},${144 + v})`; x.fillRect(a + 1.2, y + 1.2, 89.6, 35.6); x.fillStyle = 'rgba(255,250,235,.22)'; x.fillRect(a + 1.2, y + 1.2, 89.6, 1.6); x.fillStyle = 'rgba(60,44,26,.35)'; x.fillRect(a, y + 36.8, 92, 1.4); x.fillRect(a + 90.6, y, 1.4, 38); }
+  for (let q = 0; q < 2600; q++) { x.fillStyle = `rgba(${rng.chance(0.5) ? '70,54,34' : '240,228,204'},${rng.range(0.03, 0.13)})`; x.fillRect(rng.range(0, W), rng.range(0, H), rng.range(1, 3.4), rng.range(1, 2.6)); }
+  x.fillStyle = '#7d7566'; x.fillRect(0, H - 56, W, 56); x.fillStyle = 'rgba(0,0,0,.25)'; x.fillRect(0, H - 57, W, 2);
+  // hueco de la puerta
+  const px = 300, pw = 200, top = 74, h = H - 6 - top; x.fillStyle = '#cbbda2'; x.fillRect(px - 26, top - 26, pw + 52, h + 26); x.fillStyle = 'rgba(50,36,20,.5)'; x.fillRect(px - 26, top - 3, pw + 52, 3); x.fillRect(px - 3, top, 3, h); x.fillStyle = '#d8cbb1'; x.fillRect(W / 2 - 18, top - 34, 36, 34);
+  x.fillStyle = '#1b120c'; x.fillRect(px, top, pw, h);
+  for (const q of [x, e]) { const g = q.createLinearGradient(0, top + 8, 0, top + 62); g.addColorStop(0, q === e ? '#c98d4a' : '#6d5a3e'); g.addColorStop(1, q === e ? '#e8b871' : '#8b7450'); q.fillStyle = g; q.fillRect(px + 8, top + 8, pw - 16, 56); q.strokeStyle = '#17120e'; q.lineWidth = 4; for (let a = 0; a <= 8; a++) { q.beginPath(); q.moveTo(W / 2, top + 66); q.lineTo(px + 8 + ((pw - 16) * a) / 8, top + 6); q.stroke(); } }
+  o.fillStyle = 'rgb(0,30,60)'; o.fillRect(px + 8, top + 8, pw - 16, 56);
+  for (const s of [0, 1]) { const a = px + 6 + s * (pw / 2 - 2), w = pw / 2 - 8, y = top + 72, d = h - 74; // hojas
+    for (let q = 0; q < w; q += 3) { const v = rng.range(-8, 8); x.fillStyle = `rgb(${84 + v},${46 + v * 0.7},${26 + v * 0.5})`; x.fillRect(a + q, y, 3, d); }
+    for (const [b, t] of [[14, 96], [124, 62], [200, d - 232]]) { x.fillStyle = 'rgba(0,0,0,.42)'; x.fillRect(a + 14, y + b, w - 28, 3); x.fillRect(a + 14, y + b, 3, t); x.fillStyle = 'rgba(255,214,160,.2)'; x.fillRect(a + 14, y + b + t - 2, w - 28, 3); x.fillRect(a + w - 17, y + b, 3, t); x.fillStyle = 'rgba(0,0,0,.14)'; x.fillRect(a + 24, y + b + 10, w - 48, t - 20); }
+    x.fillStyle = '#c9a550'; x.beginPath(); x.arc(s ? a + 9 : a + w - 9, y + 168, 5.5, 0, 7); x.fill(); o.fillStyle = 'rgb(0,120,0)'; o.fillRect(a, y, w, d); }
+  // ventanas con reja y luz dentro
+  for (const a of [70, 582]) { const y = 122, w = 148, d = 206; x.fillStyle = '#cbbda2'; x.fillRect(a - 16, y - 16, w + 32, d + 34); x.fillStyle = '#efe6d2'; x.fillRect(a - 20, y + d + 6, w + 40, 12);
+    for (const q of [x, e]) { q.fillStyle = q === e ? '#d79a58' : '#3c3a36'; q.fillRect(a, y, w, d); q.fillStyle = q === e ? '#f3d9ab' : '#77705f'; q.fillRect(a + 6, y + 6, w * 0.3, d - 12); q.fillRect(a + w * 0.7 - 6, y + 6, w * 0.3, d - 12); q.fillStyle = q === e ? '#000' : '#5b2f1c'; q.fillRect(a + w / 2 - 4, y, 8, d); q.fillRect(a, y + 62, w, 6); q.strokeStyle = q === e ? '#000' : '#16171a'; q.lineWidth = 3.4; for (let g = 10; g < w; g += 16) { q.beginPath(); q.moveTo(a + g, y - 4); q.lineTo(a + g, y + d + 4); q.stroke(); } for (const g of [18, 104, 188]) { q.beginPath(); q.moveTo(a - 5, y + g); q.lineTo(a + w + 5, y + g); q.stroke(); } }
+    o.fillStyle = 'rgb(0,60,40)'; o.fillRect(a, y, w, d); }
+  // número y portero automático
+  x.fillStyle = '#23456f'; x.fillRect(518, 118, 40, 34); x.strokeStyle = '#f2efe6'; x.lineWidth = 2; x.strokeRect(521, 121, 34, 28); x.fillStyle = '#f2efe6'; x.font = '600 22px Oswald'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('14', 538, 137);
+  x.fillStyle = '#a9adb0'; x.fillRect(524, 236, 28, 62); for (let q = 0; q < 6; q++) { x.fillStyle = q % 2 ? '#303236' : '#dcdedf'; x.fillRect(528 + (q % 2) * 11, 256 + Math.floor(q / 2) * 12, 9, 7); }
+  for (let q = 0; q < 40; q++) { x.fillStyle = `rgba(20,16,12,${rng.range(0.04, 0.12)})`; x.fillRect(rng.range(0, W), H - rng.range(10, 60), rng.range(8, 60), 60); }
+  return { map: toTexture(c, true, false), emissiveMap: toTexture(ce, true, false), orm: toTexture(co, false, false) };
+}
+
 export function shopfronts(): { map: THREE.Texture; emissiveMap: THREE.Texture; orm: THREE.Texture } {
   const cell = 614, S = cell * SHOP_N, [c, x] = canvas(S), [ce, e] = canvas(2048), [co, o] = canvas(1024), rng = makeRng(121);
   e.fillStyle = '#000'; e.fillRect(0, 0, 2048, 2048); o.fillStyle = 'rgb(0,205,0)'; o.fillRect(0, 0, 1024, 1024);

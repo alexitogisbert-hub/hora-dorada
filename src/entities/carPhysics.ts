@@ -13,14 +13,18 @@ export interface CarTuning { topSpeed: number; accel: number; grip: number }
 export interface Body extends Obb { vx: number; vz: number; w: number; mass: number; inertia: number }
 
 export const GEARS = [0.17, 0.31, 0.46, 0.63, 0.81, 1.04];
-const A = 1.28, Bz = 1.32, WB = A + Bz, G = 9.81, CG_H = 0.5;
+const G = 9.81, CG_H = 0.5;
 const IDLE = 900, REDLINE = 8200;
 
 export interface WheelState { x: number; z: number; ground: number }
 
 export class CarPhysics implements Body {
   x = 0; z = 0; heading = 0; vx = 0; vz = 0; w = 0;
-  readonly halfL = 2.25; readonly halfW = 0.97; readonly mass = 1350; readonly inertia = 2300;
+  halfL = 2.25; halfW = 0.97; mass = 1350; inertia = 2300;
+  /** Cámara de capó (delante, alto) y cuánto se separa la de persecución. */
+  eye = { z: 0.72, y: 1.08, back: 0, up: 0 };
+  /** Del centro de masas a cada eje, media vía y radio de rueda. */
+  front = 1.28; rear = 1.32; track = 0.84; wheelRad = 0.34;
   tuning: CarTuning = { topSpeed: 52, accel: 7.2, grip: 1 };
 
   steer = 0; rpm = IDLE; gear = 1; reversing = false;
@@ -52,7 +56,7 @@ export class CarPhysics implements Body {
     let vf = this.vx * s + this.vz * c;
     let vl = this.vx * c - this.vz * s;
     const speed = Math.hypot(vf, vl);
-    const { topSpeed, accel, grip } = this.tuning;
+    const { topSpeed, accel, grip } = this.tuning, A = this.front, Bz = this.rear, WB = A + Bz;
 
     // --- pedales: S frena si vamos hacia delante y engrana marcha atrás al pararse
     if (this.reversing ? vf > -0.6 && inp.throttle > 0 : vf < 0.6 && inp.brake > 0 && inp.throttle === 0) this.reversing = !this.reversing;
@@ -171,16 +175,16 @@ export class CarPhysics implements Body {
     this.drifting = Math.abs(this.slipAngle) > 0.2 && speed > 8 && vf > 0;
     this.gLat = damp(this.gLat, ay, 9, dt);
     this.gLong = damp(this.gLong, ax, 9, dt);
-    this.wheelRot += (vf / 0.34) * dt;
+    this.wheelRot += (vf / this.wheelRad) * dt;
 
     this.suspension(dt, ground);
   }
 
   private suspension(dt: number, ground: (x: number, z: number) => number) {
-    const s = Math.sin(this.heading), c = Math.cos(this.heading);
+    const s = Math.sin(this.heading), c = Math.cos(this.heading), A = this.front, Bz = this.rear, WB = A + Bz;
     const g = this.wheels;
     for (let i = 0; i < 4; i++) {
-      const f = i < 2 ? A + 0.08 : -Bz - 0.05, l = i % 2 ? -0.84 : 0.84;
+      const f = i < 2 ? A + 0.08 : -Bz - 0.05, l = i % 2 ? -this.track : this.track;
       g[i].x = this.x + s * f + c * l;
       g[i].z = this.z + c * f - s * l;
       g[i].ground = ground(g[i].x, g[i].z);

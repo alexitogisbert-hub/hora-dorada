@@ -1,44 +1,59 @@
-/** Peatones: recorren las aceras, se paran a mirar el móvil y se apartan si un coche se les echa encima. */
+/** Peatones: recorren las aceras, se asustan, se defienden, se caen y se levantan. */
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import type { Box, ColliderGrid } from '../core/collision';
 import type { Rig } from '../core/models';
-import { clamp, damp, dampAngle, makeRng } from '../core/util';
+import { clamp, damp, dampAngle, makeRng, wrapAngle } from '../core/util';
+import { Figure } from '../entities/figure';
+import { carKick, type Obstacle } from '../entities/ragdoll';
 import { CURB, type Block, type CityPlan } from './plan';
 
 const COUNT = 46, NEAR = 14, FAR = 78, R = 0.3;
 /** Distancias al bordillo por las que se puede caminar, por orden de preferencia. */
 const LANES = [2.8, 3.5, 2.4, 3.1, 2.05];
-type Doing = 'andar' | 'pasear' | 'quieto' | 'mirar' | 'movil' | 'huir';
+type Doing = 'andar' | 'pasear' | 'quieto' | 'mirar' | 'movil' | 'huir' | 'pelear' | 'dolido' | 'caido' | 'levantarse';
+const HP = 4;
 const NATIVE = { andar: 1.01, pasear: 0.85, correr: 2.9 };
-interface Car { x: number; z: number; vx: number; vz: number; heading: number; halfL: number; halfW: number; speed: number }
+export interface Car extends Obstacle { speed: number }
+export interface Me { x: number; y: number; z: number; heading: number; down: boolean }
 
-class Walker {
-  readonly root = new THREE.Group();
+export class Walker {
+  readonly fig: Figure;
+  readonly root: THREE.Group;
   x = 0; z = 0; heading = 0; on = false;
   block!: Block; s = 0; dir = 1; off = 2.8; want = 2.8; lane = 0;
   doing: Doing = 'andar'; left = 0; pace = 1; fx = 0; fz = 0; skip = 0; stuck = 0;
-  private mixer: THREE.AnimationMixer; private act = new Map<string, THREE.AnimationAction>(); private cur = '';
+  hp = HP; brave = false; cool = 0; swing = -1; out = 0; seen = false; vx = 0; vz = 0; wary = 0;
+  private w = new Map<string, number>(); private t = new Map<string, number>();
   constructor(rig: Rig, seed: number) {
-    const o = clone(rig.scene); o.scale.setScalar(0.01 * (0.97 + (seed % 7) * 0.01)); this.root.add(o);
-    this.mixer = new THREE.AnimationMixer(o);
-    for (const [n, c] of rig.clips) if (n !== 'sprint') { const a = this.mixer.clipAction(c); a.play(); a.setEffectiveWeight(0); a.time = (seed * 0.37) % c.duration; this.act.set(n, a); }
+    const o = clone(rig.scene); o.scale.setScalar(0.01 * (0.97 + (seed % 7) * 0.01));
+    this.fig = new Figure(o, new Map([...rig.clips].filter(([n]) => n !== 'sprint'))); this.root = this.fig.root;
+    for (const [n, c] of rig.clips) this.t.set(n, (seed * 0.37) % c.duration);
   }
+  get down() { return this.doing === 'caido' || this.doing === 'levantarse'; }
   pose(dt: number, speed: number) {
-    const n = this.doing === 'huir' ? 'correr' : this.doing;
-    if (this.cur === '') this.act.get(n)!.setEffectiveWeight(1);
-    this.cur = n;
-    for (const [k, a] of this.act) { const w = damp(a.getEffectiveWeight(), k === n ? 1 : 0, 7, dt); a.enabled = w > 0.004; a.setEffectiveWeight(w); }
-    for (const k of ['andar', 'pasear', 'correr'] as const) this.act.get(k)!.timeScale = Math.max(0.3, speed / NATIVE[k]);
-    this.mixer.update(dt);
+    const d = this.doing, n = d === 'huir' || (d === 'pelear' && speed > 1.6) ? 'correr' : d === 'pelear' ? (speed > 0.2 ? 'andar' : 'quieto') : d === 'dolido' || this.down ? 'quieto' : d;
+    if (!this.w.size) this.w.set(n, 1);
+    if (!this.w.has(n)) this.w.set(n, 0);
+    const base: [string, number][] = [];
+    for (const [k, v] of this.w) {
+      const q = damp(v, k === n ? 1 : 0, 7, dt); if (q < 0.004 && k !== n) { this.w.delete(k); continue; } this.w.set(k, q); base.push([k, q]);
+      const a = this.fig.act.get(k)!, dur = a.getClip().duration, rate = k === 'andar' || k === 'pasear' || k === 'correr' ? Math.max(0.3, speed / NATIVE[k]) : 1;
+      const t = (this.t.get(k)! + dt * rate) % dur; this.t.set(k, t); a.timeScale = 0; a.time = t;
+    }
+    this.fig.update(dt, base);
   }
 }
 
 export class People {
   readonly list: Walker[] = [];
-  private rng = makeRng(2718); private buf: Box[] = []; private frame = 0;
+  private rng = makeRng(2718); private buf: Box[] = []; private frame = 0; private cars: Car[] = [];
+  /** Avisos para el juego. */
+  onHit: ((w: Walker, speed: number) => void) | null = null;
+  onPunch: ((w: Walker) => void) | null = null;
+  onThud: ((w: Walker, v: number) => void) | null = null;
 
-  constructor(private plan: CityPlan, private grid: ColliderGrid, rigs: Rig[], scene: THREE.Object3D) {
+  constructor(private plan: CityPlan, private grid: ColliderGrid, private ground: (x: number, z: number) => number, rigs: Rig[], scene: THREE.Object3D) {
     for (let i = 0; i < COUNT; i++) { const w = new Walker(rigs[i % rigs.length], i); w.root.visible = false; scene.add(w.root); this.list.push(w); }
   }
 
@@ -67,26 +82,29 @@ export class People {
     if (r.chance(0.9) && this.hidden(cam, p.x, p.z)) return false; // la gente, donde se la ve
     w.block = b; w.dir = r.chance(0.5) ? 1 : -1; w.x = p.x; w.z = p.z; w.heading = p.h + (w.dir < 0 ? Math.PI : 0); w.on = true;
     w.pace = r.range(1.05, 1.45); this.choose(w, r.chance(0.7));
-    w.root.rotation.y = w.heading;
+    w.root.rotation.y = w.heading; this.fresh(w);
     return true;
   }
+  private fresh(w: Walker) { w.fig.reset(); w.hp = HP; w.brave = this.rng.chance(0.3); w.cool = 0; w.swing = -1; w.out = 0; w.wary = 0; w.vx = w.vz = 0; w.root.position.y = CURB; }
   private choose(w: Walker, walk: boolean) {
     const r = this.rng;
     if (walk) { w.doing = r.chance(0.7) ? 'andar' : 'pasear'; w.left = r.range(12, 40); } else { w.doing = r.pick(['quieto', 'mirar', 'movil', 'movil'] as const); w.left = w.doing === 'mirar' ? 4.6 : r.range(6, 16); }
   }
 
-  update(dt: number, cam: THREE.Camera, car: Car, walker: { x: number; z: number; y: number } | null, night: number, rain: number) {
+  update(dt: number, cam: THREE.Camera, cars: Car[], walker: Me | null, night: number, rain: number) {
+    this.cars = cars;
     cam.getWorldDirection(D); const fl = Math.hypot(D.x, D.z) || 1, fx = D.x / fl, fz = D.z / fl, c = cam.position, first = this.frame === 0;
     this.frame++;
     // de noche y con lluvia hay menos gente
     const quota = Math.round(COUNT * (1 - 0.35 * night) * (1 - 0.5 * rain));
     this.list.forEach((w, i) => {
       const d = w.on ? Math.hypot(w.x - c.x, w.z - c.z) : 1e9;
-      if (w.on && d > 34 && (this.frame + i * 7) % 90 === 0 && this.hidden(c, w.x, w.z)) w.on = false;
+      if (w.on && d > (w.down ? 60 : 34) && (this.frame + i * 7) % 90 === 0 && this.hidden(c, w.x, w.z)) w.on = false;
       if (w.on && (d > FAR || (i >= quota && d > 40))) w.on = false;
       if (!w.on) { if (i < quota) for (let k = 0; k < (first ? 200 : 6) && !this.spawn(w, c, fx, fz, first); k++); w.root.visible = false; if (!w.on) return; }
-      const speed = dt > 0 ? this.move(w, dt, car, walker) : 0;
-      w.root.position.set(w.x, CURB, w.z); w.root.rotation.y = dampAngle(w.root.rotation.y, w.heading, 7, dt);
+      if (w.doing === 'caido') { this.lie(w, dt); w.root.visible = d < 6 || (w.x - c.x) * fx + (w.z - c.z) * fz > d * 0.3; return; }
+      const speed = dt > 0 ? this.move(w, dt, walker) : 0; if (w.fig.doll) return;
+      w.root.position.set(w.x, damp(w.root.position.y, this.ground(w.x, w.z), 12, dt), w.z); w.root.rotation.y = dampAngle(w.root.rotation.y, w.heading, w.doing === 'pelear' ? 11 : 7, dt);
       const ahead = (w.x - c.x) * fx + (w.z - c.z) * fz;
       w.root.visible = d < 6 || ahead > d * 0.3;
       // lejos basta con animar uno de cada dos o tres fotogramas
@@ -95,24 +113,89 @@ export class People {
     });
   }
 
-  private move(w: Walker, dt: number, car: Car, me: { x: number; z: number; y: number } | null): number {
-    const ox = w.x, oz = w.z;
-    // ¿pasa el coche por aquí en el próximo segundo?
-    const rx = w.x - car.x, rz = w.z - car.z, v2 = car.vx * car.vx + car.vz * car.vz;
-    if (v2 > 16 && rx * rx + rz * rz < 900) {
-      const t = clamp((rx * car.vx + rz * car.vz) / v2, 0, 1.2), mx = rx - car.vx * t, mz = rz - car.vz * t, m = Math.hypot(mx, mz);
-      if (m < 2.3) {
-        const v = Math.sqrt(v2), side = Math.sign(rx * car.vz - rz * car.vx) || 1;
-        let ex = (side * car.vz) / v, ez = (-side * car.vx) / v;
+  /** En el suelo: cae con física y, si puede, se levanta y huye. */
+  private lie(w: Walker, dt: number) {
+    const f = w.fig, d = f.doll; if (!d || dt <= 0) return;
+    f.stepDoll(dt, this.cars, this.ground); w.x = d.p[0].x; w.z = d.p[0].z;
+    if (d.bump > 4) this.onThud?.(w, d.bump); d.bump = 0;
+    if (!d.settled) return;
+    // un coche que pasa por encima lo vuelve a mover
+    for (const c of this.cars) if (c.speed > 1.5 && Math.hypot(c.x - w.x, c.z - w.z) < c.halfL + 0.6) { d.settled = false; d.age = 1; }
+    if ((w.out -= dt) > 0) return;
+    const r = f.rise(1.15); w.x = r.x; w.z = r.z; w.heading = r.heading; w.doing = 'levantarse'; w.left = r.time; w.hp = Math.max(w.hp, 2);
+    if (!this.free(w.x, w.z, 0.05)) { w.x = d.p[0].x; w.z = d.p[0].z; }
+  }
+  /** Derriba a alguien. `out` son los segundos que tarda en levantarse. */
+  topple(w: Walker, vel: THREE.Vector3, spin: THREE.Vector3, out: number) {
+    w.root.position.set(w.x, w.root.position.y, w.z); w.fig.fall(this.grid, this.ground, vel, spin); w.doing = 'caido'; w.out = out; w.swing = -1;
+  }
+  /** Puñetazo del jugador. Devuelve si lo ha tumbado. */
+  punch(w: Walker, from: { x: number; z: number }, power: number): boolean {
+    if (w.down) return false;
+    const dx = w.x - from.x, dz = w.z - from.z, l = Math.hypot(dx, dz) || 1, nx = dx / l, nz = dz / l; w.hp -= power; w.vx = nx * (1.2 + power); w.vz = nz * (1.2 + power);
+    this.scare(w.x, w.z, 14, w);
+    if (w.hp <= 0) { this.topple(w, V.set(nx * 2.6, 1.1, nz * 2.6), S.set(nz * 3.2, 0, -nx * 3.2), this.rng.range(9, 16)); return true; }
+    w.heading = Math.atan2(-nx, -nz); w.fig.play('recibir', { from: 0.12, speed: 1.35, in: 0.05, out: 0.25 }); w.doing = 'dolido'; w.left = 0.85; w.swing = -1;
+    return false;
+  }
+  /** Quien ve una pelea o un atropello sale corriendo. */
+  scare(x: number, z: number, r: number, skip: Walker | null = null) {
+    for (const o of this.list) {
+      const dx = o.x - x, dz = o.z - z, d = Math.hypot(dx, dz);
+      if (o === skip || !o.on || d > r || o.down || o.doing === 'dolido' || (o.doing === 'pelear' && o.brave)) continue;
+      this.flee(o, dx / (d || 1), dz / (d || 1), this.rng.range(3, 6));
+    }
+  }
+  private flee(w: Walker, ex: number, ez: number, t: number) { w.fx = ex; w.fz = ez; w.doing = 'huir'; w.left = t; }
+  /** Saca a alguien de un coche: cae al lado y luego huye o se encara. */
+  eject(x: number, z: number, nx: number, nz: number, cam: THREE.Vector3): Walker | null {
+    const w = this.list.filter((o) => !o.on || Math.hypot(o.x - cam.x, o.z - cam.z) > 40).sort((a, b) => +a.on - +b.on)[0]; if (!w) return null;
+    w.block = this.plan.blocks.reduce((a, b) => (gap(b, x, z) < gap(a, x, z) ? b : a)); w.x = x; w.z = z; w.heading = Math.atan2(nx, nz); w.on = true; w.lane = 0; w.want = w.off = LANES[0];
+    this.fresh(w); w.doing = 'quieto'; w.root.position.set(x, this.ground(x, z), z); w.root.rotation.y = w.heading; w.root.visible = true; w.pose(0.016, 0);
+    this.topple(w, V.set(nx * 2.4, 0.9, nz * 2.4), S.set(nz * 2.2, 1.5, -nx * 2.2), this.rng.range(0.4, 1.2)); w.hp = HP;
+    return w;
+  }
+  /** Quien anda por la calzada o está en el suelo, para que el tráfico frene. */
+  strays(out: { x: number; z: number }[]) { for (const w of this.list) if (w.on && (w.down || w.doing === 'huir' || w.doing === 'pelear' || w.doing === 'dolido')) out.push(w); return out; }
+  /** La persona de pie más cercana delante de alguien. */
+  target(x: number, z: number, h: number, reach: number, spread: number): Walker | null {
+    let best: Walker | null = null, bd = reach;
+    for (const w of this.list) { if (!w.on || w.down) continue; const d = Math.hypot(w.x - x, w.z - z); if (d < bd && Math.abs(wrapAngle(Math.atan2(w.x - x, w.z - z) - h)) < spread) { bd = d; best = w; } }
+    return best;
+  }
+
+  private move(w: Walker, dt: number, me: Me | null): number {
+    const ox = w.x, oz = w.z; w.cool = Math.max(0, w.cool - dt); w.wary = Math.max(0, w.wary - dt);
+    const loose = w.doing === 'huir' || w.doing === 'pelear' || w.doing === 'dolido' || w.doing === 'levantarse';
+    for (const car of this.cars) {
+      const mine = car === this.cars[0]; if (!mine && !loose) continue; // el tráfico no se sube a la acera
+      const rx = w.x - car.x, rz = w.z - car.z, v2 = car.vx * car.vx + car.vz * car.vz; if (v2 < 6 || rx * rx + rz * rz > 900) continue;
+      const v = Math.sqrt(v2), s = Math.sin(car.heading), k = Math.cos(car.heading), f = rx * s + rz * k, l = rx * k - rz * s, toward = (rx * car.vx + rz * car.vz) / v;
+      // golpe: el coche lo alcanza
+      if (v > 3.2 && toward > 0 && Math.abs(f) < car.halfL + R + v * dt * 0.5 && Math.abs(l) < car.halfW + R * 0.8) {
+        const side = Math.sign(rx * car.vz - rz * car.vx) || 1; carKick(car.vx, car.vz, side * Math.min(1, Math.abs(l) / car.halfW), V, S);
+        w.hp -= v * 0.3; this.topple(w, V, S, w.hp <= 0 ? this.rng.range(16, 26) : this.rng.range(3, 6)); this.scare(w.x, w.z, 22, w); if (mine) this.onHit?.(w, v); return 0;
+      }
+      // ¿pasa por aquí enseguida? No todo el mundo se da cuenta a tiempo
+      if (!mine || w.doing === 'huir' || w.doing === 'levantarse' || w.wary > 0 || v2 < 16) continue;
+      const t = clamp((rx * car.vx + rz * car.vz) / v2, 0, 0.95), mx = rx - car.vx * t, mz = rz - car.vz * t;
+      if (Math.hypot(mx, mz) < 2.1) {
+        if (!this.rng.chance(0.62)) { w.wary = 0.8; continue; }
+        const side = Math.sign(rx * car.vz - rz * car.vx) || 1; let ex = (side * car.vz) / v, ez = (-side * car.vx) / v;
         if (!this.free(w.x + ex * 1.2, w.z + ez * 1.2)) { ex = -ex; ez = -ez; if (!this.free(w.x + ex * 1.2, w.z + ez * 1.2)) { ex = car.vx / v; ez = car.vz / v; } }
-        w.fx = ex; w.fz = ez; w.doing = 'huir'; w.left = 1.1;
+        this.flee(w, ex, ez, 1.1);
       }
     }
+    // retroceso de los golpes
+    w.x += w.vx * dt; w.z += w.vz * dt; w.vx = damp(w.vx, 0, 7, dt); w.vz = damp(w.vz, 0, 7, dt);
     w.left -= dt;
     let speed = 0;
-    if (w.doing === 'huir') {
-      speed = 5.2; const nx = w.x + w.fx * speed * dt, nz = w.z + w.fz * speed * dt;
-      if (this.free(nx, nz)) { w.x = nx; w.z = nz; } else speed = 0;
+    if (w.doing === 'levantarse' || w.doing === 'dolido') {
+      if (w.left <= 0) { const dx = w.x - (me?.x ?? w.x), dz = w.z - (me?.z ?? w.z), l = Math.hypot(dx, dz) || 1; if (w.brave && me && !me.down && l < 9) { w.doing = 'pelear'; w.left = 14; w.cool = 0.35; } else this.flee(w, me ? dx / l : -Math.sin(w.heading), me ? dz / l : -Math.cos(w.heading), this.rng.range(4, 7)); }
+    } else if (w.doing === 'pelear') speed = this.fight(w, dt, me);
+    else if (w.doing === 'huir') {
+      speed = 4.6; const nx = w.x + w.fx * speed * dt, nz = w.z + w.fz * speed * dt;
+      if (this.free(nx, nz)) { w.x = nx; w.z = nz; } else { const [a, b] = [w.fx, w.fz], t = this.rng.chance(0.5) ? 1 : -1; w.fx = b * t; w.fz = -a * t; }
       w.heading = Math.atan2(w.fx, w.fz);
       if (w.left <= 0) this.rejoin(w);
     } else {
@@ -131,19 +214,32 @@ export class People {
     }
     // nadie se atraviesa: ni otros peatones, ni el coche, ni el jugador
     for (const o of this.list) {
-      if (o === w || !o.on) continue;
+      if (o === w || !o.on || o.down) continue;
       const dx = w.x - o.x, dz = w.z - o.z, d2 = dx * dx + dz * dz; if (d2 > 2.9) continue;
       const l = Math.sqrt(d2) || 1e-3;
       if (l < 0.62) { const k = (0.62 - l) / l; w.x += dx * k; w.z += dz * k; }
       // cada uno se aparta hacia su derecha un poco antes de cruzarse
-      else if (speed > 0 && w.doing !== 'huir' && -(dx * Math.sin(w.heading) + dz * Math.cos(w.heading)) > 0.4 * l) w.want = LANES[w.dir > 0 ? 1 : 2];
+      else if (speed > 0 && w.doing !== 'huir' && w.doing !== 'pelear' && -(dx * Math.sin(w.heading) + dz * Math.cos(w.heading)) > 0.4 * l) w.want = LANES[w.dir > 0 ? 1 : 2];
     }
-    push(w, car.x, car.z, car.heading, car.halfL + R, car.halfW + R);
-    if (me && me.y < 1.5) { const dx = w.x - me.x, dz = w.z - me.z, l = Math.hypot(dx, dz); if (l < 0.62 && l > 1e-4) { w.x += (dx / l) * (0.62 - l); w.z += (dz / l) * (0.62 - l); } }
+    for (const c of this.cars) if (loose || c === this.cars[0]) push(w, c.x, c.z, c.heading, c.halfL + R, c.halfW + R);
+    if (me && !me.down && me.y < 1.5) { const dx = w.x - me.x, dz = w.z - me.z, l = Math.hypot(dx, dz); if (l < 0.62 && l > 1e-4) { w.x += (dx / l) * (0.62 - l); w.z += (dz / l) * (0.62 - l); } }
     // ningún empujón mete a nadie dentro de un obstáculo; si se queda atascado, da la vuelta
     if (this.free(w.x, w.z, 0.05)) { w.stuck = 0; return speed; }
     w.x = ox; w.z = oz;
     if ((w.stuck += dt) > 1) { w.stuck = 0; w.dir *= -1; this.rejoin(w); }
+    return 0;
+  }
+  /** Persigue al jugador y le pega cuando lo tiene a tiro. */
+  private fight(w: Walker, dt: number, me: Me | null): number {
+    if (!me || me.down || w.left <= 0 || me.y > 1.6) { this.rejoin(w); return 0; }
+    const dx = me.x - w.x, dz = me.z - w.z, d = Math.hypot(dx, dz) || 1; if (d > 16) { this.rejoin(w); return 0; }
+    w.heading = Math.atan2(dx, dz);
+    if (w.swing >= 0) { // golpe lanzado: a los 0,28 s llega el puño
+      const t = w.swing; w.swing += dt; if (t < 0.26 && w.swing >= 0.26 && d < 1.25) this.onPunch?.(w); if (w.swing > 0.6) { w.swing = -1; w.cool = this.rng.range(0.5, 1.2); }
+      return 0;
+    }
+    if (d < 1.02) { if (w.cool <= 0) { w.swing = 0; w.fig.play(this.rng.chance(0.5) ? 'golpe1' : 'golpe2', { in: 0.08, out: 0.2 }); } return 0; }
+    const v = d > 3 ? 3.6 : 1.5, nx = w.x + (dx / d) * v * dt, nz = w.z + (dz / d) * v * dt; if (this.free(nx, nz)) { w.x = nx; w.z = nz; return v; }
     return 0;
   }
   /** Vuelve al recorrido por el punto más cercano del perímetro. */
@@ -159,4 +255,5 @@ function push(o: { x: number; z: number }, x: number, z: number, h: number, L: n
   if (pf <= 0 || pl <= 0) return;
   if (pl < pf) { const k = pl * (l < 0 ? -1 : 1); o.x += c * k; o.z -= s * k; } else { const k = pf * (f < 0 ? -1 : 1); o.x += s * k; o.z += c * k; }
 }
-const P = { x: 0, z: 0, h: 0 }, D = new THREE.Vector3();
+const gap = (b: Block, x: number, z: number) => Math.hypot(Math.max(b.x0 - x, 0, x - b.x1), Math.max(b.z0 - z, 0, z - b.z1));
+const P = { x: 0, z: 0, h: 0 }, D = new THREE.Vector3(), V = new THREE.Vector3(), S = new THREE.Vector3();

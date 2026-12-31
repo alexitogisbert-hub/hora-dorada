@@ -1,4 +1,6 @@
 /** Minimapa cuadrado que gira con el jugador. El plano se dibuja una sola vez. */
+import { SHOPS } from '../gameplay/shops';
+import type { ShopDoor } from '../world/plan';
 import { KIND_COLOR } from '../gameplay/markers';
 import type { Missions } from '../gameplay/missions';
 import type { P2 } from '../gameplay/route';
@@ -30,7 +32,7 @@ export class Minimap {
     R(p.garage.building, '#1f4a66');
   }
 
-  draw(s: { x: number; z: number; heading: number; speed: number; car: { x: number; z: number; heading: number }; inCar: boolean; missions: Missions; route: P2[] | null }) {
+  draw(s: { x: number; z: number; heading: number; speed: number; car: { x: number; z: number } | null; inCar: boolean; home: { x: number; z: number }; shops: ShopDoor[]; missions: Missions; route: P2[] | null }) {
     const c = this.ctx, W = this.el.width, r = W / 2, m = s.missions;
     const target = s.inCar ? 1.55 - Math.min(0.6, s.speed / 90) : 2.7;
     this.zoom += (target - this.zoom) * 0.08;
@@ -52,7 +54,7 @@ export class Minimap {
       let [px, py] = T(x, z); const dx = px - r, dy = py - r, d = Math.max(Math.abs(dx), Math.abs(dy)), lim = r - 20;
       if (d > lim) { if (!pin) return; px = r + (dx / d) * lim; py = r + (dy / d) * lim; }
       c.beginPath(); c.arc(px, py, size, 0, 7); c.fillStyle = col; c.fill(); c.lineWidth = 3; c.strokeStyle = 'rgba(10,12,16,.9)'; c.stroke();
-      if (glyph) { c.fillStyle = '#12141a'; c.font = `800 ${size * 1.35}px Overpass`; c.textAlign = 'center'; c.textBaseline = 'middle'; if (glyph === '^') { c.beginPath(); c.moveTo(px, py - size * 0.5); c.lineTo(px + size * 0.5, py + size * 0.36); c.lineTo(px - size * 0.5, py + size * 0.36); c.fill(); } else if (glyph === 'o') { c.beginPath(); c.arc(px, py, size * 0.42, 0, 7); c.fill(); } else c.fillText(glyph, px, py + size * 0.14); }
+      if (glyph) { c.fillStyle = '#12141a'; c.font = `800 ${size * 1.35}px Overpass`; c.textAlign = 'center'; c.textBaseline = 'middle'; if (glyph === '^') { c.beginPath(); c.moveTo(px, py - size * 0.5); c.lineTo(px + size * 0.5, py + size * 0.36); c.lineTo(px - size * 0.5, py + size * 0.36); c.fill(); } else if (glyph === 'o') { c.beginPath(); c.arc(px, py, size * 0.42, 0, 7); c.fill(); } else if (glyph === 'casa') { const q = size * 0.62; c.beginPath(); c.moveTo(px, py - q); c.lineTo(px + q, py); c.lineTo(px + q * 0.66, py); c.lineTo(px + q * 0.66, py + q * 0.8); c.lineTo(px - q * 0.66, py + q * 0.8); c.lineTo(px - q * 0.66, py); c.lineTo(px - q, py); c.fill(); } else c.fillText(glyph, px, py + size * 0.14); }
     };
     for (const z of m.zones) icon((z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2, hex(KIND_COLOR.drift), 12, false, 'D');
     for (const q of m.radars) icon(q.x, q.z, hex(KIND_COLOR.radar), 12, false, 'R');
@@ -63,7 +65,9 @@ export class Minimap {
       if (p.kind === 'case') { if (d < (s.inCar ? 45 : 75)) icon(p.x, p.z, hex(KIND_COLOR.case), 10, false, p.y > 3 ? '^' : ''); } else icon(p.x, p.z, hex(KIND_COLOR[p.kind]), 13, p.kind === 'garage' ? false : d < 240, p.kind === 'garage' ? 'T' : p.kind === 'package' ? (p.y > 3 ? '^' : 'P') : '€');
     }
     if (m.job) icon(m.job.target.x, m.job.target.z, hex(KIND_COLOR.drop), 15, true, 'o');
-    if (!s.inCar) icon(s.car.x, s.car.z, '#ffffff', 13, true, 'C');
+    for (const d of s.shops) if (SHOPS[d.shop] && Math.abs(d.x - s.x) + Math.abs(d.z - s.z) < 110) { const l = SHOPS[d.shop].layout; icon(d.x, d.z, l === 'farmacia' ? '#4fd08a' : l === 'bar' || l === 'comida' ? '#f0c08a' : '#d9d6cd', l === 'farmacia' ? 9 : 6, false, l === 'farmacia' ? '+' : ''); }
+    icon(s.home.x, s.home.z, '#b9e08a', 13, true, 'casa');
+    if (s.car) icon(s.car.x, s.car.z, '#ffffff', 13, true, 'C');
     const [px, py] = T(s.x, s.z);
     c.translate(px, py); c.beginPath(); c.moveTo(0, -17); c.lineTo(12, 13); c.lineTo(0, 6); c.lineTo(-12, 13); c.closePath();
     c.fillStyle = s.inCar ? '#ff4a3d' : '#35e0c0'; c.fill(); c.lineWidth = 3.5; c.strokeStyle = '#fff'; c.stroke();

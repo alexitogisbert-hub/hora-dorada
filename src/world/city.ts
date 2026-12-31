@@ -7,7 +7,7 @@ import { Batcher, chunkKey, type Batch } from './batch';
 import { decalAtlas, placeDecals } from './decals';
 import * as Kit from './kit';
 import * as Props from './props';
-import { SHOP_N, shopfronts } from './shopfronts';
+import { homeFront, SHOP_N, shopDoorAt, shopfronts } from './shopfronts';
 import * as Tex from './textures';
 import {
   CELL_SIZE, CURB, LANDING, PROMENADE, SHOP_H, SIDEWALK, STAIR_GAP, STAIR_LANE, STEPS, STEP_RUN, Style, laneOffset,
@@ -42,7 +42,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
     facades.push(patch(std(Tex.facadeTexture(s as Style)), s === Style.Office || s === Style.Glass ? 'office' : 'facade'));
     await tick('Levantando fachadas');
   }
-  const shopT = shopfronts();
+  const shopT = shopfronts(), portalT = homeFront();
   const signT = Tex.neonSigns();
   const concrete = Tex.concrete();
   const wornT = Tex.wornPaint();
@@ -64,6 +64,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
     shop: patch(new THREE.MeshStandardMaterial({ map: shopT.map, emissiveMap: shopT.emissiveMap, emissive: 0xffffff, emissiveIntensity: 0.62, roughnessMap: shopT.orm, metalnessMap: shopT.orm, metalness: 1, roughness: 1 }), 'shop'),
     sign: patch(new THREE.MeshStandardMaterial({ map: signT.map, emissiveMap: signT.emissiveMap, emissive: 0xffffff, emissiveIntensity: 3.4, roughness: 0.5 }), 'night'),
     garage: patch(new THREE.MeshStandardMaterial({ map: gT.map, emissiveMap: gT.emissiveMap, emissive: 0xffffff, emissiveIntensity: 3.2, roughness: 0.5 }), 'night'),
+    portal: patch(new THREE.MeshStandardMaterial({ map: portalT.map, emissiveMap: portalT.emissiveMap, emissive: 0xffffff, emissiveIntensity: 0.62, roughnessMap: portalT.orm, metalnessMap: portalT.orm, metalness: 1, roughness: 1 }), 'shop'),
     metal: patch(std(sheet)),
     decal: patch(new THREE.MeshStandardMaterial({ map: decalT.map, normalMap: decalT.normalMap, roughnessMap: decalT.orm, metalnessMap: decalT.orm, metalness: 1, roughness: 1, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3 })),
     rail: patch(new THREE.MeshStandardMaterial({ map: railT, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6, vertexColors: true })),
@@ -75,6 +76,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const B = new Batcher();
   groundMeshes(plan, B, group, asphalt);
   markings(plan, B);
+  chooseHome(plan);
   const roofs: Roofs = { units: [], vents: [], ducts: [], dishes: [], solar: [] };
   for (const b of plan.buildings) building(plan, b, B, rng, roofs);
   garage(plan, B);
@@ -273,6 +275,15 @@ function facade(b: Building, B: Batcher) {
   });
 }
 
+/** El portal más cercano al punto de salida: la casa del jugador. */
+function chooseHome(plan: CityPlan) {
+  const X = plan.roadsX[4].c + 30, Z = plan.roadsZ[2].c; let best = 1e9;
+  for (const b of plan.buildings) for (const f of facesOf(b)) {
+    if (isBlank(plan, b, f) || b.stairs) continue;
+    const [ax, az, bx, bz] = f, len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 8)), nx = -(bz - az) / len, nz = (bx - ax) / len;
+    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t, d = Math.hypot(x - X, z - Z); if (d < best) { best = d; plan.home = { x: x + nx * 0.75, z: z + nz * 0.75, nx, nz, shop: -1, h: Math.atan2(nx, nz) }; } }
+  }
+}
 const deck: number[] = [];
 interface Roofs { units: PropAt[]; vents: PropAt[]; ducts: PropAt[]; dishes: PropAt[]; solar: PropAt[] }
 
@@ -289,16 +300,20 @@ function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeo
       continue;
     }
     for (let i = 0; i < n; i++) {
+      const nx = -(bz - az) / len, nz = (bx - ax) / len, H = plan.home, mx = ax + ((bx - ax) * (i + 0.5)) / n, mz = az + ((bz - az) * (i + 0.5)) / n;
+      if (Math.hypot(mx + nx * 0.75 - H.x, mz + nz * 0.75 - H.z) < 0.1) { // el portal de casa
+        B.get('portal', cx, cz).wall(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n, ax + ((bx - ax) * (i + 1)) / n, az + ((bz - az) * (i + 1)) / n, 0, SHOP_H + CURB, 0, 0, 1, 1, WHITE);
+        continue;
+      }
       const s = deal(), q = 1 / SHOP_N, u = (s % SHOP_N) * q, v = 1 - q - Math.floor(s / SHOP_N) * q, e = 0.0012;
       const p = (t: number) => [ax + (bx - ax) * t, az + (bz - az) * t];
       const [x0, z0] = p(i / n), [x1, z1] = p((i + 1) / n);
       shop.wall(x0, z0, x1, z1, 0, SHOP_H + CURB, u + e, v + e, u + q - e, v + q - e, WHITE);
+      const [qx, qz] = p((i + shopDoorAt(s)) / n); plan.doors.push({ x: qx + nx * 0.75, z: qz + nz * 0.75, nx, nz, shop: s });
       // pilastra entre locales
-      const [qx, qz] = p((i + 0.5) / n);
       if (i > 0) con.box(x0 - 0.17, 0, z0 - 0.17, x0 + 0.17, SHOP_H, z0 + 0.17, 0.4, stone, false);
       // toldo
       if (rng.chance(0.4)) awning(B.get('concrete', cx, cz), x0, z0, x1, z1, C(rng.pick([0x9c2b25, 0x23513f, 0x1f3d63, 0xb9812d, 0xd9d2c2])));
-      void qx; void qz;
     }
   }
   const o = 0.16 + b.tint * 0.17;

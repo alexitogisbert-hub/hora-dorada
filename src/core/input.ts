@@ -17,8 +17,9 @@ export class Input {
     });
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
     window.addEventListener('blur', () => this.clear());
-    el.addEventListener('mousedown', () => {
+    el.addEventListener('mousedown', (e) => {
       this.dragging = true;
+      if (this.locked && e.button === 0) this.pressed.add('Mouse0'); // con el ratón capturado, golpear
       if (this.enabled) this.lock();
     });
     window.addEventListener('mouseup', () => { this.dragging = false; });

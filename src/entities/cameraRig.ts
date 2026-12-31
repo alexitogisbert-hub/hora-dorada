@@ -20,7 +20,7 @@ export class CameraRig {
   private pos = new THREE.Vector3(); private look = new THREE.Vector3();
   private blend = 1; private fromPos = new THREE.Vector3(); private fromQ = new THREE.Quaternion();
 
-  constructor(readonly cam: THREE.PerspectiveCamera, private grid: ColliderGrid) {}
+  constructor(readonly cam: THREE.PerspectiveCamera, public grid: ColliderGrid) {}
 
   /** Transición suave al subir o bajar del coche o cambiar de vista. */
   cut(t = 0) { this.blend = t; this.fromPos.copy(this.cam.position); this.fromQ.copy(this.cam.quaternion); }
@@ -39,20 +39,20 @@ export class CameraRig {
 
     if (this.carView === 2) {
       const s = Math.sin(c.heading), k = Math.cos(c.heading);
-      this.pos.set(c.x + s * 0.72, c.y + 1.08 + c.pitch * -0.6, c.z + k * 0.72);
+      this.pos.set(c.x + s * c.eye.z, c.y + c.eye.y + c.pitch * -0.6, c.z + k * c.eye.z);
       const y = c.heading + this.lookX;
       this.look.set(this.pos.x + Math.sin(y) * 10, this.pos.y - 0.55 - c.pitch * 7 - this.lookY * 9, this.pos.z + Math.cos(y) * 10);
       this.finish(dt, -c.roll * 0.7, v);
       return;
     }
     const far = this.carView === 1;
-    this.dist = damp(this.dist, (far ? 7.6 : 5.15) + sp * 1.5 + (c.nitroOn ? 0.8 : 0) - clamp(c.gLong * 0.02, -0.3, 0.2), 4, dt);
-    const h = (far ? 2.55 : 1.55) + this.lookY * 4.5 - sp * 0.18, y = this.chaseYaw + this.lookX;
-    const fx = c.x, fy = c.y + 1.02, fz = c.z;
+    this.dist = damp(this.dist, (far ? 7.6 : 5.15) + c.eye.back + sp * 1.5 + (c.nitroOn ? 0.8 : 0) - clamp(c.gLong * 0.02, -0.3, 0.2), 4, dt);
+    const h = (far ? 2.55 : 1.55) + c.eye.up + this.lookY * 4.5 - sp * 0.18, y = this.chaseYaw + this.lookX;
+    const fx = c.x, fy = c.y + 1.02 + c.eye.up, fz = c.z;
     this.pos.set(c.x - Math.sin(y) * this.dist, c.y + h, c.z - Math.cos(y) * this.dist);
     this.unclip(fx, fy, fz);
     const ahead = 2.4 + sp * 2.5;
-    this.look.set(c.x + Math.sin(y) * ahead, c.y + 0.92, c.z + Math.cos(y) * ahead);
+    this.look.set(c.x + Math.sin(y) * ahead, c.y + 0.92 + c.eye.up * 0.7, c.z + Math.cos(y) * ahead);
     this.finish(dt, clamp(-c.gLat * 0.0016, -0.03, 0.03), v);
   }
 

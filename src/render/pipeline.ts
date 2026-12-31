@@ -183,7 +183,7 @@ export class Pipeline {
     },
   });
 
-  constructor(canvas: HTMLCanvasElement, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private sun: THREE.DirectionalLight | null = null) {
+  constructor(canvas: HTMLCanvasElement, public scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private sun: THREE.DirectionalLight | null = null) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -262,8 +262,12 @@ export class Pipeline {
     if (next !== this.level) { this.level = next; this.slow = this.fast = 0; this.ema = 16; this.warm = 1200; this.apply(); }
   }
 
+  /** Dibuja la escena actual desde otra cámara en una textura. */
+  snapshot(cam: THREE.PerspectiveCamera, to: THREE.WebGLRenderTarget) { const r = this.renderer, on = U.uReflOn.value; U.uReflOn.value = 0; r.shadowMap.needsUpdate = true; r.setRenderTarget(to); r.clear(); r.render(this.scene, cam); r.setRenderTarget(null); U.uReflOn.value = on; }
+  /** En interiores no hay asfalto mojado, sol ni bruma. */
+  indoor = false;
   private renderReflection() {
-    if (!this.refl) return;
+    if (!this.refl || this.indoor) return;
     const cam = this.camera, v = this.vcam, r = this.renderer;
     if (cam.position.y < 0.05) return;
     v.position.set(cam.position.x, -cam.position.y, cam.position.z);
@@ -331,9 +335,9 @@ export class Pipeline {
 
     vu.uFrame.value = this.frame;
     if (this.vol) {
-      const L = this.sun, sm = L?.shadow.map;
+      const L = this.indoor ? null : this.sun, sm = L?.shadow.map;
       vu.tDepth.value = this.scn.depthTexture;
-      vu.uShadowOn.value = sm && L!.intensity > 0.01 ? 1 : 0;
+      vu.uShadowOn.value = sm && L!.intensity > 0.01 ? 1 : 0; if (this.indoor) vu.uSunCol.value.setRGB(0, 0, 0);
       vu.uShadow.value = sm?.depthTexture ?? null;
       if (L) { vu.uShadowM.value.copy(L.shadow.matrix); vu.uSunCol.value.copy(L.color).multiplyScalar(L.intensity); }
       vu.uHaze.value = this.haze; vu.uSpot.value = this.spot;

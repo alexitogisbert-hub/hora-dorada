@@ -20,6 +20,27 @@ https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept
 Licencia Creative Commons Atribución 4.0 (https://creativecommons.org/licenses/by/4.0/deed.es).
 Cambios: simplificado, reproporcionado, sin las texturas originales, sin logotipos y con matrícula, escapes y pilotos nuevos.
 
+**Saltos, golpes, caídas y entrada al coche** (`acciones.glb`)
+Captura de movimiento de la CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+Cambios: recortada, adaptada al esqueleto de Rocketbox y retocada.
+
+**Muebles** (`muebles/`)
+glTF Sample Assets de Khronos, https://github.com/KhronosGroup/glTF-Sample-Assets
+Cambios en todos: menos polígonos, texturas más pequeñas y sin algunas extensiones de material.
+
+| Archivo | Modelo original | Autoría | Licencia |
+| --- | --- | --- | --- |
+| `sofa_cuero` | SheenWoodLeatherSofa | Eric Chadwick, Darmstadt Graphics Group GmbH, a partir de un modelo CC0 de Fran Calvente | CC BY 4.0 |
+| `sofa_terciopelo` | GlamVelvetSofa | Eric Chadwick, Wayfair | CC BY 4.0 |
+| `planta` | DiffuseTransmissionPlant | Eric Chadwick, Darmstadt Graphics Group GmbH, a partir de un modelo CC0 de Rico Cilliers | CC BY 4.0 |
+| `puf` | SpecularSilkPouf | Eric Chadwick, Wayfair | CC BY 4.0 |
+| `aplique` | AnisotropyBarnLamp | Eric Chadwick, Wayfair | CC BY 4.0 |
+| `nevera` | CommercialRefrigerator | Eric Chadwick, a partir de [«Commercial Fridge»](https://sketchfab.com/3d-models/commercial-fridge-2174e1e4f1f24f1a95aa110ee060f473) de Sean Thomas | CC BY 4.0 |
+| `zapatilla` | MaterialsVariantsShoe | Shopify | CC BY 4.0 |
+| `silla`, `flores`, `camara`, `radio` | SheenChair, GlassVaseFlowers, AntiqueCamera, BoomBox | Véase la página de cada modelo | CC0 1.0 |
+
+CC BY 4.0: https://creativecommons.org/licenses/by/4.0/deed.es
+
 ## Tipografías (paquetes `@fontsource`)
 
 Overpass, Lobster, Pacifico, Abril Fatface, Alfa Slab One, Bebas Neue, Josefin Sans y Oswald: SIL Open Font License 1.1.

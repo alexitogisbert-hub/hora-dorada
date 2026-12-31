@@ -7,6 +7,24 @@ npm install
 npm run dev
 ```
 
+## Qué se puede hacer
+
+- Conducir el deportivo o llevarse cualquier otro coche, con o sin conductor.
+- Encargos contrarreloj, radares, derrapes y veinte maletines.
+- Ir a pie: correr, saltar, subir por las escaleras de incendios y pelear. Caer desde más de 3 metros hace daño.
+- Entrar en las tiendas: comida y farmacia curan, y en otras hay ropa, zapatillas y cosas para casa.
+- Reformar la casa. El dormitorio sube la salud máxima, la cocina cura y el salón mejora la recuperación.
+
+| Tecla | A pie | En coche |
+| --- | --- | --- |
+| WASD | Moverse | Conducir |
+| Mayúsculas | Correr | Nitro (solo el deportivo) |
+| Espacio | Saltar | Freno de mano |
+| F | Coches, puertas y tiendas | Bajar |
+| Clic o Q | Pegar | |
+| C | Cambiar de vista | Cambiar de vista |
+| G | Taller; en casa, reformas | Taller |
+
 `npm run build` genera la versión de producción en `dist/`.
 
 Los modelos y las tipografías tienen licencias propias: véase [CREDITOS.md](CREDITOS.md).

@@ -49,7 +49,7 @@ export function tileNoise(size: number, freq: number, octaves: number, seed: num
   return out;
 }
 
-function normalFromHeight(h: Float32Array, size: number, strength: number): HTMLCanvasElement {
+export function normalFromHeight(h: Float32Array, size: number, strength: number): HTMLCanvasElement {
   const [c, ctx] = canvas(size);
   const img = ctx.createImageData(size, size);
   const d = img.data, m = size - 1;

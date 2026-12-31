@@ -108,6 +108,11 @@ export class GameAudio {
     this.burst(0.05, 2600, 0.8, 0.045 * k, 'bandpass', 0.018);
   }
   land(v: number) { this.burst(0.16, 260, 0.8, clamp(v * 0.05, 0.1, 0.5), 'lowpass', 0, 70); }
+  eat() { [0, 0.16, 0.33].forEach((t) => this.burst(0.07, 1300, 1.6, 0.09, 'bandpass', t, 700)); }
+  swing() { this.burst(0.16, 700, 0.9, 0.1, 'bandpass', 0, 1500); }
+  effort() { this.burst(0.12, 420, 1.4, 0.05, 'bandpass', 0, 260); }
+  punch(k: number) { this.burst(0.07, 900, 0.7, 0.34 * k, 'lowpass', 0, 160); this.tone(115, 0.12, 0.3 * k, 'sine', 0, 48); this.burst(0.035, 2600, 1.2, 0.12 * k); }
+  thump(v: number) { const k = clamp(v / 18, 0.35, 1); this.burst(0.2, 420, 0.8, 0.6 * k, 'lowpass', 0, 60); this.tone(82, 0.22, 0.42 * k, 'sine', 0, 36); this.burst(0.12, 1500, 1, 0.12 * k, 'bandpass', 0.01); }
   crash(v: number) {
     const k = clamp01(v / 18);
     this.burst(0.5, 520, 0.5, 0.35 + k * 0.6, 'lowpass', 0, 60);

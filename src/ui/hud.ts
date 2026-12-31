@@ -7,11 +7,12 @@ import { CASES } from '../gameplay/missions';
 
 const el = (cls: string, html = '', tag = 'div') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; return e; };
 const KEYS: [string, string][] = [
-  ['W A S D', 'Conducir y andar'], ['Espacio', 'Freno de mano, saltar'], ['Shift', 'Turbo, correr'], ['F', 'Subir y bajar del coche'],
+  ['W A S D', 'Conducir y andar'], ['Espacio', 'Freno de mano, saltar'], ['Shift', 'Turbo, correr'], ['F', 'Coches y puertas'], ['Clic, Q', 'Pegar'],
   ['C', 'Cambiar de cámara'], ['G', 'Garaje'], ['R', 'Volver a la calzada'], ['H', 'Ver u ocultar esta lista'], ['Esc', 'Pausa'],
 ];
 const keyList = () => `<dl class="keys">${KEYS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
-const CREDITS = `<p>Peatones y animaciones: Microsoft Rocketbox, © 2020 Microsoft, licencia MIT.</p>
+const CREDITS = `<p>Peatones y animaciones: Microsoft Rocketbox, © 2020 Microsoft, licencia MIT. Saltos y golpes: mocap.cs.cmu.edu, base de datos creada con fondos de NSF EIA-0196217.</p>
+  <p>Muebles: glTF Sample Assets de Khronos, de Eric Chadwick (Darmstadt Graphics Group y Wayfair), Fran Calvente, Rico Cilliers, Sean Thomas y Shopify, licencias CC BY 4.0 y CC0, simplificados. El detalle está en CREDITOS.md.</p>
   <p>Deportivo: a partir de «Car Concept» de Eric Chadwick, © 2024 Darmstadt Graphics Group GmbH, licencia CC BY 4.0. Se ha simplificado, cambiado de proporciones y quitado los logotipos.</p>
   <p>Letras: Overpass, Yellowtail, Lobster, Pacifico, Abril Fatface, Alfa Slab One, Bebas Neue, Josefin Sans y Oswald, con licencias OFL y Apache 2.0.</p>`;
 
@@ -20,6 +21,9 @@ export class Hud {
   private hud = el('hud');
   private speed = el('speed off', dial());
   private top = el('top', '<div class="money"></div><div class="gain"></div><div class="sub"></div><div class="sub cases"></div>');
+  private health = el('health', '<i></i><u></u>');
+  private flash = el('flash');
+  private black = el('black');
   private combo = el('combo', '<div class="l"></div><div class="m">×1</div><div class="p"></div><div class="b"><i></i></div>');
   private job = el('job hide', '<div><b></b><small></small></div><div class="t"></div>');
   private pops = el('pops');
@@ -34,8 +38,8 @@ export class Hud {
   constructor(root: HTMLElement, map: HTMLElement) {
     this.root = root;
     this.help.innerHTML = keyList();
-    this.hud.append(map, this.speed, this.top, this.combo, this.job, this.pops, this.banner, this.prompt, this.help, this.dot);
-    root.append(this.hud);
+    this.hud.append(this.flash, map, this.health, this.speed, this.top, this.combo, this.job, this.pops, this.banner, this.prompt, this.help, this.dot);
+    root.append(this.hud, this.black);
   }
   private q(e: HTMLElement, s: string) { return e.querySelector(s) as HTMLElement; }
   private set(id: string, v: string, fn: () => void) { if (this.cache.get(id) !== v) { this.cache.set(id, v); fn(); } }
@@ -43,7 +47,7 @@ export class Hud {
   show(on: boolean) { this.hud.classList.toggle('on', on); }
   setHelp(on: boolean) { this.help.classList.toggle('hide', !on); }
 
-  update(dt: number, s: { inCar: boolean; kmh: number; gear: string; rpm: number; nitro: number; nitroOn: boolean; money: number; clock: string; cases: number; combo: { active: boolean; mult: number; points: number; left: number; label: string; worth: number }; firstPerson: boolean; job: { title: string; sub: string; time: number } | null; prompt: string | null }) {
+  update(dt: number, s: { inCar: boolean; kmh: number; gear: string; rpm: number; nitro: number; nitroOn: boolean; hasNitro: boolean; health: number; money: number; clock: string; cases: number; combo: { active: boolean; mult: number; points: number; left: number; label: string; worth: number }; firstPerson: boolean; job: { title: string; sub: string; time: number } | null; prompt: string | null }) {
     this.set('inCar', String(s.inCar), () => this.speed.classList.toggle('off', !s.inCar));
     if (s.inCar) {
       const k = String(Math.round(s.kmh)); this.set('kmh', k, () => (this.q(this.speed, '.n').textContent = k));
@@ -53,6 +57,9 @@ export class Hud {
       const n = s.nitro.toFixed(3); this.set('nitro', n, () => (this.q(this.speed, '.nitro i').style.transform = `scaleX(${n})`));
       this.set('nempty', String(s.nitro < 0.12 && !s.nitroOn), () => this.q(this.speed, '.nitro').classList.toggle('empty', s.nitro < 0.12 && !s.nitroOn));
     }
+    this.set('hasN', String(s.hasNitro), () => this.q(this.speed, '.nitro').classList.toggle('hide', !s.hasNitro));
+    const hp = s.health.toFixed(3); this.set('hp', hp, () => { for (const t of ['i', 'u']) this.q(this.health, t).style.transform = `scaleX(${hp})`; });
+    this.set('hlow', String(s.health < 0.3), () => this.health.classList.toggle('low', s.health < 0.3));
     this.money += (s.money - this.money) * Math.min(1, dt * 7); if (Math.abs(s.money - this.money) < 1) this.money = s.money;
     const m = formatMoney(this.money); this.set('money', m, () => (this.q(this.top, '.money').textContent = m));
     this.set('sub', s.clock, () => (this.q(this.top, '.sub').textContent = s.clock));
@@ -85,6 +92,8 @@ export class Hud {
     this.pops.append(p); setTimeout(() => p.remove(), 1500);
   }
   gain(n: number) { const g = this.q(this.top, '.gain'); g.textContent = (n >= 0 ? '+ ' : '− ') + formatMoney(Math.abs(n)); g.classList.add('on'); this.gainT = 2.2; }
+  /** Borde rojo al recibir daño. */
+  hurt(n: number) { this.flash.style.transition = 'none'; this.flash.style.opacity = String(Math.min(0.9, 0.25 + n / 45)); requestAnimationFrame(() => requestAnimationFrame(() => { this.flash.style.transition = 'opacity .9s'; this.flash.style.opacity = '0'; })); }
   announce(title: string, text: string, color = 'var(--ink)', secs = 3) {
     const h = this.q(this.banner, 'h2'); h.textContent = title; h.style.color = color; this.q(this.banner, 'p').textContent = text;
     this.banner.classList.add('on'); this.bannerT = secs;
@@ -97,7 +106,7 @@ export class Hud {
   title(onPlay: () => void) {
     const e = this.open(el('screen title', `<div class="front"><h1>Hora Dorada</h1>
       <div class="go"><button class="btn" disabled>Conducir</button><span class="state"></span></div>
-      <p class="lead">Encargos contrarreloj, radares, derrapes y veinte maletines escondidos por la ciudad.</p>
+      <p class="lead">Encargos contrarreloj, radares, coches ajenos, tiendas donde entrar y una casa por arreglar.</p>
       ${keyList()}<button class="link">Créditos</button><div class="credits hide">${CREDITS}</div></div>`));
     (e.querySelector('.link') as HTMLElement).onclick = () => { e.querySelector('.credits')!.classList.toggle('hide'); e.querySelector('.keys')!.classList.toggle('hide'); };
     const b = e.querySelector('button')!, st = e.querySelector('.state') as HTMLElement;
@@ -121,6 +130,18 @@ export class Hud {
     (e.querySelector('.go') as HTMLButtonElement).onclick = cb.resume; (e.querySelector('.go') as HTMLButtonElement).focus();
     const x = e.querySelector('.rst') as HTMLButtonElement; let sure = false;
     x.onclick = () => { if (!sure) { sure = true; x.textContent = 'Pulsa otra vez para borrarla'; } else cb.reset(); };
+  }
+
+  /** Fundido a negro y vuelta. */
+  fade(on: boolean) { this.black.style.opacity = on ? '1' : '0'; }
+
+  shop(o: { title: string; note: string; money: number; items: { id: string; name: string; desc: string; price: number; state: 'libre' | 'puesto' | 'caro' }[]; back: string }, cb: { buy(id: string): void; close(): void }) {
+    const top = this.overlay?.querySelector('.panel')?.scrollTop ?? 0;
+    const e = this.open(el('screen', `<div class="panel"><h2>${o.title}</h2><div class="cash">${formatMoney(o.money)}</div><p class="note">${o.note}</p><div class="list">${o.items.map((i) =>
+      `<div class="up"><b>${i.name}</b><small>${i.desc}</small><button class="btn" data-id="${i.id}" ${i.state === 'libre' ? '' : 'disabled'}>${i.state === 'puesto' ? 'Lo tienes' : i.price ? formatMoney(i.price) : 'Gratis'}</button></div>`).join('')}</div>
+      <p style="margin:26px 0 0"><button class="btn alt go">${o.back}</button></p></div>`));
+    e.querySelector('.panel')!.scrollTop = top;
+    e.onclick = (ev) => { const b = (ev.target as HTMLElement).closest('button'); if (!b) return; if (b.dataset.id) cb.buy(b.dataset.id); else cb.close(); };
   }
 
   garage(s: SaveData, workshop: boolean, cb: { buy(k: UpgradeKey, cost: number): void; color(i: number, cost: number): void; neon(i: number, cost: number): void; close(): void }) {

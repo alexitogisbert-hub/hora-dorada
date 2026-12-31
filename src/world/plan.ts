@@ -44,6 +44,7 @@ export interface ParkedSpot { x: number; z: number; heading: number }
 export interface FootSpot { x: number; y: number; z: number; kind: 'azotea' | 'callejón' | 'parque' | 'plaza' | 'paseo' }
 export interface Junction { i: number; j: number; x: number; z: number; hx: number; hz: number; lights: boolean }
 
+export interface ShopDoor { x: number; z: number; nx: number; nz: number; shop: number }
 export interface CityPlan {
   roadsX: Road[];
   roadsZ: Road[];
@@ -63,6 +64,10 @@ export interface CityPlan {
   footSpots: FootSpot[];
   driftZones: (Rect & { name: string })[];
   garage: { x: number; z: number; building: Rect; h: number };
+  /** Puertas de los locales: punto delante de la puerta, normal hacia la calle y número de local. */
+  doors: ShopDoor[];
+  /** Portal de la casa del jugador; `h` es la orientación al salir. */
+  home: ShopDoor & { h: number };
   alley: AlleyProps;
   street: StreetProps;
   bounds: Rect;
@@ -124,7 +129,7 @@ export function createPlan(seed = 7): CityPlan {
     roadsX, roadsZ, blocks: [], buildings: [], boxes: [], junctions: [],
     lamps: [], trees: [], palms: [], benches: [], bins: [], hydrants: [], bollards: [], hedges: [],
     parked: [], footSpots: [], driftZones: [],
-    garage: { x: 0, z: 0, building: { x0: 0, z0: 0, x1: 0, z1: 0 }, h: 7 },
+    garage: { x: 0, z: 0, building: { x0: 0, z0: 0, x1: 0, z1: 0 }, h: 7 }, doors: [], home: { x: 0, z: 0, nx: 0, nz: 1, shop: -1, h: 0 },
     alley: { doors: [], shutters: [], lamps: [], acs: [], dumpsters: [] }, street: { shelters: [], cabinets: [], planters: [], racks: [] },
     bounds, seaX: bounds.x0 - PROMENADE,
     limit: { x0: bounds.x0 - PROMENADE + 0.6, x1: bounds.x1 + SIDEWALK, z0: bounds.z0 - SIDEWALK, z1: bounds.z1 + SIDEWALK },

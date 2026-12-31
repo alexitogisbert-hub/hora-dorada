@@ -65,7 +65,7 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogCol, fogFactor);
 #endif`;
 
-export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'paint' | 'trim' | 'plate';
+export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'paint' | 'trim' | 'plate' | 'ropa' | 'piel';
 
 const PARS = /* glsl */ `
 uniform sampler2D uLightMap; uniform vec4 uLmRect; uniform float uNight; uniform float uLit; uniform float uTime;
@@ -194,7 +194,7 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
   const std = (mat as unknown as THREE.MeshStandardMaterial).isMeshStandardMaterial;
   mat.customProgramCacheKey = () => 'hd-' + kind + (mat.userData.dirt ?? '');
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, U);
+    Object.assign(sh.uniforms, U, mat.userData.uniforms ?? {});
     if (!std) return;
     const ground = kind === 'road' || kind === 'ground';
     let f = sh.fragmentShader;
@@ -258,6 +258,28 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
       // una sola malla con goma, plástico y metal: cuanto más claro el color, más pulido
       f = f.replace('#include <roughnessmap_fragment>', 'float pol = smoothstep(0.02, 0.32, dot(diffuseColor.rgb, vec3(0.333)));\nfloat roughnessFactor = mix(0.72, 0.24, pol) * (1.0 - 0.4 * uWet);');
       f = f.replace('#include <metalnessmap_fragment>', 'float metalnessFactor = pol * 0.85;');
+    } else if (kind === 'ropa') {
+      // tiñe la cazadora y el pantalón por su sitio en la pose de reposo; la camiseta, las zapatillas y las manos quedan fuera
+      v = v.replace('#include <common>', '#include <common>\nvarying vec3 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;');
+      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform vec4 uJacket; uniform vec4 uTrousers; varying vec3 vRest;\nfloat inBox(vec2 p, vec4 b) { return step(b.x, p.x) * step(b.y, p.y) * step(p.x, b.z) * step(p.y, b.w); }');
+      f = f.replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
+        {
+          vec3 dc = diffuseColor.rgb; float lum = dot(dc, vec3(0.3, 0.55, 0.15)), ax = abs(vRest.x);
+          vec2 tp = vec2(vMapUv.x, 1.0 - vMapUv.y); // el bajo de la cazadora y la cintura coinciden en altura: ahí decide la textura
+          float jeans = max(max(inBox(tp, vec4(0.0, 0.0, 0.3, 0.45)), inBox(tp, vec4(0.7, 0.0, 1.0, 0.45))), inBox(tp, vec4(0.36, 0.4, 0.63, 0.555)));
+          float up = max(step(0.3, vRest.z), step(-0.1, vRest.z) * (1.0 - jeans)), cloth = smoothstep(0.42, 0.28, lum) * smoothstep(1.75, 1.35, dc.r / max(dc.b, 0.004));
+          float top = up * cloth * step(ax, 0.765);
+          float pants = (1.0 - up) * smoothstep(-0.9, -0.88, vRest.z);
+          diffuseColor.rgb = mix(dc, uJacket.rgb * (0.25 + lum * 11.0), top * uJacket.a);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uTrousers.rgb * (0.2 + lum * 4.0), pants * smoothstep(0.75, 0.6, lum) * uTrousers.a);
+        }`);
+      f = f.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= 1.3;');
+    } else if (kind === 'piel') {
+      // la piel deja pasar algo de luz: las sombras son cálidas y no negras, y el perfil recoge brillo
+      f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (h12(floor(vMapUv * 1400.0)) - 0.5) * 0.16, 0.05, 1.0) * (1.0 - 0.3 * uWet);');
+      f = f.replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
+        { float rim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.5);
+          reflectedLight.indirectDiffuse *= vec3(1.7, 1.58, 1.5) * (1.0 + 0.5 * rim); }`);
     } else if (kind !== 'foliage') {
       // el agua oscurece y abrillanta todo lo demás
       f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, roughnessFactor * 0.5, uWet * 0.75); diffuseColor.rgb *= 1.0 - 0.22 * uWet;');
