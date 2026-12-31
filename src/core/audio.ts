@@ -10,6 +10,7 @@ export class GameAudio {
   private wind!: { g: GainNode; f: BiquadFilterNode };
   private nitro!: { g: GainNode; f: BiquadFilterNode };
   private rain!: GainNode[];
+  private wail!: { o: OscillatorNode; o2: OscillatorNode; g: GainNode; f: BiquadFilterNode };
   volume = 0.7;
 
   /** Debe llamarse desde un gesto del usuario. */
@@ -58,6 +59,9 @@ export class GameAudio {
     this.wind = layer('bandpass', 500, 0.5);
     this.nitro = layer('highpass', 1800, 0.8);
     this.rain = [layer('bandpass', 1300, 0.35).g, layer('highpass', 5200, 0.4).g];
+    // sirena de dos tonos, algo sucia, como sale de un altavoz de bocina
+    const wo = c.createOscillator(), wo2 = c.createOscillator(), wf = c.createBiquadFilter(), wg = c.createGain(); wo.type = 'square'; wo2.type = 'sawtooth'; wf.type = 'bandpass'; wf.Q.value = 0.9; wf.frequency.value = 1100; wg.gain.value = 0;
+    wo.connect(wf); wo2.connect(wf); wf.connect(wg).connect(this.master); wo.start(); wo2.start(); this.wail = { o: wo, o2: wo2, g: wg, f: wf };
     const city = layer('lowpass', 210, 0.4); city.g.gain.value = 0.055;
   }
 
@@ -83,6 +87,14 @@ export class GameAudio {
     // la lluvia suena más sorda desde dentro; el agua en los neumáticos se suma al rodar
     set(this.rain[0].gain, p.rain * (p.inCar ? 0.085 : 0.06) + p.wet * v * 0.09, 0.3); set(this.rain[1].gain, p.rain * (p.inCar ? 0.012 : 0.045) + p.wet * v * 0.05, 0.3);
     set(this.nitro.g.gain, p.nitro ? 0.13 : 0, 0.07);
+  }
+
+  /** Sirena más cercana: distancia en metros y velocidad a la que se acerca, o null si no suena ninguna. */
+  siren(at: { d: number; v: number; time: number } | null) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime, w = this.wail; w.g.gain.setTargetAtTime(at ? 0.075 / (1 + (at.d / 26) ** 1.6) : 0, t, 0.12); if (!at) return;
+    const f = ((at.time * 0.9) % 1 < 0.5 ? 466 : 622) * (1 + clamp(at.v, -60, 60) / 343);
+    w.o.frequency.setTargetAtTime(f, t, 0.012); w.o2.frequency.setTargetAtTime(f * 1.004, t, 0.012); w.f.frequency.setTargetAtTime(700 + 1100 * clamp01(1 - at.d / 120), t, 0.2);
   }
 
   private burst(dur: number, freq: number, q: number, gain: number, type: BiquadFilterType = 'bandpass', delay = 0, endFreq = freq) {

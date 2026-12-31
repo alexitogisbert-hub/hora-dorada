@@ -16,11 +16,13 @@ const CREDITS = `<p>Peatones y animaciones: Microsoft Rocketbox, © 2020 Microso
   <p>Deportivo: a partir de «Car Concept» de Eric Chadwick, © 2024 Darmstadt Graphics Group GmbH, licencia CC BY 4.0. Se ha simplificado, cambiado de proporciones y quitado los logotipos.</p>
   <p>Letras: Overpass, Yellowtail, Lobster, Pacifico, Abril Fatface, Alfa Slab One, Bebas Neue, Josefin Sans y Oswald, con licencias OFL y Apache 2.0.</p>`;
 
+const STAR = '<svg viewBox="0 0 20 20"><path d="M10 1.2l2.6 5.7 6.2.7-4.6 4.2 1.3 6.1L10 14.8l-5.5 3.1 1.3-6.1L1.2 7.6l6.2-.7z"/></svg>';
+
 export class Hud {
   readonly root: HTMLElement;
   private hud = el('hud');
   private speed = el('speed off', dial());
-  private top = el('top', '<div class="money"></div><div class="gain"></div><div class="sub"></div><div class="sub cases"></div>');
+  private top = el('top', `<div class="money"></div><div class="gain"></div><div class="stars">${STAR.repeat(3)}</div><div class="sub"></div><div class="sub cases"></div>`);
   private health = el('health', '<i></i><u></u>');
   private flash = el('flash');
   private black = el('black');
@@ -47,7 +49,7 @@ export class Hud {
   show(on: boolean) { this.hud.classList.toggle('on', on); }
   setHelp(on: boolean) { this.help.classList.toggle('hide', !on); }
 
-  update(dt: number, s: { inCar: boolean; kmh: number; gear: string; rpm: number; nitro: number; nitroOn: boolean; hasNitro: boolean; health: number; money: number; clock: string; cases: number; combo: { active: boolean; mult: number; points: number; left: number; label: string; worth: number }; firstPerson: boolean; job: { title: string; sub: string; time: number } | null; prompt: string | null }) {
+  update(dt: number, s: { wanted: number; hiding: boolean; inCar: boolean; kmh: number; gear: string; rpm: number; nitro: number; nitroOn: boolean; hasNitro: boolean; health: number; money: number; clock: string; cases: number; combo: { active: boolean; mult: number; points: number; left: number; label: string; worth: number }; firstPerson: boolean; job: { title: string; sub: string; time: number } | null; prompt: string | null }) {
     this.set('inCar', String(s.inCar), () => this.speed.classList.toggle('off', !s.inCar));
     if (s.inCar) {
       const k = String(Math.round(s.kmh)); this.set('kmh', k, () => (this.q(this.speed, '.n').textContent = k));
@@ -62,6 +64,7 @@ export class Hud {
     this.set('hlow', String(s.health < 0.3), () => this.health.classList.toggle('low', s.health < 0.3));
     this.money += (s.money - this.money) * Math.min(1, dt * 7); if (Math.abs(s.money - this.money) < 1) this.money = s.money;
     const m = formatMoney(this.money); this.set('money', m, () => (this.q(this.top, '.money').textContent = m));
+    this.set('wanted', `${s.wanted}${s.hiding}`, () => { const e = this.q(this.top, '.stars'); e.className = `stars${s.wanted ? ' on' : ''}${s.hiding ? ' hiding' : ''}`; [...e.children].forEach((c, i) => c.classList.toggle('lit', i < s.wanted)); });
     this.set('sub', s.clock, () => (this.q(this.top, '.sub').textContent = s.clock));
     this.set('cases', String(s.cases), () => (this.q(this.top, '.cases').textContent = `Maletines ${s.cases} de ${CASES}`));
     if (this.gainT > 0 && (this.gainT -= dt) <= 0) this.q(this.top, '.gain').classList.remove('on');

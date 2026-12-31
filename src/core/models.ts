@@ -5,13 +5,15 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 export const PEOPLE = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11'];
+/** Agentes: hombre y mujer. */
+const OFFICERS = ['agente_m', 'agente_f'];
 /** p01 a p06 usan las animaciones de mujer. */
 const WOMEN = 6;
 /** Acciones que también necesita la gente de la calle. */
 const STREET = ['golpe1', 'golpe2', 'recibir', 'levantar_a', 'levantar_b'];
 
 export interface Rig { scene: THREE.Object3D; clips: Map<string, THREE.AnimationClip> }
-export interface Models { car: Map<string, THREE.BufferGeometry>; player: Rig; people: Rig[] }
+export interface Models { car: Map<string, THREE.BufferGeometry>; player: Rig; people: Rig[]; officers: Rig[] }
 
 /** Deshace la cuantización del archivo para poder transformar la malla y usar sus coordenadas en los sombreadores. */
 function bake(m: THREE.Mesh): THREE.BufferGeometry {
@@ -53,9 +55,9 @@ function rigOf(g: GLTF, anim: GLTF, acts: GLTF, only: string[] | null): Rig {
 
 export async function loadModels(): Promise<Models> {
   const get = (n: string) => loader.loadAsync(`${import.meta.env.BASE_URL}modelos/${n}.glb`);
-  const [car, am, af, acts, player, ...people] = await Promise.all(['deportivo', 'anim_m', 'anim_f', 'acciones', 'protagonista', ...PEOPLE].map(get));
+  const [car, am, af, acts, player, om, of, ...people] = await Promise.all(['deportivo', 'anim_m', 'anim_f', 'acciones', 'protagonista', ...OFFICERS, ...PEOPLE].map(get));
   const parts = new Map<string, THREE.BufferGeometry>();
   car.scene.updateMatrixWorld(true);
   car.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) parts.set((m.material as THREE.Material).name, bake(m)); });
-  return { car: parts, player: rigOf(player, am, acts, null), people: people.map((g, i) => rigOf(g, i < WOMEN ? af : am, acts, STREET)) };
+  return { car: parts, player: rigOf(player, am, acts, null), people: people.map((g, i) => rigOf(g, i < WOMEN ? af : am, acts, STREET)), officers: [rigOf(om, am, acts, STREET), rigOf(of, af, acts, STREET)] };
 }

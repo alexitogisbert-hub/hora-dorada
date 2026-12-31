@@ -334,6 +334,27 @@ export function driverGeometry() {
 
 const ray = new THREE.Raycaster();
 /** Con `low`, la versión para lejos: misma silueta con una décima parte de triángulos. */
+/** Rotulación y puente de luces del patrullero, sobre la berlina del tráfico. */
+export function patrolKit() {
+  const s = sedan, L = new Loft(s, 30), flat = (g: THREE.BufferGeometry, uv: (x: number, y: number, z: number) => [number, number]) => { const p = g.attributes.position, u = g.attributes.uv; for (let i = 0; i < p.count; i++) u.setXY(i, ...uv(p.getX(i), p.getY(i), p.getZ(i))); return g; };
+  // costados: banda a altura constante, cortada por los pasos de rueda; el texto se lee desde los dos lados
+  const side = L.patch(-s.L + 0.05, s.L - 0.05, 0.9, 3.95, 0.004, 60, 8).map((g, i) => flat(g, (_x, y, z) => [(i ? z : -z) / 4.5 + 0.5, 0.5 + clamp((y - 0.4) / 0.54, 0, 1) * 0.5]));
+  const hood = L.patch(1.32, 1.98, 5.9, 8, 0.004, 8, 8).map((g) => flat(g, (x, _y, z) => [clamp(0.5 + x / 1.5, 0, 1), clamp((1.98 - z) / 0.66, 0, 1) * 0.24]));
+  const boot = L.patch(-2.24, -1.84, 5.9, 8, 0.004, 8, 8).map((g) => flat(g, (x, _y, z) => [clamp(0.5 - x / 1.5, 0, 1), 0.25 + clamp((z + 2.24) / 0.4, 0, 1) * 0.24]));
+  const c = document.createElement('canvas'); c.width = 2048; c.height = 512; const g = c.getContext('2d')!, blue = '#10337a';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = blue; g.fillRect(0, 70, 2048, 118); g.fillStyle = '#e9d21f'; g.fillRect(0, 196, 2048, 10);
+  // damero reflectante en los extremos de la banda
+  for (const x0 of [0, 1488]) for (let i = 0; i < 14; i++) for (let j = 0; j < 2; j++) if ((i + j) % 2) { g.fillStyle = '#eef1f3'; g.fillRect(x0 + i * 40, 70 + j * 59, 40, 59); }
+  g.fillStyle = blue; g.fillRect(660, 60, 728, 138); g.fillStyle = '#f4f6f7'; g.font = '800 142px Overpass'; g.fillText('POLICÍA', 1024, 138, 660);
+  g.fillStyle = blue; g.font = '800 100px Overpass'; for (const y of [336, 462]) g.fillText('POLICÍA', 1024, y, 1500);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+  const y = 1.505, z = -0.12, box = (w: number, h: number, d: number, x: number, yy: number, zz: number, hex: number, b: number) => paint(bevelBox(w, h, d, b, x, yy, zz), hex);
+  const bar = merged([box(1.06, 0.03, 0.2, 0, y - 0.035, z, 0x101113, 0.01), box(0.16, 0.075, 0.2, 0, y + 0.012, z, 0x17181a, 0.015), box(0.05, 0.06, 0.1, 0.42, y - 0.07, z, 0x101113, 0.008), box(0.05, 0.06, 0.1, -0.42, y - 0.07, z, 0x101113, 0.008)]);
+  const lens = (m: number) => bevelBox(0.45, 0.075, 0.21, 0.025, m * 0.31, y + 0.014, z);
+  return { livery: merged([...side, ...hood, ...boot]), bar, left: lens(1), right: lens(-1), map };
+}
+
 export function buildTrafficModels(low = false): TrafficModel[] {
   return TRAFFIC_SPECS.map((s, t) => {
     const L = new Loft(s, low ? 8 : 30, low), gh = L.greenhouse(), yb = s.bottom[1][1], last = s.shoulder.length - 1, sh = s.shoulder[0][1], yf = s.shoulder[last][1], wF = s.w[s.w.length - 1][1], wR = s.w[0][1], oF = curve(s.w)(s.L - 0.24) * 0.985, oR = curve(s.w)(-s.L + 0.12) * 0.985;

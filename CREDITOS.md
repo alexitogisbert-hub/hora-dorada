@@ -2,9 +2,9 @@
 
 ## Modelos (`public/modelos`)
 
-**Personas y animaciones** (`protagonista.glb`, `p01.glb` a `p11.glb`, `anim_m.glb`, `anim_f.glb`)
+**Personas y animaciones** (`protagonista.glb`, `p01.glb` a `p11.glb`, `agente_m.glb`, `agente_f.glb`, `anim_m.glb`, `anim_f.glb`)
 Microsoft Rocketbox Avatar Library, https://github.com/microsoft/Microsoft-Rocketbox
-Convertidas a glTF, con menos polígonos y texturas más pequeñas. Licencia MIT:
+Convertidas a glTF, con menos polígonos y texturas más pequeñas. A los agentes se les ha cambiado el color del uniforme y los rótulos, y se les han quitado las armas. Licencia MIT:
 
 > MIT License. Copyright (c) 2020 Microsoft.
 >

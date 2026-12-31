@@ -32,6 +32,7 @@ import { shopInfo } from './world/shopfronts';
 import { setAnisotropy } from './world/textures';
 import { Sky } from './world/sky';
 import { People, type Car } from './world/people';
+import { Police, type Suspect } from './world/police';
 import { Traffic, type Vehicle } from './world/traffic';
 import { Weather } from './world/weather';
 
@@ -54,7 +55,7 @@ export class Game {
   readonly combo = new Combo();
   readonly input: Input;
   readonly pipe: Pipeline;
-  plan!: CityPlan; grid!: ColliderGrid; walk!: WalkBody; traffic!: Traffic; missions!: Missions; sky!: Sky; rig!: CameraRig; weather!: Weather; people!: People;
+  plan!: CityPlan; grid!: ColliderGrid; walk!: WalkBody; traffic!: Traffic; missions!: Missions; sky!: Sky; rig!: CameraRig; weather!: Weather; people!: People; police!: Police;
   private city!: City; private hud!: Hud; private map!: Minimap; private markers!: Markers; private fx!: Effects;
   private model!: PlayerCarModel; private person!: PlayerModel;
   private ground!: (x: number, z: number) => number;
@@ -102,6 +103,7 @@ export class Game {
     this.people = new People(this.plan, this.grid, this.ground, models.people, this.scene);
     this.walk = new WalkBody(this.grid, this.ground, this.plan.limit);
     this.hero = new Hero(this.walk, this.person, this.grid, this.audio); this.setupHero();
+    this.police = new Police(this.plan, this.grid, this.ground, this.traffic, this.people, models.officers, this.scene); this.setupPolice();
     this.street = this.walk; this.indoor = new Indoor(this.pipe, models); this.applyLook(); this.hero.health = this.hero.max;
     this.scene.add(this.model.root, this.person.root, this.spotL, this.spotL.target, this.neonLight);
     this.person.root.visible = false;
@@ -222,7 +224,8 @@ export class Game {
   }
   private dark = (on: boolean) => { this.hud.fade(on); return new Promise<void>((r) => setTimeout(r, on ? 300 : 0)); };
   async enterDoor(d: ShopDoor) {
-    if (this.busy) return; this.busy = true; this.audio.door(); await this.dark(true);
+    if (this.busy) return; if (this.police.level && this.police.seen) { this.audio.fail(); this.hud.pop('La policía te está viendo', 'var(--red)'); return; }
+    this.busy = true; this.audio.door(); await this.dark(true);
     try {
       const i = await this.indoor.enter(d, this.save, this.sky.exposure); this.swap(i.walk, i.grid, this.indoor.scene, true);
       const home = this.indoor.home; this.hud.announce(home ? 'Tu casa' : shopInfo(d.shop).name, home ? 'Duerme, come y refórmala en la mesa de los planos' : SHOPS[d.shop].note, 'var(--ink)', 3.5);
@@ -334,6 +337,7 @@ export class Game {
     if (b.v) { b.v.still = 0; b.v.vx = b.v.vz = 0; }
     if (!b.pulled && b.t > 0.62) {
       b.pulled = true; this.audio.door(); b.v!.npc = false;
+      this.police.crime('robo', c.x, c.z);
       const s = Math.sin(c.heading), q = Math.cos(c.heading), nx = q * b.side, nz = -s * b.side, L = c.halfW + 0.45;
       this.people.eject(c.x - s * 0.95 + nx * L, c.z - q * 0.95 + nz * L, nx, nz, this.camera.position); this.people.scare(c.x, c.z, 12);
       b.v!.npc = true; // el tráfico repone el suyo al cambiar de dueño
@@ -343,10 +347,11 @@ export class Game {
   }
   private enter(v: Vehicle | null) {
     if (v) {
+      if (!v.taken && !v.npc) this.police.crime(v.cop ? 'patrullero' : 'hurto', v.x, v.z); v.siren = false;
       const c = this.other, m = this.traffic.spec(v.type), van = v.type % 4 === 3, suv = v.type % 4 === 2;
       Object.assign(c, { halfL: v.halfL, halfW: v.halfW, mass: v.mass, inertia: v.mass * 1.7, front: m.front, rear: m.rear, track: m.track, wheelRad: m.rad });
       c.eye = { z: v.halfL - (van ? 0.75 : 1.15), y: van ? 1.55 : suv ? 1.42 : 1.16, back: van ? 1.3 : suv ? 0.6 : 0.3, up: van ? 0.55 : suv ? 0.25 : 0.1 };
-      c.tuning = [{ topSpeed: 46, accel: 5, grip: 0.86 }, { topSpeed: 43, accel: 4.7, grip: 0.88 }, { topSpeed: 44, accel: 4.6, grip: 0.8 }, { topSpeed: 36, accel: 3.6, grip: 0.74 }][v.type % 4];
+      c.tuning = v.cop ? { topSpeed: 52, accel: 6.4, grip: 1 } : [{ topSpeed: 46, accel: 5, grip: 0.86 }, { topSpeed: 43, accel: 4.7, grip: 0.88 }, { topSpeed: 44, accel: 4.6, grip: 0.8 }, { topSpeed: 36, accel: 3.6, grip: 0.74 }][v.type % 4];
       c.place(v.x, v.z, v.heading); c.nitro = 0; this.traffic.take(v); this.ride = v; this.car = c;
     } else { this.car = this.own; this.ride = null; }
     this.inCar = true; this.person.root.visible = false; this.person.stop(0); this.rig.snapBehind(this.car.heading); this.rig.cut(); this.audio.door();
@@ -366,14 +371,37 @@ export class Game {
     hero.onDeath = () => { this.deadT = 0; this.board = null; };
     people.onPunch = (w) => hero.struck(w);
     people.onThud = (w, v) => { const d = Math.hypot(w.x - this.camera.position.x, w.z - this.camera.position.z); if (d < 25) audio.land(v * (1 - d / 30)); };
-    people.onHit = (_w, v) => {
+    hero.onBlow = (w, ko) => this.police.crime(w.cop ? 'agente' : ko ? 'tumbar' : 'pegar', w.x, w.z);
+    people.onHit = (w, v) => {
+      this.police.crime(w.cop ? 'arrollar' : 'atropello', w.x, w.z);
       const c = this.car, k = Math.max(0.8, 1 - 75 / c.mass); c.vx *= k; c.vz *= k;
       audio.thump(v); this.rig.kick(clamp(v / 26, 0.2, 0.8)); this.ranOver++;
       if (this.combo.active) this.combo.crash();
     };
   }
+  private setupPolice() {
+    const { police, hud, audio } = this;
+    police.onCall = (s) => hud.pop(s === 'llama' ? 'Un testigo está llamando a la policía' : 'La llamada se ha cortado', s === 'llama' ? 'var(--red)' : 'var(--ink)');
+    police.onLevel = (l) => { audio.start_(); hud.announce(['', 'Te busca la policía', 'Más patrullas tras de ti', 'Van a por ti con todo'][l], ['', 'Aléjate hasta que dejen de verte', 'Ahora los agentes también golpean', 'Los patrulleros te embestirán'][l], 'var(--red)', 3.2); };
+    police.onEscape = () => { audio.success(); hud.announce('Los has despistado', 'La policía ha dejado de buscarte', 'var(--ink)', 3); };
+    police.onArrest = () => void this.jailed();
+  }
+  private get suspect(): Suspect {
+    const c = this.car, w = this.walk, b = this.inCar ? c : w; sus.x = b.x; sus.y = b.y; sus.z = b.z; sus.vx = b.vx; sus.vz = b.vz; sus.speed = b.speed; sus.inCar = this.inCar; sus.down = this.hero.down; sus.dead = this.hero.dead; sus.car = c; return sus;
+  }
+  /** Detenido: multa, pierdes el coche robado y el encargo, y sales por la mañana delante de casa. */
+  private async jailed() {
+    if (this.busy) return; this.busy = true; const s = this.save, level = this.police.level, stolen = !!this.ride; this.board = null; this.exiting = false; this.audio.fail(); await this.dark(true); await new Promise((r) => setTimeout(r, 600));
+    const fine = Math.min(s.money, Math.round((s.money * 0.15 + 150 * level) / 10) * 10); s.money -= fine; if (fine) this.hud.gain(-fine);
+    if (this.ride) { this.ride.x = 1e5; this.traffic.leave(this.ride); this.ride = null; this.car = this.own; }
+    this.police.stash(); this.missions.dropJob(); this.path = null; this.combo.reset();
+    // el deportivo espera en la calle de casa
+    const h = this.plan.home; this.own.place(h.x + h.nx * 9, h.z + h.nz * 9, h.h); this.recover();
+    this.inCar = false; this.person.root.visible = true; this.hero.revive(Math.max(this.hero.health, this.hero.max * 0.5)); this.goHome(); this.sky.hour = 8;
+    this.hud.announce('Detenido', `${fine ? `Multa: ${formatMoney(fine)}. ` : ''}${stolen ? 'Te han quitado el coche robado. ' : ''}Quedas libre a las ocho`, 'var(--red)', 5); writeSave(s); this.busy = false; await this.dark(false);
+  }
   private async wake() {
-    this.busy = true; await this.dark(true); this.outside();
+    this.busy = true; await this.dark(true); this.outside(); this.police.stash();
     const s = this.save, bill = Math.min(500, Math.round(s.money * 0.1)); s.money -= bill; if (bill) this.hud.gain(-bill);
     this.hero.revive(this.hero.max); this.goHome();
     this.hud.announce('Has perdido el conocimiento', bill ? `Te han atendido y llevado a casa. Factura: ${formatMoney(bill)}` : 'Te han atendido y llevado a casa', 'var(--ink)', 5); writeSave(s); this.busy = false; await this.dark(false);
@@ -449,10 +477,10 @@ export class Game {
       if (hero.dead && (this.deadT += dt) > 3.4) { void this.wake(); return; }
     }
 
-    this.acc = Math.min(this.acc + dt, 0.1);
+    this.acc = Math.min(this.acc + dt, 0.1); const sus = this.suspect;
     if (inside) { // dentro solo se mueve el personaje; los encargos siguen contando
       while (this.acc >= STEP) { this.acc -= STEP; if (!hero.model.doll) { this.walk.step(STEP, wx, wz, jump); jump = false; if (this.walk.landed > 0) hero.touchdown(this.walk.landed); } }
-      const d = this.indoor.door!; this.missions.update(dt, { x: d.x, y: 0, z: d.z, inCar: false, kmh: 0 }); this.combo.update(dt); this.rig.foot(dt, this.walk, this.person, i); return;
+      const d = this.indoor.door!; this.missions.update(dt, { x: d.x, y: 0, z: d.z, inCar: false, kmh: 0 }); this.police.inside(dt); this.combo.update(dt); this.rig.foot(dt, this.walk, this.person, i); return;
     }
     while (this.acc >= STEP) {
       this.acc -= STEP;
@@ -461,7 +489,8 @@ export class Game {
         collideStatic(c, this.grid, this.onHit);
         this.keepInside();
       }
-      this.traffic.collide(c, this.onHit);
+      this.traffic.collide(c, this.onStreetHit);
+      this.police.step(STEP, sus, this.ride ? o : null, this.onHit);
       if (this.ride) { // el deportivo sigue aparcado donde se dejó
         if (o.speed > 0.02 || Math.abs(o.w) > 0.01) { o.step(STEP, IDLE_INPUT, this.ground); collideStatic(o, this.grid); }
         this.traffic.collide(o, noop); collideBodies(c, o, this.onHit);
@@ -477,7 +506,8 @@ export class Game {
     const fl = Math.hypot(tmpV.x, tmpV.z) || 1;
     this.syncRide();
     this.strays.length = 0; this.people.strays(this.strays); if (!this.inCar) this.strays.push(this.walk);
-    this.traffic.update(dt, c, this.strays, this.ride ? o : null, { x: who.x, z: who.z, fx: tmpV.x / fl, fz: tmpV.z / fl });
+    const view = { x: who.x, z: who.z, fx: tmpV.x / fl, fz: tmpV.z / fl };
+    this.traffic.update(dt, c, this.strays, this.ride ? o : null, view); this.police.update(dt, this.suspect, view); if (this.busy) return;
 
     if (this.inCar) this.scoreDriving(dt);
     this.combo.update(dt);
@@ -508,6 +538,8 @@ export class Game {
       this.scrapeT = 0.09; this.audio.scrape(h.impact); this.fx.burst(h.px, c.y + 0.4, h.pz, h.nx, h.nz, h.impact * 0.5);
     }
   };
+
+  private onStreetHit = (h: Hit, v: Vehicle) => { this.onHit(h); if (v.cop && this.inCar && h.impact > 2.6 && this.car.speed > v.speed) this.police.bumped(v); };
 
   private scoreDriving(dt: number) {
     const c = this.car, k = c.kmh;
@@ -604,6 +636,7 @@ export class Game {
 
     if (c.gear !== this.shiftGear) { if (playing && this.inCar && c.gear > 1 && c.gear > this.shiftGear) this.audio.shift(); this.shiftGear = c.gear; }
     this.audio.frame({ rpm: this.inCar ? c.rpm : 900, throttle: this.inCar && playing ? c.throttle : 0, speed: c.speed, slip: this.inCar && playing ? Math.max(c.slip, c.wheelspin * 0.6) : 0, nitro: c.nitroOn && playing, inCar: this.inCar, distance: this.inCar ? 0 : 99, rain: wx.rain, wet: wx.wet });
+    const q = this.camera.position; this.audio.siren(this.police.signal(q.x, q.z, this.inCar ? c.vx : 0, this.inCar ? c.vz : 0));
 
     if (playing || this.state === 'garage') this.updateHud(dt, who);
   }
@@ -614,7 +647,7 @@ export class Game {
     this.focus.set(d.x, 0, d.z); this.sky.update(playing ? dt : dt * 0.15, this.focus, this.camera); U.uNight.value = 0; U.uWet.value = 0; U.uRain.value = 0;
     if (this.person.animate(playing ? dt : 0, this.walk, !(this.rig.footView === 1 && playing && !this.hero.down), this.rig.yaw, this.rig.pitch) && playing) this.audio.step(this.walk.speed > 4, false);
     this.indoor.update(dt); P.follow(this.person.root, MAN_BOX[0], MAN_BOX[1]); P.shutter = 0.3; P.haze = 0; P.spot = 0; P.bloomK.strength = 0.16; P.bloomK.threshold = 1.5; P.grade(INDOOR); P.flash = 0;
-    this.audio.frame({ rpm: 900, throttle: 0, speed: 0, slip: 0, nitro: false, inCar: false, distance: 99, rain: this.weather.rain * 0.3, wet: 0 });
+    this.audio.frame({ rpm: 900, throttle: 0, speed: 0, slip: 0, nitro: false, inCar: false, distance: 99, rain: this.weather.rain * 0.3, wet: 0 }); this.audio.siren(null);
     if (playing) this.updateHud(dt, d);
   }
 
@@ -626,21 +659,23 @@ export class Game {
     if (this.state === 'garage') prompt = null;
     else if (spot) prompt = `<b>F</b> ${spot.label}`;
     else if (door) prompt = door.shop < 0 ? '<b>F</b> para entrar en casa' : SHOPS[door.shop] ? `<b>F</b> para entrar en ${shopInfo(door.shop).name}` : 'Este local está cerrado';
-    else if (!this.inCar && this.hero.able && !this.board && !this.indoor.now && (near = this.nearCar())) prompt = near === 'own' ? '<b>F</b> para subir' : near.npc ? '<b>F</b> para quitarle el coche' : '<b>F</b> para llevarte el coche';
+    else if (!this.inCar && this.hero.able && !this.board && !this.indoor.now && (near = this.nearCar())) prompt = near === 'own' ? '<b>F</b> para subir' : near.cop ? '<b>F</b> para llevarte el patrullero' : near.npc ? '<b>F</b> para quitarle el coche' : '<b>F</b> para llevarte el coche';
     else if (this.exiting) prompt = 'Frenando para bajar';
     else if (this.atWorkshop) prompt = '<b>G</b> para entrar al taller (25 % de descuento)';
     else if (job?.onFoot && !this.inCar) prompt = 'Vuelve al coche para hacer la entrega';
     else if (zone && zone.score > 0) prompt = `${zone.name}: <b>${Math.round(zone.score).toLocaleString('es-ES')}</b> puntos`;
+    if (this.police.arrest > 0.12) prompt = this.inCar ? 'Te están deteniendo. <b>Acelera</b>' : 'Te están deteniendo. <b>Corre</b>';
     this.hud.update(dt, {
+      wanted: this.police.level, hiding: this.police.level > 0 && !this.police.seen && this.police.hidden > 1,
       inCar: this.inCar, kmh: c.kmh, gear: c.gear === 0 ? 'R' : c.speed < 0.4 && c.throttle < 0.1 ? 'N' : String(c.gear), rpm: c.rpm, nitro: c.nitro, nitroOn: c.nitroOn, hasNitro: !this.ride, health: this.hero.health / this.hero.max,
       money: this.save.money, clock: this.sky.clock, cases: this.missions.cases, combo: this.combo, firstPerson: !this.inCar && this.rig.footView === 1,
       job: job ? { title: job.target.name, sub: `${Math.round(Math.hypot(job.target.x - who.x, job.target.z - who.z))} m, ${formatMoney(job.pay)}`, time: Math.max(0, job.time) } : null, prompt,
     });
-    this.map.draw({ x: who.x, z: who.z, heading: this.inCar ? c.heading : this.rig.yaw, speed: this.inCar ? c.speed : 0, car: this.inCar && !this.ride ? null : this.own, inCar: this.inCar, missions: this.missions, home: this.plan.home, shops: this.inCar ? none : this.plan.doors, route: job ? this.path : null });
+    this.map.draw({ x: who.x, z: who.z, heading: this.inCar ? c.heading : this.rig.yaw, speed: this.inCar ? c.speed : 0, car: this.inCar && !this.ride ? null : this.own, inCar: this.inCar, missions: this.missions, home: this.plan.home, shops: this.inCar ? none : this.plan.doors, route: job ? this.path : null, police: this.indoor.now ? none : this.police.blips });
   }
 }
 const tmpV = new THREE.Vector3();
 /** Cajas (centro, semiejes) de lo que sigue la cámara, para el desenfoque de movimiento. */
 const CAR_BOX = [new THREE.Vector3(0, 0.68, 0), new THREE.Vector3(1.15, 0.72, 2.5)], MAN_BOX = [new THREE.Vector3(0, 0.95, 0), new THREE.Vector3(0.55, 1.05, 0.55)], RIDE_BOX = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(1.2, 1.1, 2.7)];
-const wish = { x: 0, z: 0 }, me = { x: 0, y: 0, z: 0, heading: 0, down: false }, noop = () => {}, none: never[] = [];
+const sus = {} as Suspect, wish = { x: 0, z: 0 }, me = { x: 0, y: 0, z: 0, heading: 0, down: false }, noop = () => {}, none: never[] = [];
 const INDOOR = { white: [1, 1, 1], lift: [0.002, 0.001, 0], gamma: [1, 1, 1], gain: [1, 1, 1], shadow: [1, 0.99, 0.98], high: [1.01, 1, 0.98], sat: 1.06, con: 0.2 } as Grade;

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { obbContact, type ColliderGrid, type Contact, type Obb } from '../core/collision';
 import { clamp, damp, makeRng, wrapAngle } from '../core/util';
 import { collideBodies, collideStatic, type Body, type Hit } from '../entities/carPhysics';
-import { buildTrafficModels, driverGeometry, plateAtlas, SPORT_WHEEL, type TrafficModel } from '../entities/carModel';
+import { buildTrafficModels, driverGeometry, patrolKit, plateAtlas, SPORT_WHEEL, type TrafficModel } from '../entities/carModel';
 import { U, patch } from '../render/materials';
 import { laneOffset, type CityPlan, type Road } from './plan';
 
@@ -15,7 +15,8 @@ export interface Vehicle extends Body {
   type: number;
   plate: number;
   color: THREE.Color;
-  mode: 'parked' | 'drive' | 'loose' | 'player';
+  /** 'cop' es un patrullero que conduce `Police` con física propia. */
+  mode: 'parked' | 'drive' | 'loose' | 'player' | 'cop';
   npc: boolean;
   y: number;
   speed: number;
@@ -33,6 +34,8 @@ export interface Vehicle extends Body {
   /** Inclinación de la carrocería y dirección cuando lo lleva el jugador. */
   lean?: { pitch: number; roll: number; steer: number };
   taken?: number;
+  /** Coche de policía y si lleva las luces puestas. */
+  cop?: boolean; siren?: boolean;
 }
 
 export const CYCLE = 24;
@@ -45,6 +48,8 @@ export function signal(time: number, i: number, j: number, axis: Axis): 0 | 1 | 
 const COLORS = [0xe8e8e4, 0xc3c7ca, 0x8d9398, 0x3a3d42, 0x131417, 0x0f1012, 0x1f3658, 0x2f5a86, 0x6e1518, 0x8f8672, 0x2d4038, 0xb8a27a, 0xf2f2ee, 0x55201a];
 const NPCS = 38;
 const FAR = 235;
+/** Patrulleros que se dibujan como mucho, contando los robados. */
+const COPS = 12;
 const MAX = 190;
 /** Coches con ruedas detalladas a la vez y distancia a la que se cambian por las sencillas. */
 const NEAR_CARS = 40, NEAR = 38, LOD = 45;
@@ -57,6 +62,7 @@ export class Traffic {
   private rng = makeRng(4242);
   private models: TrafficModel[];
   private meshes: Record<'paint' | 'trim' | 'glass' | 'head' | 'tail' | 'wheels' | 'plates', THREE.InstancedMesh>[] = [];
+  private kit: Record<'livery' | 'bar' | 'left' | 'right', THREE.InstancedMesh>;
   private wheel: THREE.InstancedMesh; private driver: THREE.InstancedMesh;
   private pools: THREE.InstancedMesh;
   private sig = '';
@@ -82,6 +88,9 @@ export class Traffic {
       this.meshes.push(set);
     }
     this.wheel = mk(wheel, patch(new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x85888c, side: THREE.DoubleSide }), 'trim'), true, NEAR_CARS * 4); this.driver = mk(driverGeometry(), patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 })), false, NPCS);
+    const K = patrolKit(), lamp = () => patch(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    this.kit = { livery: mk(K.livery, patch(new THREE.MeshStandardMaterial({ map: K.map, side: THREE.DoubleSide, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 0.38, metalness: 0.1 })), false, COPS), bar: mk(K.bar, trim, false, COPS), left: mk(K.left, lamp(), false, COPS), right: mk(K.right, lamp(), false, COPS) };
+    for (const q of [this.kit.left, this.kit.right]) q.setColorAt(0, new THREE.Color(1, 1, 1));
     // charco de luz delante de cada coche en marcha
     const pm = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uNight: U.uNight }, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
@@ -108,6 +117,15 @@ export class Traffic {
       lane: { axis: 'x', road: 0, dir: 1, lane: 0, next: 0 }, plan: 'straight', turn: null, braking: false, wait: 0, still: 0, near: false, cool: 0,
     };
   }
+
+  /** Patrullero nuevo, guardado fuera del mapa hasta que haga falta. */
+  addCop(): Vehicle {
+    const v = this.make(1e5, 0, 0, true), m = this.models[0];
+    Object.assign(v, { type: 0, halfL: m.halfL, halfW: m.halfW, mass: 1450, inertia: 1450 * 1.75, mode: 'cop', cop: true, cruise: 10.5 }); v.color.set(0xdde0e2); this.cars.push(v);
+    return v;
+  }
+  /** Lo coloca circulando fuera de la vista. */
+  dispatch(v: Vehicle, view: { x: number; z: number; fx: number; fz: number }) { for (let k = 0; k < 30; k++) if (this.spawn(v, view)) return true; return false; }
 
   // eje de circulación -> carreteras transversales (donde están los cruces)
   private along(a: Axis): Road[] { return a === 'x' ? this.plan.roadsZ : this.plan.roadsX; }
@@ -158,8 +176,8 @@ export class Traffic {
       v.cool = Math.max(0, v.cool - dt);
       if (v.mode === 'drive') this.drive(v, dt, player, people, own);
       else if (v.mode === 'loose') this.slide(v, dt);
-      else if (v.npc && v.mode !== 'player') v.still += dt;
-      if (v.npc) {
+      else if (v.npc && v.mode === 'parked') v.still += dt;
+      if (v.npc && v.mode !== 'cop') {
         const d = Math.hypot(v.x - view.x, v.z - view.z);
         const lost = d > FAR || (d > 90 && (v.wait > 16 || (v.mode !== 'drive' && v.still > 10)) && ((v.x - view.x) * view.fx + (v.z - view.z) * view.fz) / d < 0.3);
         if (lost) this.spawn(v, view);
@@ -185,6 +203,9 @@ export class Traffic {
     for (const p of people) look(p, 0.6, true);
     for (const o of this.cars) if (o !== v && o.mode !== 'player' && (o.mode !== 'parked' || o.npc || o.taken)) look(o, o.halfL, false);
     if (gap < range) target = Math.min(target, Math.max(0, (gap - 2.2) * 0.85));
+    // con una sirena detrás, se arrima a la derecha y afloja
+    let aside = 0;
+    if (!v.turn) for (const o of this.cars) if (o.siren && o !== v) { const dx = o.x - v.x, dz = o.z - v.z, f = dx * s + dz * c; if (f < 4 && f > -48 && Math.abs(dx * c - dz * s) < 7) { aside = 0.75; target = Math.min(target, 4); } }
 
     if (v.turn) {
       target = Math.min(target, 6.5);
@@ -221,7 +242,7 @@ export class Traffic {
     v.wait = v.speed < 0.4 ? v.wait + dt : 0;
     if (blockedByPlayer && v.speed < 0.5 && v.wait > 2.5 && v.wait % 5 < dt) this.onHorn?.(Math.hypot(v.x - player.x, v.z - player.z));
 
-    const np = p + l.dir * v.speed * dt, q = this.lateral(l), cur = l.axis === 'x' ? v.z : v.x, lat = damp(cur, q, 1.6, dt);
+    const np = p + l.dir * v.speed * dt, q = this.lateral(l) + aside * (l.axis === 'x' ? l.dir : -l.dir), cur = l.axis === 'x' ? v.z : v.x, lat = damp(cur, q, 1.6, dt);
     if (l.axis === 'x') { v.x = np; v.z = lat; } else { v.z = np; v.x = lat; }
     v.heading = l.axis === 'x' ? (l.dir * Math.PI) / 2 : l.dir > 0 ? 0 : Math.PI;
     if (Math.abs(q - cur) > 0.02) v.heading += clamp(((q - cur) * (l.axis === 'x' ? -l.dir : l.dir)) * 0.12, -0.2, 0.2) * Math.min(1, v.speed / 5);
@@ -255,7 +276,7 @@ export class Traffic {
     collideStatic(v, this.grid);
     v.y = damp(v.y, this.ground(v.x, v.z), 14, dt);
     v.speed = Math.hypot(v.vx, v.vz); v.braking = true;
-    if (v.speed > 1) for (const o of this.cars) if (o !== v && o.mode !== 'player' && Math.abs(o.x - v.x) < 6 && Math.abs(o.z - v.z) < 6 && collideBodies(v, o) > 0.5) { o.mode = 'loose'; o.still = 0; }
+    if (v.speed > 1) for (const o of this.cars) if (o !== v && o.mode !== 'player' && o.mode !== 'cop' && Math.abs(o.x - v.x) < 6 && Math.abs(o.z - v.z) < 6 && collideBodies(v, o) > 0.5) { o.mode = 'loose'; o.still = 0; }
     if (v.speed < 0.15 && Math.abs(v.w) < 0.05) {
       v.vx = v.vz = v.w = 0; v.still += dt;
       if (v.still > 1.5) {
@@ -270,7 +291,7 @@ export class Traffic {
   /** Choque del coche del jugador contra cualquier vehículo cercano. */
   collide(p: Body, onHit: (h: Hit, v: Vehicle) => void) {
     for (const v of this.cars) {
-      if (v.mode === 'player' || Math.abs(v.x - p.x) > 6 || Math.abs(v.z - p.z) > 6) continue;
+      if (v.mode === 'player' || v.mode === 'cop' || Math.abs(v.x - p.x) > 6 || Math.abs(v.z - p.z) > 6) continue;
       const imp = collideBodies(p, v, (h) => onHit(h, v));
       if (imp > 0) { v.near = false; v.cool = 3; }
       if (imp > 0.6 && v.mode !== 'loose') { v.mode = 'loose'; v.still = 0; }
@@ -311,7 +332,7 @@ export class Traffic {
   nearest(x: number, z: number, max: number): Vehicle | null {
     let best: Vehicle | null = null, bd = max;
     for (const v of this.cars) {
-      const dx = x - v.x, dz = z - v.z; if (dx * dx + dz * dz > 30 || Math.hypot(v.vx, v.vz) > 4.5) continue;
+      const dx = x - v.x, dz = z - v.z; if (dx * dx + dz * dz > 30 || Math.hypot(v.vx, v.vz) > 4.5 || (v.cop && v.npc)) continue;
       const s = Math.sin(v.heading), c = Math.cos(v.heading), d = Math.hypot(Math.max(0, Math.abs(dx * s + dz * c) - v.halfL), Math.max(0, Math.abs(dx * c - dz * s) - v.halfW));
       if (d < bd) { bd = d; best = v; }
     }
@@ -335,7 +356,7 @@ export class Traffic {
   sync(cam: THREE.Camera, night: number) {
     cam.getWorldDirection(dirV);
     const n = this.meshes.map(() => 0), hd = 0.35 + night * 6.5;
-    let pools = 0, wheels = 0, drivers = 0; const far = this.meshes.map(() => 0);
+    let pools = 0, wheels = 0, drivers = 0, cops = 0; const far = this.meshes.map(() => 0);
     const fl = Math.hypot(dirV.x, dirV.z) || 1, fx = dirV.x / fl, fz = dirV.z / fl;
     for (const v of this.cars) {
       const dx = v.x - cam.position.x, dz = v.z - cam.position.z, d2 = dx * dx + dz * dz;
@@ -358,6 +379,12 @@ export class Traffic {
       const on = v.npc || v.mode === 'player';
       if (on && d2 < 60 * 60 && drivers < NPCS) this.driver.setMatrixAt(drivers++, W.makeTranslation(T.driver).premultiply(M));
       m.paint.setColorAt(k, v.color);
+      if (v.cop && cops < COPS) {
+        const K = this.kit, t = this.time + v.plate * 0.37, beat = (t * 2.1) % 1, blink = (t * 11) % 1 < 0.62, dim = 0.09;
+        for (const q of Object.values(K)) q.setMatrixAt(cops, M);
+        for (const [q, side] of [[K.left, beat < 0.5], [K.right, beat >= 0.5]] as const) { const b = v.siren && side && blink ? 9 : dim; q.setColorAt(cops, col.setRGB(b * 0.06, b * 0.22, b)); }
+        cops++;
+      }
       const h = on ? hd : 0.3 * (1 - night * 0.8); m.head.setColorAt(k, col.setRGB(h, h * 0.95, h * 0.86));
       const t = on && v.braking ? 4.5 : on ? 0.22 + night * 1.3 : 0.16 * (1 - night * 0.6); m.tail.setColorAt(k, col.setRGB(t, t * 0.045, t * 0.03));
       if (on && v.mode !== 'parked' && pools < NPCS && night > 0.05 && d2 < 150 * 150) this.pools.setMatrixAt(pools++, M);
@@ -367,6 +394,7 @@ export class Traffic {
       for (const q of [m.paint, m.trim, m.glass, m.head, m.tail, m.plates]) { q.count = n[i]; q.visible = n[i] > 0; q.instanceMatrix.needsUpdate = true; if (q.instanceColor) q.instanceColor.needsUpdate = true; }
     });
     for (const [q, c] of [[this.wheel, wheels], [this.driver, drivers]] as const) { q.count = c; q.visible = c > 0; q.instanceMatrix.needsUpdate = true; }
+    for (const q of Object.values(this.kit)) { q.count = cops; q.visible = cops > 0; q.instanceMatrix.needsUpdate = true; if (q.instanceColor) q.instanceColor.needsUpdate = true; }
     this.pools.count = pools; this.pools.visible = pools > 0; this.pools.instanceMatrix.needsUpdate = true;
   }
 }

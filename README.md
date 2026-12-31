@@ -12,6 +12,7 @@ npm run dev
 - Conducir el deportivo o llevarse cualquier otro coche, con o sin conductor.
 - Encargos contrarreloj, radares, derrapes y veinte maletines.
 - Ir a pie: correr, saltar, subir por las escaleras de incendios y pelear. Caer desde más de 3 metros hace daño.
+- Esquivar a la policía. Pegar, atropellar o robar delante de alguien trae patrullas, de una a tres estrellas. Se van si dejan de verte un rato; si te detienen, pagas una multa y pierdes el coche robado.
 - Entrar en las tiendas: comida y farmacia curan, y en otras hay ropa, zapatillas y cosas para casa.
 - Reformar la casa. El dormitorio sube la salud máxima, la cocina cura y el salón mejora la recuperación.
 

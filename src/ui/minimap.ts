@@ -32,7 +32,7 @@ export class Minimap {
     R(p.garage.building, '#1f4a66');
   }
 
-  draw(s: { x: number; z: number; heading: number; speed: number; car: { x: number; z: number } | null; inCar: boolean; home: { x: number; z: number }; shops: ShopDoor[]; missions: Missions; route: P2[] | null }) {
+  draw(s: { x: number; z: number; heading: number; speed: number; car: { x: number; z: number } | null; inCar: boolean; home: { x: number; z: number }; shops: ShopDoor[]; missions: Missions; route: P2[] | null; police: { x: number; z: number }[] }) {
     const c = this.ctx, W = this.el.width, r = W / 2, m = s.missions;
     const target = s.inCar ? 1.55 - Math.min(0.6, s.speed / 90) : 2.7;
     this.zoom += (target - this.zoom) * 0.08;
@@ -68,6 +68,7 @@ export class Minimap {
     for (const d of s.shops) if (SHOPS[d.shop] && Math.abs(d.x - s.x) + Math.abs(d.z - s.z) < 110) { const l = SHOPS[d.shop].layout; icon(d.x, d.z, l === 'farmacia' ? '#4fd08a' : l === 'bar' || l === 'comida' ? '#f0c08a' : '#d9d6cd', l === 'farmacia' ? 9 : 6, false, l === 'farmacia' ? '+' : ''); }
     icon(s.home.x, s.home.z, '#b9e08a', 13, true, 'casa');
     if (s.car) icon(s.car.x, s.car.z, '#ffffff', 13, true, 'C');
+    for (const q of s.police) icon(q.x, q.z, performance.now() % 700 < 350 ? '#3f74ff' : '#ff4a3d', 10, true, '');
     const [px, py] = T(s.x, s.z);
     c.translate(px, py); c.beginPath(); c.moveTo(0, -17); c.lineTo(12, 13); c.lineTo(0, 6); c.lineTo(-12, 13); c.closePath();
     c.fillStyle = s.inCar ? '#ff4a3d' : '#35e0c0'; c.fill(); c.lineWidth = 3.5; c.strokeStyle = '#fff'; c.stroke();

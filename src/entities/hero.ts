@@ -22,6 +22,8 @@ export class Hero {
   onDeath: (() => void) | null = null;
   onHurt: ((n: number) => void) | null = null;
   onKick: ((v: number) => void) | null = null;
+  /** Ha pegado a alguien; `ko` si lo ha tumbado. */
+  onBlow: ((w: Walker, ko: boolean) => void) | null = null;
   private quiet = 0; private jumpT = -1; private riseT = 0; private lieT = 0;
   private blow = -1; private blowT = 0; private queued = false; private lunge = 0; private chainT = 0;
 
@@ -66,7 +68,7 @@ export class Hero {
   private lastBlow = 0;
   private connect(power: number, people: People | null) {
     const b = this.walk, t = people?.target(b.x, b.z, b.heading, 1.4, 0.9); if (!t) return;
-    const ko = people!.punch(t, b, power); this.audio.punch(ko ? 1.3 : 0.9); this.onKick?.(ko ? 0.35 : 0.2);
+    const ko = people!.punch(t, b, power); this.audio.punch(ko ? 1.3 : 0.9); this.onKick?.(ko ? 0.35 : 0.2); this.onBlow?.(t, ko);
   }
   /** Le alcanza un puño. */
   struck(from: Walker) {

@@ -33,6 +33,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .gain { position: absolute; right: 0; top: 0; transform: translateX(0) translateY(-2px); padding-right: 0; height: 0; font: 600 16px/1 Overpass; opacity: 0; }
 .gain.on { position: static; height: auto; opacity: 1; margin: 2px 0 4px; }
 .sub { font-size: 15px; }
+.stars { display: none; justify-content: flex-end; gap: 4px; margin: 3px 0 4px; }
+.stars.on { display: flex; }
+.stars svg { width: 24px; height: 24px; fill: rgba(0, 0, 0, .5); stroke: var(--ink); stroke-width: 1.1; }
+.stars .lit { fill: var(--ink); }
+.stars.hiding .lit { animation: hiding 1s steps(1) infinite; }
+@keyframes hiding { 50% { fill: rgba(0, 0, 0, .5); } }
 .combo { position: absolute; left: 50%; top: 96px; transform: translateX(-50%); text-align: center; opacity: 0; }
 .combo.on { opacity: 1; }
 .combo .l { font-size: 15px; } .combo .m { font: 800 44px/1 Overpass; } .combo .p { font-size: 16px; }

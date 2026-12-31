@@ -104,6 +104,8 @@ export class Missions {
     this.job = null; this.grace = 1.5;
     for (const q of this.points) { if (q.kind === 'drop') q.active = false; if (q.kind === 'delivery' || q.kind === 'package') { q.active = true; this.reroll(q); } }
   }
+  /** Pierde el encargo sin aviso (al ser detenido). */
+  dropJob() { if (this.job) this.endJob(); }
   cancelJob() { if (this.job) { const j = this.job; this.endJob(); this.ev.jobFail(j); } }
 
   update(dt: number, who: { x: number; y: number; z: number; inCar: boolean; kmh: number }) {
