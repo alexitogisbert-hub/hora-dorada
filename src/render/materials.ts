@@ -9,6 +9,7 @@
  *  - tope de luz difusa, para que en el bloom solo entren emisores y brillos especulares.
  */
 import * as THREE from 'three';
+import { person, type PersonKind } from './person';
 
 export const U = {
   uSunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -65,7 +66,7 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogCol, fogFactor);
 #endif`;
 
-export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'paint' | 'trim' | 'plate' | 'ropa' | 'piel';
+export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'paint' | 'trim' | 'plate' | PersonKind;
 
 const PARS = /* glsl */ `
 uniform sampler2D uLightMap; uniform vec4 uLmRect; uniform float uNight; uniform float uLit; uniform float uTime;
@@ -273,14 +274,9 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
           diffuseColor.rgb = mix(dc, uJacket.rgb * (0.25 + lum * 11.0), top * uJacket.a);
           diffuseColor.rgb = mix(diffuseColor.rgb, uTrousers.rgb * (0.2 + lum * 4.0), pants * smoothstep(0.75, 0.6, lum) * uTrousers.a);
         }`);
-      f = f.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= 1.3;');
-    } else if (kind === 'piel') {
-      // la piel deja pasar algo de luz: las sombras son cálidas y no negras, y el perfil recoge brillo
-      f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (h12(floor(vMapUv * 1400.0)) - 0.5) * 0.16, 0.05, 1.0) * (1.0 - 0.3 * uWet);');
-      f = f.replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
-        { float rim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.5);
-          reflectedLight.indirectDiffuse *= vec3(1.7, 1.58, 1.5) * (1.0 + 0.5 * rim); }`);
-    } else if (kind !== 'foliage') {
+      [f, v] = person(kind, f, v);
+    } else if (kind === 'piel' || kind === 'tela' || kind === 'pelo') [f, v] = person(kind, f, v);
+    else if (kind !== 'foliage') {
       // el agua oscurece y abrillanta todo lo demás
       f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, roughnessFactor * 0.5, uWet * 0.75); diffuseColor.rgb *= 1.0 - 0.22 * uWet;');
     }

@@ -115,7 +115,7 @@ export class PlayerModel extends Figure {
   /** Empieza el gesto del salto. Devuelve los segundos que tarda en despegar. */
   jump(speed: number): number {
     if (speed < 1.6) { this.play('saltar', { from: 0.26, speed: 2, manual: true, in: 0.1 }); return 0.16; }
-    this.play('brincar', { from: 0, manual: true, in: 0.08 }); return 0.02;
+    this.play('brincar', { from: 0, speed: 1.4, manual: true, in: 0.1 }); return 0.045;
   }
 
   /** Avanza la animación. Devuelve true en el instante en que un pie toca el suelo. */
@@ -123,14 +123,14 @@ export class PlayerModel extends Figure {
     const s = this.shot, leap = s && (s.name === 'saltar' || s.name === 'brincar') ? s : null, v = b.speed;
     // --- en el aire
     if (b.grounded) {
-      if (this.airT > 0 && leap && leap.t > (leap.name === 'saltar' ? 0.5 : 0.05)) { // recepción
-        const run = v > 1; leap.manual = false; leap.t = Math.max(leap.t, leap.name === 'saltar' ? 1.16 : 0.72); leap.speed = leap.name === 'saltar' ? (run ? 1.6 : 1.2) : 1; leap.out = run ? 0.3 : 0.2; leap.to = Math.min(leap.to, leap.t + (run ? 0.2 : 0.45));
+      if (this.airT > 0 && leap && leap.t > (leap.name === 'saltar' ? 0.5 : 0.08)) { // recepción
+        const run = v > 1; leap.manual = false; leap.t = Math.max(leap.t, leap.name === 'saltar' ? 1.16 : 0.535); leap.speed = leap.name === 'saltar' ? (run ? 1.6 : 1.2) : 1.25; leap.out = run ? 0.28 : 0.2; leap.to = Math.min(leap.to, leap.t + (run ? 0.24 : 0.45));
       } else if (leap?.manual) { leap.t += dt * leap.speed; if (leap.t > (leap.name === 'saltar' ? 0.75 : 0.3)) this.stop(0.2); }
       if (this.airT > 0.12) this.absorb(this.fallV);
       this.airT = 0;
     } else {
       this.airT += dt; this.fallV = Math.max(0, -b.vy); const k = this.airT / AIR;
-      if (leap) { const [a, z] = leap.name === 'saltar' ? [0.58, 1.15] : [0.04, 0.72]; leap.t = a + (z - a) * Math.min(1, k); if (k > 1.3) this.stop(0.35); }
+      if (leap) { const [a, z] = leap.name === 'saltar' ? [0.58, 1.15] : [0.067, 0.53]; leap.t = a + (z - a) * Math.min(1, k) ** 1.15; if (k > 1.3) this.stop(0.35); }
     }
     this.still = v < 0.2 && b.grounded ? this.still + dt : 0; this.guard = Math.max(0, this.guard - dt); this.stagger = Math.max(0, this.stagger - dt);
 

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import type { Box, ColliderGrid } from '../core/collision';
-import type { Rig } from '../core/models';
+import { dress, type Rig } from '../core/models';
 import { clamp, damp, makeRng, wrapAngle } from '../core/util';
 import { Figure } from '../entities/figure';
 import { type Intent, Motion } from '../entities/motion';
@@ -33,8 +33,8 @@ export class Walker {
   readonly motion: Motion;
   private it: Intent = { x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0, gx: 0, gz: 0, yaw: 0, goal: 0, half: 0.18 };
   private turnV = 0; private lastX = 0; private lastZ = 0; private look = { yaw: 0, pitch: 0, lean: 0 }; private bumped = 0; private curious: boolean;
-  constructor(rig: Rig, seed: number, readonly cop = false) {
-    const o = clone(rig.scene); o.scale.setScalar(0.01 * (0.97 + (seed % 7) * 0.01));
+  constructor(rig: Rig, seed: number, readonly cop = false, look = 0) {
+    const o = clone(rig.scene); dress(o, rig.wear, look); o.scale.setScalar(0.01 * (0.97 + (seed % 7) * 0.01));
     this.fig = new Figure(o, rig.clips); this.root = this.fig.root; this.motion = new Motion(rig.motion, seed + 1, 0.2); this.motion.rest(seed * 47); this.curious = seed % 3 !== 0;
   }
   get down() { return this.doing === 'caido' || this.doing === 'levantarse'; }
@@ -57,7 +57,7 @@ export class Walker {
     const L = this.look, near = this.curious && me && d < 9 && Math.hypot(me.x - this.x, me.z - this.z) < 4.5, a = near ? wrapAngle(Math.atan2(me!.x - this.x, me!.z - this.z) - M.yaw) : wrapAngle(this.heading - M.yaw), can = Math.abs(a) < 1.7 && this.doing !== 'movil' && !f.shot;
     L.yaw = damp(L.yaw, can ? clamp(a, -1.05, 1.05) * 0.8 : 0, 4.5, dt);
     const still = (this.doing === 'mirar' || this.doing === 'movil') && v < 0.25 && !f.shot;
-    f.update(dt, still ? this.doing : M, d < 24 ? { look: L, floor: d < 17 ? ground : undefined } : {});
+    if (d < 16) f.gesture(dt); f.update(dt, still ? this.doing : M, d < 24 ? { look: L, floor: d < 17 ? ground : undefined } : {});
   }
 }
 
@@ -70,7 +70,7 @@ export class People {
   onThud: ((w: Walker, v: number) => void) | null = null;
 
   constructor(private plan: CityPlan, private grid: ColliderGrid, private ground: (x: number, z: number) => number, rigs: Rig[], private scene: THREE.Object3D) {
-    for (let i = 0; i < COUNT; i++) { const w = new Walker(rigs[i % rigs.length], i); w.root.visible = false; scene.add(w.root); this.list.push(w); }
+    for (let i = 0; i < COUNT; i++) { const w = new Walker(rigs[i % rigs.length], i, false, Math.floor(i / rigs.length)); w.root.visible = false; scene.add(w.root); this.list.push(w); }
   }
 
   /** Agente guardado hasta que `Police` lo saque de un coche. */

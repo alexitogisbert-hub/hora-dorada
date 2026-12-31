@@ -13,11 +13,11 @@ import { U } from './materials';
 export type Quality = 'auto' | 'alta' | 'media' | 'baja';
 /** Niveles de calidad, de mejor a peor. En automático se baja o sube según los FPS. */
 const LEVELS = [
-  { px: 1.5, msaa: 4, refl: 0.5, shadow: 2048, bloom: true, vol: 20, blur: 11 },
-  { px: 1.0, msaa: 4, refl: 0.4, shadow: 2048, bloom: true, vol: 14, blur: 9 },
-  { px: 1.0, msaa: 2, refl: 0.25, shadow: 1024, bloom: true, vol: 9, blur: 7 },
-  { px: 0.85, msaa: 0, refl: 0, shadow: 1024, bloom: true, vol: 0, blur: 5 },
-  { px: 0.65, msaa: 0, refl: 0, shadow: 1024, bloom: false, vol: 0, blur: 0 },
+  { px: 1.5, msaa: 4, refl: 0.5, shadow: 2048, bloom: true, vol: 20, blur: 11, ao: 14 },
+  { px: 1.0, msaa: 4, refl: 0.4, shadow: 2048, bloom: true, vol: 14, blur: 9, ao: 10 },
+  { px: 1.0, msaa: 2, refl: 0.25, shadow: 1024, bloom: true, vol: 9, blur: 7, ao: 7 },
+  { px: 0.85, msaa: 0, refl: 0, shadow: 1024, bloom: true, vol: 0, blur: 5, ao: 0 },
+  { px: 0.65, msaa: 0, refl: 0, shadow: 1024, bloom: false, vol: 0, blur: 0, ao: 0 },
 ];
 const FIXED: Record<Exclude<Quality, 'auto'>, number> = { alta: 0, media: 2, baja: 4 };
 
@@ -64,9 +64,33 @@ void main() {
   gl_FragColor = vec4(sum, min(full, 1000.0));
 }`;
 
+/** Oclusión ambiental en pantalla, a media resolución: oscurece rincones, juntas y contactos. r = luz, g = distancia. */
+const AO_FRAG = /* glsl */ `
+uniform sampler2D tDepth; uniform vec4 uRay; uniform vec2 uRange, uTexel; uniform float uRadius; varying vec2 vUv;
+${IGN}
+vec3 at(vec2 uv) { uv = (floor(uv / uTexel) + 0.5) * uTexel; float d = texture2D(tDepth, uv).r, z = uRange.x * uRange.y / (uRange.y - d * (uRange.y - uRange.x)); return vec3((uv * uRay.xy + uRay.zw) * z, -z); }
+void main() {
+  vec3 p = at(vUv + uTexel * 0.25);
+  float z = -p.z, near = smoothstep(90.0, 45.0, z);
+  if (near <= 0.0) { gl_FragColor = vec4(1.0, z, 0.0, 1.0); return; }
+  vec2 c = vUv + uTexel * 0.25;
+  vec3 l = p - at(c - vec2(uTexel.x, 0.0)), r = at(c + vec2(uTexel.x, 0.0)) - p, b = p - at(c - vec2(0.0, uTexel.y)), t = at(c + vec2(0.0, uTexel.y)) - p;
+  vec3 n = normalize(cross(abs(l.z) < abs(r.z) ? l : r, abs(b.z) < abs(t.z) ? b : t));
+  // giro propio de cada celda de 4 × 4: el filtro, del mismo tamaño, lo borra del todo
+  vec2 g4 = mod(floor(gl_FragCoord.xy), 4.0); float a0 = fract((g4.x + g4.y * 4.0) * 0.4375 + g4.y * 0.0625) * 6.2832, sum = 0.0, R2 = uRadius * uRadius;
+  vec2 rad = min(uRadius / (z * uRay.xy), vec2(0.16));
+  for (int i = 0; i < AO; i++) {
+    float k = (float(i) + 0.6) / float(AO), a = a0 + float(i) * 2.399963;
+    vec3 v = at(vUv + vec2(cos(a), sin(a)) * rad * k) - p;
+    float d2 = dot(v, v), f = max(0.0, 1.0 - d2 / R2);
+    sum += f * f * max(0.0, dot(v, n) - 0.0025 * z - 0.004) / (sqrt(d2) + 0.01);
+  }
+  gl_FragColor = vec4(mix(1.0, max(0.0, 1.0 - 2.8 * sum / float(AO)), near), z, 0.0, 1.0);
+}`;
+
 /** Suma la luz volumétrica (filtro bilateral) y desenfoca según el movimiento real de cada píxel. */
 const MOTION_FRAG = /* glsl */ `
-uniform sampler2D tColor, tDepth, tVol; uniform mat4 uInvVP, uPrevVP, uSubInv, uSubPrev; uniform vec3 uCam, uSubC, uSubH;
+uniform sampler2D tColor, tDepth, tVol, tAo; uniform vec2 uAoTexel; uniform float uAoK; uniform mat4 uInvVP, uPrevVP, uSubInv, uSubPrev; uniform vec3 uCam, uSubC, uSubH;
 uniform vec4 uSubRect; uniform vec2 uSubDepth, uRange, uVolTexel; uniform float uShutter, uFrame; varying vec2 vUv;
 ${IGN}
 float lin(float d) { return uRange.x * uRange.y / (uRange.y - d * (uRange.y - uRange.x)); }
@@ -94,6 +118,12 @@ void main() {
       }
       c /= n;
     }
+  #endif
+  #ifdef OCCLUSION
+    float z0 = lin(d), as = 0.0, aw = 1e-4;
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { vec2 s = texture2D(tAo, vUv + (vec2(x, y) - 1.5) * uAoTexel).rg; float k = exp(-abs(s.g - z0) / (0.02 + z0 * 0.02)) + 1e-4; as += s.r * k; aw += k; }
+    // lo que emite luz propia no se oscurece
+    c *= mix(1.0, pow(as / aw, uAoK), 1.0 - smoothstep(1.0, 2.5, max(c.r, max(c.g, c.b))));
   #endif
   #ifdef VOLUME
     float r = min(length(w.xyz - uCam), 1000.0), ws = 1e-4; vec3 vs = vec3(0.0);
@@ -150,7 +180,7 @@ export class Pipeline {
   hideInReflection: THREE.Object3D[] = [];
   onLevel: (() => void) | null = null;
 
-  private scn!: THREE.WebGLRenderTarget; private hdr!: THREE.WebGLRenderTarget; private vol: THREE.WebGLRenderTarget | null = null;
+  private scn!: THREE.WebGLRenderTarget; private hdr!: THREE.WebGLRenderTarget; private vol: THREE.WebGLRenderTarget | null = null; private occ: THREE.WebGLRenderTarget | null = null;
   private bloom!: UnrealBloomPass;
   private quad = new FullScreenQuad();
   private refl: THREE.WebGLRenderTarget | null = null;
@@ -167,10 +197,14 @@ export class Pipeline {
       uLightMap: U.uLightMap, uLmRect: U.uLmRect, uNight: U.uNight, uSunDir: U.uSunDir,
     },
   });
+  private aoMat = new THREE.ShaderMaterial({
+    vertexShader: VERT, fragmentShader: AO_FRAG, depthTest: false, depthWrite: false, defines: { AO: 10 },
+    uniforms: { tDepth: u<THREE.Texture | null>(null), uRay: u(new THREE.Vector4()), uRange: u(new THREE.Vector2()), uTexel: u(new THREE.Vector2()), uRadius: u(0.6) },
+  });
   private motMat = new THREE.ShaderMaterial({
     vertexShader: VERT, fragmentShader: MOTION_FRAG, depthTest: false, depthWrite: false, defines: { BLUR: 9 },
     uniforms: {
-      tColor: u<THREE.Texture | null>(null), tDepth: u<THREE.Texture | null>(null), tVol: u<THREE.Texture | null>(null), uInvVP: this.volMat.uniforms.uInvVP, uPrevVP: u(this.prevVP), uSubInv: u(new THREE.Matrix4()), uSubPrev: u(this.subPrev),
+      tColor: u<THREE.Texture | null>(null), tDepth: u<THREE.Texture | null>(null), tVol: u<THREE.Texture | null>(null), tAo: u<THREE.Texture | null>(null), uAoTexel: u(new THREE.Vector2()), uAoK: u(1), uInvVP: this.volMat.uniforms.uInvVP, uPrevVP: u(this.prevVP), uSubInv: u(new THREE.Matrix4()), uSubPrev: u(this.subPrev),
       uCam: this.volMat.uniforms.uCam, uSubC: u(new THREE.Vector3()), uSubH: u(new THREE.Vector3()), uSubRect: u(new THREE.Vector4()), uSubDepth: u(new THREE.Vector2()), uRange: u(new THREE.Vector2()),
       uVolTexel: u(new THREE.Vector2()), uShutter: u(0), uFrame: this.volMat.uniforms.uFrame,
     },
@@ -223,12 +257,14 @@ export class Pipeline {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     const W = Math.max(8, Math.round(w * px)), H = Math.max(8, Math.round(h * px)), hf = THREE.HalfFloatType;
-    for (const t of [this.scn, this.hdr, this.vol, this.refl]) { t?.depthTexture?.dispose(); t?.dispose(); }
+    for (const t of [this.scn, this.hdr, this.vol, this.occ, this.refl]) { t?.depthTexture?.dispose(); t?.dispose(); }
     this.bloom?.dispose();
     this.scn = new THREE.WebGLRenderTarget(W, H, { type: hf, samples: L.msaa, depthTexture: new THREE.DepthTexture(W, H, THREE.UnsignedIntType) });
     this.hdr = new THREE.WebGLRenderTarget(W, H, { type: hf, depthBuffer: false });
     this.bloom = new UnrealBloomPass(new THREE.Vector2(W / 2, H / 2), 0.24, 0.6, 1.25);
     this.vol = L.vol ? new THREE.WebGLRenderTarget(W >> 1, H >> 1, { type: hf, depthBuffer: false }) : null;
+    this.occ = L.ao ? new THREE.WebGLRenderTarget(W >> 1, H >> 1, { type: hf, format: THREE.RGFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }) : null;
+    if (L.ao) { this.aoMat.defines.AO = L.ao; this.aoMat.needsUpdate = true; this.motMat.defines.OCCLUSION = 1; } else delete this.motMat.defines.OCCLUSION;
     this.volMat.defines.STEPS = L.vol || 1; this.volMat.needsUpdate = true;
     this.motMat.defines.BLUR = L.blur;
     if (L.vol) this.motMat.defines.VOLUME = 1; else delete this.motMat.defines.VOLUME;
@@ -262,8 +298,14 @@ export class Pipeline {
     if (next !== this.level) { this.level = next; this.slow = this.fast = 0; this.ema = 16; this.warm = 1200; this.apply(); }
   }
 
-  /** Dibuja la escena actual desde otra cámara en una textura. */
-  snapshot(cam: THREE.PerspectiveCamera, to: THREE.WebGLRenderTarget) { const r = this.renderer, on = U.uReflOn.value; U.uReflOn.value = 0; r.shadowMap.needsUpdate = true; r.setRenderTarget(to); r.clear(); r.render(this.scene, cam); r.setRenderTarget(null); U.uReflOn.value = on; }
+  /** Se llama justo antes de cada fotograma. */
+  before: (() => void) | null = null;
+  /** Dibuja `scene` en `to` desde otra cámara, recortando lo que queda detrás de `face`. `res` recibe el tamaño del fotograma principal. */
+  portal(scene: THREE.Scene, cam: THREE.PerspectiveCamera, to: THREE.WebGLRenderTarget, face: THREE.Plane, res: THREE.Vector2) {
+    const r = this.renderer, L = LEVELS[this.level], w = Math.round(this.scn.width * (L.px < 1 ? 1 : 0.8)), h = Math.round(this.scn.height * (L.px < 1 ? 1 : 0.8)), on = U.uReflOn.value;
+    if (to.width !== w || to.height !== h) to.setSize(w, h);
+    res.set(this.scn.width, this.scn.height); oblique(cam, face); U.uReflOn.value = 0; r.shadowMap.needsUpdate = this.frame % 2 === 0; r.setRenderTarget(to); r.clear(); r.render(scene, cam); r.setRenderTarget(null); U.uReflOn.value = on;
+  }
   /** En interiores no hay asfalto mojado, sol ni bruma. */
   indoor = false;
   private renderReflection() {
@@ -280,13 +322,7 @@ export class Pipeline {
     v.projectionMatrix.copy(cam.projectionMatrix);
     v.projectionMatrixInverse.copy(cam.projectionMatrixInverse);
     U.uReflMatrix.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(v.projectionMatrix).multiply(v.matrixWorldInverse);
-    // plano de recorte oblicuo en y = 0 (Lengyel)
-    plane.setComponents(0, 1, 0, 0).applyMatrix4(v.matrixWorldInverse);
-    clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
-    const e = v.projectionMatrix.elements;
-    q.set((Math.sign(clip.x) + e[8]) / e[0], (Math.sign(clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
-    clip.multiplyScalar(2 / clip.dot(q));
-    e[2] = clip.x; e[6] = clip.y; e[10] = clip.z + 1; e[14] = clip.w;
+    oblique(v, plane.setComponents(0, 1, 0, 0));
     for (const m of this.hideInReflection) m.visible = false;
     r.setRenderTarget(this.refl);
     r.clear();
@@ -324,7 +360,7 @@ export class Pipeline {
 
   render(dt: number, exposure: number) {
     const r = this.renderer, vu = this.volMat.uniforms, m = this.motMat.uniforms, f = this.finMat.uniforms;
-    r.info.reset();
+    r.info.reset(); this.before?.();
     r.shadowMap.needsUpdate = true;
     this.frame = (this.frame + 1) % 64;
     this.renderReflection();
@@ -344,6 +380,11 @@ export class Pipeline {
       this.pass(this.volMat, this.vol);
       m.tVol.value = this.vol.texture; m.uVolTexel.value.set(1 / this.vol.width, 1 / this.vol.height);
     }
+    if (this.occ) {
+      const a = this.aoMat.uniforms, e = this.camera.projectionMatrix.elements, w = this.occ.width, h = this.occ.height;
+      a.tDepth.value = this.scn.depthTexture; a.uRay.value.set(2 / e[0], 2 / e[5], (e[8] - 1) / e[0], (e[9] - 1) / e[5]); a.uRange.value.set(this.camera.near, this.camera.far); a.uTexel.value.set(1 / this.scn.width, 1 / this.scn.height); a.uRadius.value = this.indoor ? 0.55 : 0.8;
+      this.pass(this.aoMat, this.occ); m.tAo.value = this.occ.texture; m.uAoTexel.value.set(1 / w, 1 / h); m.uAoK.value = this.indoor ? 2 : 1.5;
+    }
     m.tColor.value = this.scn.texture; m.tDepth.value = this.scn.depthTexture;
     this.pass(this.motMat, this.hdr);
     this.prevVP.copy(this.vp); if (this.subject) this.subPrev.copy(this.subject.matrixWorld);
@@ -358,3 +399,10 @@ export class Pipeline {
   }
 }
 const dir = new THREE.Vector3(), look = new THREE.Vector3(), plane = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4();
+/** Plano de recorte oblicuo (Lengyel): el plano cercano pasa a ser `face`, en coordenadas de mundo. */
+function oblique(cam: THREE.PerspectiveCamera, face: THREE.Plane) {
+  const p = cut.copy(face).applyMatrix4(cam.matrixWorldInverse), e = cam.projectionMatrix.elements;
+  clip.set(p.normal.x, p.normal.y, p.normal.z, p.constant); q.set((Math.sign(clip.x) + e[8]) / e[0], (Math.sign(clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]); clip.multiplyScalar(2 / clip.dot(q));
+  e[2] = clip.x; e[6] = clip.y; e[10] = clip.z + 1; e[14] = clip.w;
+}
+const cut = new THREE.Plane();

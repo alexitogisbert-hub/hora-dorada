@@ -67,7 +67,7 @@ export class Game {
   private board: { v: Vehicle | null; t: number; x: number; z: number; h: number; h1: number; side: number; end: number; pulled: boolean; tug: boolean; sit: boolean } | null = null;
   /** Cuerpo a pie en la calle; dentro de un local se usa otro. */
   private street!: WalkBody; indoor!: Indoor; busy = false;
-  private near: Car[] = []; private strays: { x: number; z: number }[] = []; private rideBox = new THREE.Object3D(); private deadT = 0; private ranOver = 0;
+  private near: Car[] = []; private strays: { x: number; z: number }[] = []; private rideBox = new THREE.Object3D(); private deadT = 0; private sunFree = 1; private ranOver = 0;
   private focus = new THREE.Vector3(); private smokeCol = new THREE.Color();
 
   constructor(canvas: HTMLCanvasElement, private ui: HTMLElement) {
@@ -227,7 +227,7 @@ export class Game {
     if (this.busy) return; if (this.police.level && this.police.seen) { this.audio.fail(); this.hud.pop('La policía te está viendo', 'var(--red)'); return; }
     this.busy = true; this.audio.door(); await this.dark(true);
     try {
-      const i = await this.indoor.enter(d, this.save, this.sky.exposure); this.swap(i.walk, i.grid, this.indoor.scene, true);
+      const i = await this.indoor.enter(d, this.save); this.swap(i.walk, i.grid, this.indoor.scene, true);
       const home = this.indoor.home; this.hud.announce(home ? 'Tu casa' : shopInfo(d.shop).name, home ? 'Duerme, come y refórmala en la mesa de los planos' : SHOPS[d.shop].note, 'var(--ink)', 3.5);
     } catch { this.hud.pop('No se ha podido cargar el interior', 'var(--red)'); }
     this.busy = false; await this.dark(false);
@@ -568,7 +568,7 @@ export class Game {
   private syncVisuals(dt: number) {
     const { car: c, own: o, model: m, sky } = this, playing = this.state === 'play';
     if (this.indoor.now) { this.syncIndoor(dt); return; }
-    const who = this.inCar ? c : this.walk;
+    const who = this.inCar ? c : this.walk; this.pipe.before = null;
     this.focus.set(who.x, 0, who.z);
     this.camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
     this.focus.addScaledVector(tmpV, sky.shadowRange * 0.55);
@@ -646,10 +646,27 @@ export class Game {
     if (playing || this.state === 'garage') this.updateHud(dt, who);
   }
 
-  /** Fotograma en un interior: la ciudad se queda en pausa y solo corre el reloj. */
+  /** Fotograma en un interior: la calle sigue viva detrás del escaparate. */
   private syncIndoor(dt: number) {
     const playing = this.state === 'play' && !this.busy, d = this.indoor.door!, P = this.pipe;
-    this.focus.set(d.x, 0, d.z); this.sky.update(playing ? dt : dt * 0.15, this.focus, this.camera); U.uNight.value = 0; U.uWet.value = 0; U.uRain.value = 0;
+    const { sky, indoor, traffic, people, weather: wx } = this, t = playing ? dt : 0, out = indoor.out; indoor.peek(this.camera);
+    this.focus.set(d.x + d.nx * 24, 0, d.z + d.nz * 24); sky.overcast = wx.rain; sky.update(playing ? dt : dt * 0.15, this.focus, out);
+    const night = U.uNight.value, fog = (this.scene.fog as THREE.FogExp2).color;
+    if (this.state !== 'pause') {
+      this.strays.length = 0; people.strays(this.strays); this.city.update(dt); wx.update(dt, playing, out, this.smokeCol.copy(fog).multiplyScalar(0.72).addScalar(0.1), this.pipe.renderer.domElement.height, 0);
+      traffic.update(t, this.own, this.strays, null, { x: d.x, z: d.z, fx: d.nx, fz: d.nz });
+      this.near.length = 0; this.near.push(this.own); traffic.around(d.x, d.z, 60, this.near as Vehicle[]);
+      out.matrixWorld.decompose(eye.position, eye.quaternion, eye.scale); eye.lookAt(d.x + d.nx * 60, 1.6, d.z + d.nz * 60); eye.updateMatrixWorld(); people.update(t, eye, this.near, null, night, wx.rain);
+    }
+    // ¿llega el sol a la puerta o lo tapa el edificio de enfrente?
+    const v = sky.sunDir, x = d.x + d.nx * 0.8, z = d.z + d.nz * 0.8, B = this.plan.limit;
+    const L = Math.min(160, ((v.x > 0 ? B.x1 : B.x0) - x) / (v.x || 1e-6) - 0.5, ((v.z > 0 ? B.z1 : B.z0) - z) / (v.z || 1e-6) - 0.5); // sin contar los muros invisibles del borde
+    this.sunFree = damp(this.sunFree, v.y > 0.02 && this.grid.sweep(x, 1.5, z, x + v.x * L, 1.5 + v.y * L, z + v.z * L, 0) >= 1 ? 1 : 0, 3, dt);
+    indoor.daylight(sky.light, v, fog, sky.exposure, this.sunFree);
+    traffic.sync(out, night);
+    const real = [night, wx.wet, wx.rain];
+    this.pipe.before = () => { if (!indoor.peek(this.camera)) return; [U.uNight.value, U.uWet.value, U.uRain.value] = real; cullDetails(out.position, this.pipe.detail); indoor.paint(this.scene, sky.exposure); U.uNight.value = U.uWet.value = U.uRain.value = 0; };
+    U.uNight.value = U.uWet.value = U.uRain.value = 0;
     if (this.person.animate(playing ? dt : 0, this.walk, !(this.rig.footView === 1 && playing && !this.hero.down), this.rig.yaw, this.rig.pitch) && playing) this.audio.step(this.walk.speed > 4, false);
     this.indoor.update(dt); P.follow(this.person.root, MAN_BOX[0], MAN_BOX[1]); P.shutter = 0.3; P.haze = 0; P.spot = 0; P.bloomK.strength = 0.16; P.bloomK.threshold = 1.5; P.grade(INDOOR); P.flash = 0;
     this.audio.frame({ rpm: 900, throttle: 0, speed: 0, slip: 0, nitro: false, inCar: false, distance: 99, rain: this.weather.rain * 0.3, wet: 0 }); this.audio.siren(null);
@@ -682,5 +699,5 @@ export class Game {
 const tmpV = new THREE.Vector3();
 /** Cajas (centro, semiejes) de lo que sigue la cámara, para el desenfoque de movimiento. */
 const CAR_BOX = [new THREE.Vector3(0, 0.68, 0), new THREE.Vector3(1.15, 0.72, 2.5)], MAN_BOX = [new THREE.Vector3(0, 0.95, 0), new THREE.Vector3(0.55, 1.05, 0.55)], RIDE_BOX = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(1.2, 1.1, 2.7)];
-const sus = {} as Suspect, wish = { x: 0, z: 0 }, me = { x: 0, y: 0, z: 0, heading: 0, down: false }, noop = () => {}, none: never[] = [];
+const sus = {} as Suspect, wish = { x: 0, z: 0 }, me = { x: 0, y: 0, z: 0, heading: 0, down: false }, noop = () => {}, none: never[] = [], eye = new THREE.PerspectiveCamera();
 const INDOOR = { white: [1, 1, 1], lift: [0.002, 0.001, 0], gamma: [1, 1, 1], gain: [1, 1, 1], shadow: [1, 0.99, 0.98], high: [1.01, 1, 0.98], sat: 1.06, con: 0.2 } as Grade;

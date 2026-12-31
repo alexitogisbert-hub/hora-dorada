@@ -30,7 +30,7 @@ export class Figure {
   private feet: Foot[]; private plant = 0; private sink = 0; private sinkV = 0;
   /** Tronco y cabeza sobre muelles: cabeceo, balanceo y giro. */
   private jx = 0; private jz = 0; private jy = 0; private vx = 0; private vz = 0; private vy = 0; private hx = 0; private hz = 0; private hvx = 0; private hvz = 0;
-  private face: THREE.Mesh | null = null; private blink = 2; private gaze = 0; private gx = 0; private gy = 0;
+  private face: THREE.Mesh | null = null; private soft: Soft | null = null; private blink = 2; private gaze = 0; private gx = 0; private gy = 0;
   /** 0..1: ceño y boca de esfuerzo o de dolor. */
   strain = 0; pain = 0;
 
@@ -39,6 +39,7 @@ export class Figure {
     this.mixer = new THREE.AnimationMixer(scene);
     for (const [n, c] of clips) { const a = this.mixer.clipAction(c); a.play(); a.enabled = false; a.timeScale = 0; a.setEffectiveWeight(0); this.act.set(n, a); }
     scene.traverse((o) => { if (BONES.includes(o.name)) this.bones.set(o.name, o); const m = o as THREE.Mesh; if (m.isMesh && m.morphTargetDictionary?.parpadeo !== undefined) this.face = m; });
+    if (!this.face) this.soft = softFace(scene);
     this.main = BONES.map((n) => this.bones.get(n)!); this.hipK = this.main[0].position.y; this.read(this.mix);
     const v = () => new THREE.Vector3();
     this.feet = ['L', 'R'].map((s, i) => ({ thigh: this.bones.get(`Bip01_${s}_Thigh`)!, calf: this.bones.get(`Bip01_${s}_Calf`)!, foot: this.bones.get(`Bip01_${s}_Foot`)!, toe: this.bones.get(`Bip01_${s}_Toe0`)!, bit: 1 << i, on: false, lx: 0, lz: 0, ox: 0, oz: 0, dx: 0, dz: 0, gy: 0, fresh: true, A: v(), T: v(), qA: new THREE.Quaternion() }));
@@ -156,14 +157,21 @@ export class Figure {
 
   /** Parpadeo, mirada y gestos. */
   gesture(dt: number, seed = Math.random) {
-    const f = this.face; if (!f) return;
-    const d = f.morphTargetDictionary!, m = f.morphTargetInfluences!;
-    if ((this.blink -= dt) < -0.16) this.blink = 1.6 + seed() * 3.6 + (seed() < 0.15 ? -1.5 : 0);
-    const shut = this.blink < 0 ? Math.sin((-this.blink / 0.16) * Math.PI) : 0;
+    const f = this.face, b = this.soft; if (!f && !b) return;
+    if ((this.blink -= dt) < -0.17) this.blink = 1.6 + seed() * 3.6 + (seed() < 0.15 ? -1.5 : 0);
+    // baja más deprisa de lo que sube
+    const u = -this.blink / 0.17, shut = this.blink < 0 ? (u < 0.4 ? u / 0.4 : 1 - ((u - 0.4) / 0.6) ** 1.5) : 0;
     if ((this.gaze -= dt) < 0) { this.gaze = 0.5 + seed() * 2.4; const wide = seed() < 0.4; this.gx = (seed() - 0.5) * (wide ? 1 : 0.24); this.gy = (seed() - 0.6) * (wide ? 0.5 : 0.16); }
+    if (b) { // peatones: huesos de los párpados y de los ojos
+      const k = Math.min(1, dt * 30), out = this.doll?.settled ? 1 : 0; b.x += (this.gx * 0.38 - b.x) * k; b.y += (this.gy * 0.3 - b.y) * k;
+      const lid = Math.max(LID - b.y * 0.7, shut, out, this.pain * 0.8); b.lids.forEach((l) => l.o.position.copy(l.p).addScaledVector(l.down, lid)); b.eyes.forEach((e) => e.o.quaternion.copy(e.q).premultiply(q1.setFromAxisAngle(e.up, b.x)).premultiply(q2.setFromAxisAngle(e.side, -b.y)));
+      b.brow += (Math.max(this.strain, this.pain) - b.brow) * Math.min(1, dt * 9); b.brows.forEach((l) => l.o.position.copy(l.p).addScaledVector(l.down, b.brow * 0.55)); b.jaw.forEach((l) => l.o.position.copy(l.p).addScaledVector(l.down, Math.max(this.pain * 0.8, this.strain * 0.25, out * 0.3)));
+      this.pain = Math.max(0, this.pain - dt * 1.1); this.strain = Math.max(0, this.strain - dt * 0.8); return;
+    }
+    const d = f!.morphTargetDictionary!, m = f!.morphTargetInfluences!;
     const go = (n: string, v: number, k: number) => { const i = d[n]; if (i !== undefined) m[i] += (v - m[i]) * Math.min(1, dt * k); };
     const out = this.doll?.settled ? 1 : 0;
-    m[d.parpadeo] = Math.max(shut, out, this.pain * 0.75);
+    m[d.parpadeo] = Math.max(0.16 - this.gy * 0.4, shut, out, this.pain * 0.75);
     go('izq', Math.max(0, this.gx), 30); go('der', Math.max(0, -this.gx), 30); go('arriba', Math.max(0, this.gy), 30); go('abajo', Math.max(0, -this.gy), 30);
     go('sonrisa', this.strain + this.pain > 0.05 ? 0 : 0.14, 3); go('ceno', Math.max(this.strain, this.pain) * 0.9, 9); go('entornar', this.strain * 0.6 + 0.04, 9); go('mueca', Math.max(this.pain, this.strain * 0.7), 12); go('boca', Math.max(this.pain * 0.45, this.strain * 0.16, out * 0.12), 12);
     this.pain = Math.max(0, this.pain - dt * 1.1); this.strain = Math.max(0, this.strain - dt * 0.8);
@@ -195,6 +203,21 @@ export class Figure {
   reset() { this.doll = null; this.shot = null; this.live = false; this.pending = 0; this.off.fill(0); this.vel.fill(0); this.sink = this.sinkV = 0; this.jx = this.jy = this.jz = this.vx = this.vy = this.vz = this.hx = this.hz = this.hvx = this.hvz = 0; for (const f of this.feet) { f.on = false; f.fresh = true; f.dx = f.dz = f.ox = f.oz = f.gy = 0; } this.pain = this.strain = 0; this.tilt.rotation.set(0, 0, 0); }
 }
 export const clampYaw = (a: number) => clamp(a, -1.15, 1.15);
+/** Párpado en reposo: 0 es la mirada fija y abierta del modelo original. */
+const LID = 0.22;
+interface Soft { lids: Slide[]; brows: Slide[]; jaw: Slide[]; eyes: { o: THREE.Object3D; q: THREE.Quaternion; up: THREE.Vector3; side: THREE.Vector3 }[]; x: number; y: number; brow: number }
+interface Slide { o: THREE.Object3D; p: THREE.Vector3; down: THREE.Vector3 }
+/** Huesos de la cara de los peatones, con sus ejes expresados en el espacio de la cabeza. */
+function softFace(scene: THREE.Object3D): Soft | null {
+  scene.updateMatrixWorld(true); const s: Soft = { lids: [], brows: [], jaw: [], eyes: [], x: 0, y: 0, brow: 0 };
+  scene.traverse((o) => {
+    const n = o.name; if (!/^Bip01_(\w?EyeBlinkTop|[LR]Eye|MJaw|[LR]InnerEyebrow|MMiddleEyebrow)$/.test(n)) return;
+    const q = o.parent!.getWorldQuaternion(new THREE.Quaternion()).invert(), to = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyQuaternion(q);
+    if (/Eye$/.test(n)) s.eyes.push({ o, q: o.quaternion.clone(), up: to(0, 1, 0), side: to(-1, 0, 0) });
+    else (/Blink/.test(n) ? s.lids : /Jaw/.test(n) ? s.jaw : s.brows).push({ o, p: o.position.clone(), down: /Blink/.test(n) ? to(0, -1.15, 0.16) : to(0, -1, 0) });
+  });
+  return s.lids.length ? s : null;
+}
 /** Acciones en las que los pies no pisan el suelo o lo hacen de rodillas. */
 const FREE = ['levantar_a', 'levantar_b', 'salir', 'aire', 'saltar', 'brincar'];
 /** Giro como vector eje × ángulo, por el camino corto. */

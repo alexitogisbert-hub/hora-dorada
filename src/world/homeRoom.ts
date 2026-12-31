@@ -19,7 +19,7 @@ export function homeRoom(s: SaveData, f: Furniture): Room {
     for (let i = 0; i < 3; i++) R.box('pintura', 0x9a7446, 0.5, 0.36, 0.4, 4.6, i * 0.365, 5.9, 0.003); R.solid(4.35, 5.7, 4.85, 6.1, 1.1); R.lamp(0xffc88c, 40, 0, 4.2, true, 1.3);
   } else {
     const warm = ref === 1 ? 0xffe6cc : 0xffdcb4;
-    for (const [i, [a, b]] of ([[-2.6, 2.8], [2.7, 3], [-2.4, 7], [2.9, 7.3]] as const).entries()) { R.cyl('pintura', 0xf4f2ec, 0.09, 0.09, 0.05, a, H - 0.05, b, 20); R.geo('luz', new THREE.CylinderGeometry(0.065, 0.065, 0.012, 18).translate(a, H - 0.054, b)); if (i < 2) R.lamp(warm, ref === 3 ? 24 : 26, a, b, i === 1, 1.2); else R.light(warm, 7, a, H - 0.5, b, 6); }
+    for (const [i, [a, b]] of ([[-2.6, 2.8], [2.7, 3], [-2.4, 7], [2.9, 7.3]] as const).entries()) { R.cyl('pintura', 0xf4f2ec, 0.09, 0.09, 0.05, a, H - 0.05, b, 20); R.geo('luz', new THREE.CylinderGeometry(0.065, 0.065, 0.012, 18).translate(a, H - 0.054, b)); if (i < 2) R.lamp(warm, ref === 3 ? 15 : 22, a, b, i === 1, 1.2); else R.light(warm, 7, a, H - 0.5, b, 6); }
   }
   if (ref >= 2) for (const [a, z, q] of [[-x + 0.02, 6.1, L], [x - 0.02, 5.6, -L], [-0.4, D - 0.02, B], [-4.6, D - 0.02, B]]) { R.add(f.get('aplique'), a, 1.95, z, q, 1.15); }
   if (ref >= 2) { R.light(0xffb870, 2.4, -0.4, 1.9, D - 0.4, 3); R.light(0xffb870, 2.4, -4.6, 1.9, D - 0.4, 3); }
@@ -47,7 +47,7 @@ export function homeRoom(s: SaveData, f: Furniture): Room {
     else R.at(-x + 0.36, 0.78, L, () => { R.box(k > 1 ? 'metal' : 'pintura', k > 1 ? 0xc4c9cc : 0xeef0f0, 0.62, k > 1 ? 1.9 : 1.5, 0.62, 0, 0, 0, 0.02); R.box('pintura', 0x222, 0.6, 0.01, 0.01, 0, 1.1, 0.311); for (const [y, h] of [[1.18, 0.3], [0.6, 0.42]]) R.box('metal', 0x8e9396, 0.02, h, 0.03, -0.24, y, 0.325); R.solid(-0.31, -0.31, 0.31, 0.31, 1.6); });
     if (k === 2) R.at(-2.6, 2.9, 0, () => { R.table(0.9, 1.4, 0.76, 0x8a5c38); for (const [a, b, q] of [[-0.7, -0.35, L], [-0.7, 0.35, L], [0.7, -0.35, -L], [0.7, 0.35, -L]]) R.at(a, b, q, () => R.chair(0x6d472a)); });
     if (k === 3) R.at(-2.55, 2.75, L, () => { R.box('madera', 0x6b452a, 2, 0.86, 0.72, 0, 0, 0, 0.006); R.box('piedra', 0xffffff, 2.24, 0.05, 0.98, 0, 0.86, 0.06, 0.006); R.solid(-1.1, -0.42, 1.1, 0.55, 0.92); for (const a of [-0.7, 0, 0.7]) { R.at(a, 0.82, 0, () => R.stool(0x2a2523)); } R.box('madera', 0xb98f58, 0.4, 0.025, 0.26, -0.55, 0.91, 0.05); for (let i = 0; i < 5; i++) R.geo('pintura', new THREE.SphereGeometry(0.04, 12, 9).translate(0.55 + Math.cos(i * 1.3) * 0.07, 0.95 + (i === 4 ? 0.04 : 0), 0.1 + Math.sin(i * 1.3) * 0.07), [0xd8641c, 0xb3221a, 0x7fa62e][i % 3]); });
-    if (k === 3) for (const z of [2.05, 3.45]) R.pendant(-2.5, z, 1.15, 0xb8935a, 1.1);
+    if (k === 3) for (const z of [2.05, 3.45]) R.pendant(-2.5, z, 1.15, 0xb8935a, 0.5);
   }
   R.spot(k === 3 ? -4 : -3.95, k === 3 ? 2.4 : 2.5, 1, 'para comer algo', 'comer');
   if (has('radio')) R.at(-x + 0.3, 3.95, L, () => { if (!k) { R.box('madera', 0xa9804e, 0.5, 0.5, 0.4); } R.add(f.get('radio'), 0, k ? 1.08 : 0.68, 0, 0); });

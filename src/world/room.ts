@@ -9,25 +9,25 @@ import { merged } from './props';
 import * as Tex from './textures';
 
 type G = THREE.BufferGeometry;
-export type MatName = 'pared' | 'suelo' | 'madera' | 'pintura' | 'metal' | 'tela' | 'piedra' | 'azulejo' | 'cristal' | 'luz' | 'negro' | 'envase';
+export type MatName = 'pared' | 'suelo' | 'madera' | 'pintura' | 'metal' | 'tela' | 'piedra' | 'azulejo' | 'cristal' | 'luz' | 'negro' | 'envase' | 'vidrio' | 'fresco' | 'lomo' | 'precio';
 export type Floor = 'cemento' | 'laminado' | 'parque' | 'espiga' | 'baldosa' | 'damero' | 'hidraulico';
 
-let packTex: THREE.Texture | undefined;
+let packTex: THREE.Texture | undefined, spineTex: THREE.Texture | undefined, priceTex: THREE.Texture | undefined;
 const maps = new Map<string, Tex.Pbr>();
-const cached = (k: string, f: () => Tex.Pbr) => { let m = maps.get(k); if (!m) maps.set(k, (m = f())); return m; };
-const std = (m: Tex.Pbr | null, metres: number, o: THREE.MeshStandardMaterialParameters = {}) => {
+export const cached = (k: string, f: () => Tex.Pbr) => { let m = maps.get(k); if (!m) maps.set(k, (m = f())); return m; };
+export const std = (m: Tex.Pbr | null, metres: number, o: THREE.MeshStandardMaterialParameters = {}) => {
   const set = (t: THREE.Texture) => { const q = t.clone(); q.repeat.set(1 / metres, 1 / metres); q.needsUpdate = true; return q; };
   return new THREE.MeshStandardMaterial({ ...(m ? { map: set(m.map), normalMap: set(m.normalMap), roughnessMap: set(m.orm), aoMap: null } : {}), roughness: 1, metalness: 0, ...o });
 };
 /** Textura a partir de una función que pinta color, altura y rugosidad por píxel. */
-function pixels(N: number, bump: number, f: (x: number, y: number) => [number, number, number, number, number]): Tex.Pbr {
+export function pixels(N: number, bump: number, f: (x: number, y: number) => [number, number, number, number, number]): Tex.Pbr {
   const [c, x] = Tex.canvas(N), [co, o] = Tex.canvas(N), a = x.createImageData(N, N), b = o.createImageData(N, N), h = new Float32Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i, [r, g, l, q, u] = f(i, j); a.data.set([r, g, l, 255], k * 4); h[k] = q; b.data.set([255, clamp(u, 0, 255), 0, 255], k * 4); }
   x.putImageData(a, 0, 0); o.putImageData(b, 0, 0);
   return { map: Tex.toTexture(c, true), normalMap: Tex.toTexture(Tex.normalFromHeight(h, N, bump), false), orm: Tex.toTexture(co, false) };
 }
 /** Madera: veta a lo largo de X, en tablas de `w` px con juntas, tono propio y largo irregular. */
-function wood(N: number, rows: number, len: number, base: [number, number, number], vary: number, seed: number, rough = 120): Tex.Pbr {
+export function wood(N: number, rows: number, len: number, base: [number, number, number], vary: number, seed: number, rough = 120): Tex.Pbr {
   const n = Tex.tileNoise(N, 4, 5, seed), fine = Tex.tileNoise(N, 64, 2, seed + 1), rng = makeRng(seed), H = N / rows;
   const tone = [...Array(rows * 8)].map(() => rng.range(-1, 1)), off = [...Array(rows)].map(() => rng.range(0, 1)), sh = tone.map(() => [rng.int(0, N - 1), rng.int(0, N - 1)]);
   return pixels(N, 1.5, (x, y) => {
@@ -67,22 +67,46 @@ const marble = () => { const N = 1024, a = Tex.tileNoise(N, 3, 6, 61), b = Tex.t
 /** Solera de cemento fratasado: manchas anchas, marcas de llana y alguna grieta. */
 function screed(): Tex.Pbr {
   const N = 1024, a = Tex.tileNoise(N, 2, 6, 81), b = Tex.tileNoise(N, 7, 4, 82), c = Tex.tileNoise(N, 120, 2, 83), d = Tex.tileNoise(N, 4, 5, 84);
-  return pixels(N, 0.7, (x, y) => { const k = y * N + x, sweep = Math.sin((Math.hypot(x - 300, y - 420) + a[k] * 260) * 0.09) * 0.5 + 0.5, cr = Math.abs(d[k] - 0.5) < 0.0016 ? 1 : 0, q = (0.84 + (a[k] - 0.5) * 0.5 + (b[k] - 0.5) * 0.16 + (c[k] - 0.5) * 0.05 + sweep * 0.02) * (1 - cr * 0.55); return [152 * q, 148 * q, 140 * q, 0.6 + c[k] * 0.06 + sweep * 0.05 - cr * 0.5, 178 - (a[k] - 0.5) * 120]; });
+  return pixels(N, 0.7, (x, y) => { const k = y * N + x, sweep = Math.sin((Math.hypot(x - 300, y - 420) + a[k] * 260) * 0.09) * 0.5 + 0.5, cr = Math.abs(d[k] - 0.5) < 0.0016 ? 1 : 0, q = (0.84 + (a[k] - 0.5) * 0.5 + (b[k] - 0.5) * 0.16 + (c[k] - 0.5) * 0.05 + sweep * 0.02) * (1 - cr * 0.3); return [152 * q, 148 * q, 140 * q, 0.6 + c[k] * 0.06 + sweep * 0.05 - cr * 0.5, 178 - (a[k] - 0.5) * 120]; });
 }
-/** Envases: 32 diseños en gris que cada caja tiñe de su color. */
+/** Marcas y productos inventados. */
+const MEDS = ['Dolorex', 'Calmavit', 'Tosilán', 'Dermasol', 'Gastrín', 'Oculina', 'Vitamar C', 'Rinofrés', 'Articul', 'Hidraplus'], FOOD = ['Galletas', 'Arroz', 'Café', 'Cacao', 'Pasta', 'Té verde', 'Lentejas', 'Azúcar', 'Harina', 'Tomate', 'Muesli', 'Sal marina'];
+/** Envases, 8 × 4: 0–9 de farmacia, 10–21 de comida (a todo color) y 22–31 neutros, que se tiñen. */
 function packs(): THREE.Texture {
-  const [c, x] = Tex.canvas(1024), r = makeRng(77), g = (v: number) => `rgb(${v},${v},${v})`;
-  for (let k = 0; k < 32; k++) { const X = (k % 8) * 128, Y = Math.floor(k / 8) * 256, W = 128, H = 256, base = r.int(225, 255), ink = r.int(30, 90), band = r.range(0.2, 0.6) * H; x.save(); x.beginPath(); x.rect(X, Y, W, H); x.clip(); x.translate(X, Y); x.fillStyle = g(base); x.fillRect(0, 0, W, H);
-    x.fillStyle = g(r.pick([250, 120, 90, 160])); if (k % 4 === 0) x.fillRect(0, band, W, H * 0.3); else if (k % 4 === 1) { x.beginPath(); x.arc(64, band, r.range(28, 46), 0, 7); x.fill(); } else if (k % 4 === 2) { x.beginPath(); x.moveTo(0, band); x.lineTo(W, band - 50); x.lineTo(W, H); x.lineTo(0, H); x.fill(); } else x.fillRect(0, 0, W, H * 0.24);
-    x.fillStyle = g(ink); const t = r.int(20, 60); for (let i = 0, a = 14; i < r.int(1, 2); i++) { x.fillRect(a, t + i * 26, r.range(50, 98), 16); } for (let i = 0; i < r.int(2, 6); i++) x.fillRect(14, H - 24 - i * 11, r.range(30, 96), 4); x.fillStyle = 'rgba(0,0,0,.16)'; x.fillRect(0, 0, 3, H); x.fillRect(W - 3, 0, 3, H); x.fillRect(0, H - 4, W, 4); x.restore(); }
-  const t = Tex.toTexture(c, true); t.generateMipmaps = true; return t;
+  const [c, x] = Tex.canvas(2048), r = makeRng(77), W = 256, H = 512;
+  for (let k = 0; k < 32; k++) {
+    x.save(); x.beginPath(); x.rect((k % 8) * W, Math.floor(k / 8) * H, W, H); x.clip(); x.translate((k % 8) * W, Math.floor(k / 8) * H);
+    if (k < 10) { const h = [205, 160, 28, 40, 280, 190, 22, 130, 352, 212][k], col = `hsl(${h},62%,42%)`; x.fillStyle = '#f7f8f6'; x.fillRect(0, 0, W, H); x.fillStyle = col; if (k % 3 === 0) { x.fillRect(0, H * 0.6, W, H); x.beginPath(); x.ellipse(W / 2, H * 0.62, W * 0.75, 60, 0, 0, 7); x.fill(); } else if (k % 3 === 1) x.fillRect(0, 0, W, H * 0.36); else { x.fillRect(0, 0, 44, H); x.fillRect(0, H - 70, W, 70); } x.fillStyle = `hsla(${h + 30},70%,60%,.8)`; x.beginPath(); x.arc(W * 0.7, H * 0.74, 38, 0, 7); x.fill();
+      x.fillStyle = k % 3 === 1 ? '#fff' : `hsl(${h},60%,24%)`; x.font = '800 50px Overpass'; x.fillText(MEDS[k], k % 3 === 2 ? 58 : 20, k % 3 === 1 ? 116 : 190, 184); x.fillStyle = '#5b6468'; x.font = '600 21px Overpass'; x.fillText(['20 comprimidos', '500 mg', 'jarabe 200 ml', 'crema SPF 50'][k % 4], k % 3 === 2 ? 58 : 22, 240, 180); for (let i = 0; i < 3; i++) x.fillRect(k % 3 === 2 ? 58 : 22, 262 + i * 13, 120 - i * 22, 4); }
+    else if (k < 22) { const q = k - 10, h = [34, 8, 22, 350, 48, 96, 78, 200, 42, 4, 30, 205][q], g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, `hsl(${h},${q % 4 === 3 ? 25 : 68}%,${q % 3 ? 44 : 80}%)`); g.addColorStop(1, `hsl(${h},66%,${q % 3 ? 28 : 62}%)`); x.fillStyle = g; x.fillRect(0, 0, W, H);
+      for (let i = 0; i < 22; i++) { x.fillStyle = `hsla(${h + r.range(-24, 24)},72%,${r.range(38, 78)}%,.85)`; x.beginPath(); x.ellipse(r.range(20, W - 20), r.range(H * 0.62, H * 0.92), r.range(16, 34), r.range(10, 22), r.range(0, 3), 0, 7); x.fill(); } x.fillStyle = 'rgba(253,248,234,.95)'; x.beginPath(); x.ellipse(W / 2, H * 0.32, 112, 76, 0, 0, 7); x.fill(); x.fillStyle = `hsl(${h},70%,24%)`; x.textAlign = 'center'; x.font = '400 50px Lobster'; x.fillText(FOOD[q], W / 2, H * 0.34, 196); x.font = '600 20px Overpass'; x.fillText(['500 g', '1 kg', '250 g'][q % 3], W / 2, H * 0.42); x.textAlign = 'left'; }
+    else { const v = r.int(222, 250), n = (q: number) => `rgb(${q},${q},${q})`; x.fillStyle = n(v); x.fillRect(0, 0, W, H); x.fillStyle = n(r.pick([120, 60, 170])); if (k % 4 === 0) x.fillRect(0, H * 0.34, W, H * 0.24); else if (k % 4 === 1) { x.beginPath(); x.arc(W / 2, H * 0.4, 74, 0, 7); x.fill(); } else if (k % 4 === 2) x.fillRect(24, H * 0.24, W - 48, 10); x.fillStyle = n(40); x.font = '700 42px "Josefin Sans"'; x.fillText(['norte', 'LUMO', 'kadre', 'Ona', 'VELT'][k % 5], 28, H * 0.2, 200); for (let i = 0; i < 4; i++) x.fillRect(28, H * 0.86 + i * 13, r.range(60, 180), 5); for (let i = 0; i < 16; i++) x.fillRect(180 + i * 3.4, H * 0.72, r.range(1, 2.8), 40); }
+    const e = x.createLinearGradient(0, 0, W, 0); e.addColorStop(0, 'rgba(0,0,0,.3)'); e.addColorStop(0.03, 'rgba(255,255,255,.12)'); e.addColorStop(0.06, 'rgba(0,0,0,0)'); e.addColorStop(0.95, 'rgba(0,0,0,0)'); e.addColorStop(1, 'rgba(0,0,0,.3)'); x.fillStyle = e; x.fillRect(0, 0, W, H); x.fillStyle = 'rgba(0,0,0,.2)'; x.fillRect(0, H - 5, W, 5); x.fillRect(0, 0, W, 3); x.restore();
+  }
+  return Tex.toTexture(c, true);
 }
+const TITLES = ['La marea baja', 'Cartas a Nadia', 'El faro', 'Tierra de nadie', 'Trece lunas', 'Atlas de sal', 'Los inquilinos', 'Verano corto', 'El relojero', 'Nieve en mayo', 'Mapas', 'La casa azul', 'Ceniza', 'Puerto viejo', 'Historia del pan', 'Un lugar aparte'];
+/** 32 lomos de libro con título, autor y sello. El canto superior sale de la última fila de píxeles (papel). */
+function spines(): THREE.Texture {
+  const [c, x] = Tex.canvas(2048, 1024), r = makeRng(88), W = 64, H = 1024;
+  for (let k = 0; k < 32; k++) {
+    const h = r.pick([4, 12, 24, 34, 44, 96, 150, 172, 200, 214, 224, 350]), light = r.chance(0.3), col = r.chance(0.16) ? '#1b1a19' : light ? `hsl(${h},${r.int(12, 34)}%,${r.int(74, 88)}%)` : `hsl(${h},${r.int(28, 62)}%,${r.int(20, 40)}%)`, ink = light ? `hsl(${h},40%,18%)` : r.pick(['#efe3c2', '#f4f1e8', '#d8b25a']);
+    x.save(); x.translate(k * W, 0); x.beginPath(); x.rect(0, 0, W, H); x.clip(); x.fillStyle = col; x.fillRect(0, 0, W, H); if (k % 3 === 0) { x.fillStyle = ink; for (const y of [70, 84, 880, 894]) x.fillRect(0, y, W, 4); } else if (k % 3 === 1) { x.fillStyle = `hsla(${h + 180},45%,50%,.8)`; x.fillRect(0, 0, W, 150); }
+    x.save(); x.translate(W / 2, 170); x.rotate(Math.PI / 2); x.fillStyle = ink; x.textBaseline = 'middle'; x.font = [`400 40px "Abril Fatface"`, '700 38px "Josefin Sans"', '400 46px "Bebas Neue"', '800 34px Overpass'][k % 4]; x.fillText(TITLES[k % 16], 0, 2, 430); x.font = '400 24px Overpass'; x.globalAlpha = 0.85; x.fillText(['R. Alcina', 'M. Ferrer', 'J. Oliver', 'C. Bru', 'P. Sanz'][k % 5], 480, 2, 190); x.restore(); x.fillStyle = ink; x.beginPath(); x.arc(W / 2, 950, 11, 0, 7); x.fill();
+    const e = x.createLinearGradient(0, 0, W, 0); e.addColorStop(0, 'rgba(0,0,0,.55)'); e.addColorStop(0.25, 'rgba(255,255,255,.1)'); e.addColorStop(0.7, 'rgba(0,0,0,0)'); e.addColorStop(1, 'rgba(0,0,0,.55)'); x.fillStyle = e; x.fillRect(0, 0, W, H); x.restore();
+  }
+  x.fillStyle = '#e4dcc6'; x.fillRect(0, H - 14, 2048, 14); return Tex.toTexture(c, true);
+}
+/** Tira de precios del canto de una balda, 1 m. */
+function prices(): THREE.Texture { const [c, x] = Tex.canvas(1024, 40), r = makeRng(5); x.fillStyle = '#d9dad7'; x.fillRect(0, 0, 1024, 40); for (let a = 10; a < 980; a += r.range(96, 150)) { x.fillStyle = r.chance(0.18) ? '#f3cf2e' : '#fdfdfb'; x.fillRect(a, 3, 78, 34); x.fillStyle = '#1a1a1a'; x.font = '800 24px Overpass'; x.fillText(`${r.int(1, 19)},${r.pick(['95', '50', '20', '99'])}`, a + 6, 27); x.fillRect(a + 62, 8, 10, 3); x.fillRect(a + 62, 14, 8, 3); } return Tex.toTexture(c, true); }
 const FLOORS: Record<Floor, [() => Tex.Pbr, number]> = {
   cemento: [screed, 5.2], laminado: [() => wood(1024, 8, 2, [176, 142, 104], 0.09, 21, 128), 1.6], parque: [() => wood(1024, 10, 2, [128, 92, 62], 0.13, 22, 104), 1.8], espiga: [() => herring(1024), 1.3],
   baldosa: [() => tiles(512, 4, () => [206, 198, 184], 70), 1.4], damero: [() => tiles(512, 4, (i, j) => ((i + j) % 2 ? [38, 36, 35] : [216, 208, 192]), 60), 1.4],
   hidraulico: [() => tiles(512, 2, (_i, _j, u, v) => { const x = Math.abs(u - 0.5) * 2, y = Math.abs(v - 0.5) * 2, r = Math.hypot(x, y), s = x + y; return r < 0.34 ? [152, 62, 44] : s < 0.82 ? [222, 208, 180] : Math.abs(s - 1) < 0.17 ? [58, 78, 92] : r > 1.12 ? [152, 62, 44] : [206, 176, 122]; }, 88), 0.8],
 };
 
+/** Un tono claro y sin apenas color no es madera: es lacado. */
+const HS = { h: 0, s: 0, l: 0 }, TC = new THREE.Color(), pale = (hex: number) => { TC.setHex(hex).getHSL(HS, THREE.SRGBColorSpace); return HS.l > 0.6 && HS.s < 0.2; };
 export interface Spot { x: number; z: number; r: number; label: string; act: string }
 
 export class Room {
@@ -91,6 +115,11 @@ export class Room {
   readonly spots: Spot[] = [];
   readonly mats: Record<MatName, THREE.Material>;
   readonly rng: Rng;
+  /** Grosor del revestimiento de cada pared lateral: lo que se cuelgue va por delante. */
+  readonly pad = { izq: 0, der: 0 };
+  /** Con etiquetas de precio en las baldas. */
+  tags = false;
+  private extra = new Map<string, THREE.Material>();
   private lists = new Map<THREE.Material, G[]>();
   private M = new THREE.Matrix4();
 
@@ -102,12 +131,16 @@ export class Room {
       pintura: std(null, 1, { vertexColors: true, roughness: 0.52 }), metal: std(null, 1, { vertexColors: true, roughness: 0.32, metalness: 0.9 }), tela: std(cached('tela', fabric), 0.16, { vertexColors: true }), piedra: std(cached('marmol', marble), 1.4, { vertexColors: true }),
       azulejo: std(cached('azulejo', () => tiles(512, 5, () => [236, 234, 228], 40)), 0.55, { color: o.tile ?? 0xffffff }), cristal: new THREE.MeshStandardMaterial({ color: 0xa8c4c4, transparent: true, opacity: 0.16, roughness: 0.04, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide }),
       luz: new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 4.6, 3), toneMapped: false }), negro: std(null, 1, { color: 0x0a0b0c, roughness: 0.12, metalness: 0.2 }),
-      envase: std(null, 1, { map: (packTex ??= packs()), vertexColors: true, roughness: 0.5 }),
+      envase: std(null, 1, { map: (packTex ??= packs()), vertexColors: true, roughness: 0.42 }),
+      vidrio: std(null, 1, { vertexColors: true, roughness: 0.06, metalness: 0.15, envMapIntensity: 1.8 }), fresco: std(null, 1, { vertexColors: true, roughness: 0.4 }), lomo: std(null, 1, { map: (spineTex ??= spines()), vertexColors: true, roughness: 0.6 }), precio: std(null, 1, { map: (priceTex ??= prices()), roughness: 0.45 }),
     };
   }
   /** Coloca lo que dibuje `f` girado y desplazado. Giros de 90 grados si lleva obstáculos. */
   at(x: number, z: number, ry: number, f: () => void, y = 0) { const old = this.M.clone(); this.M.multiply(new THREE.Matrix4().makeRotationY(ry).setPosition(x, y, z)); f(); this.M.copy(old); return this; }
-  geo(mat: MatName | THREE.Material, g: G, hex?: number) { const m = typeof mat === 'string' ? this.mats[mat] : mat; if ((m as THREE.MeshStandardMaterial).vertexColors) tint(g, hex ?? 0xffffff); else g.deleteAttribute('color'); g.applyMatrix4(this.M); const l = this.lists.get(m); if (l) l.push(g); else this.lists.set(m, [g]); return this; }
+  /** Material propio de esta sala, creado una sola vez. */
+  own(k: string, f: () => THREE.Material) { let m = this.extra.get(k); if (!m) this.extra.set(k, (m = f())); return m; }
+  /** Añade geometría. Sin `hex`, los colores por vértice que ya traiga se conservan. */
+  geo(mat: MatName | THREE.Material, g: G, hex?: number) { if (mat === 'madera' && hex !== undefined && pale(hex)) mat = 'pintura'; const m = typeof mat === 'string' ? this.mats[mat] : mat; if ((m as THREE.MeshStandardMaterial).vertexColors) { if (hex !== undefined || !g.attributes.color) tint(g, hex ?? 0xffffff); } else g.deleteAttribute('color'); g.applyMatrix4(this.M); const l = this.lists.get(m); if (l) l.push(g); else this.lists.set(m, [g]); return this; }
   /** Caja biselada apoyada en `y`. */
   box(mat: MatName | THREE.Material, hex: number, w: number, h: number, d: number, x = 0, y = 0, z = 0, b = 0.008) { return this.geo(mat, bevelBox(w, h, d, b, x, y + h / 2, z), hex); }
   soft(mat: MatName, hex: number, w: number, h: number, d: number, x: number, y: number, z: number, r: number, seg = 4) { return this.geo(mat, new RoundedBoxGeometry(w, h, d, seg, r).translate(x, y + h / 2, z), hex); }
@@ -156,17 +189,45 @@ export class Room {
   /** Estantería contra la pared (frente a +Z) con lo que ponga `fill` en cada balda. */
   shelves(w: number, h: number, d: number, n: number, hex: number, mat: MatName, fill: (y: number, w: number, d: number) => void, y0 = 0.12) {
     for (const s of [-1, 1]) this.box(mat, hex, 0.03, h, d, s * (w / 2 - 0.015), 0, 0); this.box(mat, hex, w, h, 0.015, 0, 0, -d / 2 + 0.008); this.box(mat, hex, w, 0.03, d, 0, h - 0.03, 0);
-    for (let i = 0; i < n; i++) { const y = y0 + ((h - y0 - 0.1) * i) / n; this.box(mat, hex, w - 0.06, 0.025, d - 0.02, 0, y, 0.005); fill(y + 0.025, w - 0.1, d - 0.06); }
+    for (let i = 0; i < n; i++) { const y = y0 + ((h - y0 - 0.1) * i) / n; this.box(mat, hex, w - 0.06, 0.025, d - 0.02, 0, y, 0.005); if (this.tags) { const g = new THREE.PlaneGeometry(w - 0.07, 0.036), uv = g.attributes.uv as THREE.BufferAttribute, o = this.rng.range(0, 1); for (let v = 0; v < 4; v++) uv.setX(v, uv.getX(v) * (w - 0.07) + o); this.geo('precio', g.translate(0, y + 0.01, d / 2 + 0.002)); } fill(y + 0.025, w - 0.1, d - 0.06); }
     return this.solid(-w / 2, -d / 2, w / 2, d / 2, h);
   }
-  /** Hilera de cajas de tamaños y colores variados. */
-  row(y: number, w: number, d: number, o: { w: [number, number]; h: [number, number]; gap?: number; cols: number[]; deep?: number; mat?: MatName }) {
-    const r = this.rng; for (let x = -w / 2; x < w / 2 - o.w[1];) { const q = r.range(...o.w), h = r.range(...o.h), c = r.pick(o.cols), n = r.int(1, 3), cell = r.int(0, 31), mat = o.mat ?? 'envase'; for (let i = 0; i < n && x < w / 2 - q; i++) { const g = new THREE.BoxGeometry(q, h, o.deep ?? Math.min(d, q * 1.4)), uv = g.attributes.uv as THREE.BufferAttribute; for (let v = 0; v < uv.count; v++) { const f = v >= 16 && v < 20; uv.setXY(v, ((cell % 8) + (f ? uv.getX(v) : 0.02)) / 8, 1 - (Math.floor(cell / 8) + 1 - (f ? uv.getY(v) : 0.02)) / 4); } this.geo(mat, g.translate(x + q / 2, y + h / 2, r.range(-0.02, 0.02)), c); x += q + (o.gap ?? 0.006); } if (r.chance(0.08)) x += q; }
+  /** Hilera de productos: cajas neutras que se tiñen, de farmacia, de comida (con botes entre medias) o libros. */
+  row(y: number, w: number, d: number, o: { w: [number, number]; h: [number, number]; gap?: number; cols: number[]; deep?: number; kind?: 'caja' | 'med' | 'comida' | 'libro' }) {
+    const r = this.rng, K = o.kind ?? 'caja', book = K === 'libro', from = K === 'med' ? 0 : K === 'comida' ? 10 : 22, to = K === 'med' ? 9 : K === 'comida' ? 21 : 31, lum = () => new THREE.Color().setScalar(r.range(0.82, 1)).getHex();
+    for (let x = -w / 2; x < w / 2 - o.w[1];) {
+      const q = r.range(...o.w), h = r.range(...o.h), c = K === 'caja' ? r.pick(o.cols) : lum(), n = book ? 1 : r.int(2, 4), cell = book ? r.int(0, 31) : r.int(from, to), can = !book && K !== 'caja' && r.chance(0.3), u0 = book ? cell / 32 : (cell % 8) / 8, us = book ? 1 / 32 : 1 / 8, v0 = book ? 0 : 1 - (Math.floor(cell / 8) + 1) / 4, vs = book ? 1 : 1 / 4;
+      for (let i = 0; i < n && x < w / 2 - q; i++) {
+        const deep = o.deep ?? Math.min(d, q * 1.4), z = r.range(-0.012, 0.012) + (book ? 0 : (d - deep) * 0.3);
+        if (can) { const g = new THREE.CylinderGeometry(q / 2, q / 2, h, 16, 1), uv = g.attributes.uv as THREE.BufferAttribute; for (let v = 0; v < uv.count; v++) { const side = v < 34; uv.setXY(v, u0 + us * (side ? Math.abs(((uv.getX(v) * 2 + 0.5) % 2) - 1) * 0.86 + 0.07 : 0.5), v0 + vs * (side ? uv.getY(v) : 0.98)); } this.geo('envase', g.rotateY(r.range(-0.5, 0.5)).translate(x + q / 2, y + h / 2, z), c); this.geo(K === 'med' ? 'pintura' : 'metal', new THREE.CylinderGeometry(q * 0.46, q * 0.47, 0.018, 16).translate(x + q / 2, y + h + 0.008, z), K === 'med' ? 0xf2f2ee : 0xc9a84a); }
+        else {
+          const g = new THREE.BoxGeometry(q, h, deep), uv = g.attributes.uv as THREE.BufferAttribute; for (let v = 0; v < uv.count; v++) { const f = v >= 16 && v < 20, top = book && v >= 8 && v < 12; uv.setXY(v, u0 + us * (f ? uv.getX(v) : 0.1), top ? 0.004 : v0 + vs * (f ? (book ? 0.02 + uv.getY(v) * 0.98 : uv.getY(v)) : book ? 0.05 : 0.96)); }
+          const lean = book && r.chance(0.05) ? r.range(0.08, 0.2) : 0; if (lean) g.translate(-q / 2, h / 2, 0).rotateZ(lean).translate(q / 2, -h / 2, 0); else if (!book) g.rotateY(r.range(-0.05, 0.05));
+          this.geo(book ? 'lomo' : 'envase', g.translate(x + q / 2 + lean * h, y + h / 2, z), c); x += lean * h;
+        }
+        x += q + (o.gap ?? 0.006);
+      }
+      if (r.chance(book ? 0.012 : 0.06)) x += q;
+    }
   }
-  bottles(y: number, w: number, z = 0) { const r = this.rng; for (let x = -w / 2 + 0.05; x < w / 2 - 0.05; x += r.range(0.085, 0.12)) { const h = r.range(0.24, 0.33), c = r.pick([0x1e3320, 0x3a1c0e, 0x6d3c12, 0xbfc8c4, 0x14251c, 0x8c5a1a, 0x2a1410]), R = 0.036; const g = new THREE.LatheGeometry([[0, 0], [R, 0], [R, h * 0.58], [R * 0.4, h * 0.74], [R * 0.36, h], [0, h]].map(([a, b]) => new THREE.Vector2(a, b)), 9).translate(x, y, z); this.geo('pintura', g, c); this.geo('pintura', new THREE.CylinderGeometry(R * 1.02, R * 1.02, h * 0.24, 9, 1, true).translate(x, y + h * 0.32, z), r.pick([0xe9dfc4, 0xd8c48c, 0xb23a2a, 0xf2efe6])); } }
+  /** Botellas de vidrio con etiqueta. */
+  bottles(y: number, w: number, z = 0) {
+    const r = this.rng; for (let x = -w / 2 + 0.05; x < w / 2 - 0.05; x += r.range(0.082, 0.105)) {
+      const h = r.range(0.25, 0.33), c = r.pick([0x16281a, 0x2a1408, 0x6d3c12, 0xaebbb6, 0x0e1a14, 0x9a5c14, 0x1f0d0a, 0x3a5a48]), R = r.range(0.033, 0.04), tall = r.chance(0.5), sh = tall ? 0.66 : 0.54, zz = z + r.range(-0.015, 0.015), dn = r.range(-0.7, 0.7);
+      this.geo('vidrio', new THREE.LatheGeometry([[0, 0], [R * 0.94, 0], [R, 0.008], [R, h * sh], [R * 0.86, h * (sh + 0.06)], [R * 0.4, h * (sh + 0.15)], [R * 0.36, h * 0.93], [R * 0.42, h * 0.935], [R * 0.42, h * 0.95]].map(([a, b]) => new THREE.Vector2(a, b)), 14).translate(x, y, zz), c);
+      this.cyl('pintura', r.pick([0x1b1b1b, 0x7a1616, 0xb8923a, 0xd9d6cc]), R * 0.44, R * 0.42, h * 0.1, x, y + h * 0.92, zz, 12);
+      const cell = r.int(22, 31), g = new THREE.CylinderGeometry(R * 1.015, R * 1.015, h * 0.27, 14, 1, true, dn - 1.1, 2.2), uv = g.attributes.uv as THREE.BufferAttribute; for (let v = 0; v < uv.count; v++) uv.setXY(v, ((cell % 8) + 0.06 + uv.getX(v) * 0.88) / 8, 1 - (Math.floor(cell / 8) + 0.05 + (1 - uv.getY(v)) * 0.6) / 4); this.geo('envase', g.translate(x, y + h * 0.34, zz), r.pick([0xf0e4c4, 0xe2cf98, 0xd8e0d8, 0xc8503a, 0xf6f3ea]));
+    }
+  }
+  /** Fruta u hogaza: esfera deformada con color irregular. */
+  lump(hex: number, r0: number, sx: number, sy: number, sz: number, x: number, y: number, z: number, crust = 0) {
+    const r = this.rng, g = new THREE.SphereGeometry(r0, 13, 9), p = g.attributes.position as THREE.BufferAttribute, col = new Float32Array(p.count * 3), a = new THREE.Color(hex).multiplyScalar(r.range(0.86, 1.08)), b = new THREE.Color(crust || hex).multiplyScalar(crust ? 1 : 0.62), c = new THREE.Color(), s = r.range(0, 9);
+    for (let i = 0; i < p.count; i++) { const X = p.getX(i) / r0, Y = p.getY(i) / r0, Z = p.getZ(i) / r0, n = Math.sin(X * 5 + s) * Math.sin(Z * 6 + s * 2) * Math.sin(Y * 4 + s); const k = crust ? clamp(Math.sin((X + Y * 0.3) * 11 + s) * 2 - 0.9, 0, 1) * clamp(Y * 2, 0, 1) : clamp(Math.abs(Y) ** 6 + n * 0.35, 0, 1), d = crust ? 1 + k * 0.05 + n * 0.05 : 1 - (Y > 0.94 ? 0.12 : 0); p.setXYZ(i, X * r0 * d * sx, Y * r0 * d * sy, Z * r0 * d * sz); c.lerpColors(a, b, k); if (Y < -0.3) c.multiplyScalar(1 + (Y + 0.3) * 0.5); col.set([c.r, c.g, c.b], i * 3); }
+    g.computeVertexNormals(); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return this.geo('fresco', g.rotateY(crust ? r.range(-0.2, 0.2) : r.range(0, 6)).rotateX(crust ? 0 : r.range(-0.5, 0.5)).translate(x, y, z));
+  }
   /** Mostrador con encimera; el cliente se queda en +Z. */
   counter(w: number, d: number, h: number, hex: number, top: MatName, topHex: number, act: string | null) {
-    this.box('madera', hex, w, h - 0.04, d, 0, 0, 0, 0.012); for (let i = 0; i < Math.round(w / 0.6); i++) this.box('madera', hex, w / Math.round(w / 0.6) - 0.08, h - 0.28, 0.02, -w / 2 + (w / Math.round(w / 0.6)) * (i + 0.5), 0.14, d / 2 + 0.008, 0.006); this.box(top, topHex, w + 0.08, 0.045, d + 0.1, 0, h - 0.045, 0.01, 0.012);
+    this.box('negro', 0, w - 0.06, 0.09, d - 0.1); this.box('madera', hex, w, h - 0.13, d, 0, 0.09, 0, 0.012); for (let i = 0; i < Math.round(w / 0.6); i++) this.box('madera', hex, w / Math.round(w / 0.6) - 0.08, h - 0.28, 0.02, -w / 2 + (w / Math.round(w / 0.6)) * (i + 0.5), 0.14, d / 2 + 0.008, 0.006); this.box(top, topHex, w + 0.08, 0.045, d + 0.1, 0, h - 0.045, 0.01, 0.012);
     this.solid(-w / 2, -d / 2, w / 2, d / 2, h); if (act) this.spot(0, d / 2 + 0.75, 1.15, act, 'comprar'); return this;
   }
   till(x: number, y: number) { this.box('pintura', 0x26282b, 0.3, 0.09, 0.3, x, y, 0); this.at(x, -0.02, 0, () => { this.geo('pintura', bevelBox(0.32, 0.22, 0.025, 0.006).rotateX(0.25).translate(0, y + 0.24, 0), 0x17191b); }); return this; }
@@ -192,9 +253,11 @@ export class Room {
     mesh.renderOrder = 1; this.group.add(mesh);
   }
 
+  /** Lo que no necesita proyectar sombra: suelo, luces y género menudo, que ya oscurece la oclusión. */
+  private get flat(): THREE.Material[] { const m = this.mats; return [m.luz, m.suelo, m.fresco, m.lomo, m.precio, m.envase]; }
   finish(): this {
     this.contact();
-    for (const [mat, l] of this.lists) { const m = new THREE.Mesh(merged(l), mat), see = (mat as THREE.Material).transparent; m.castShadow = !see && mat !== this.mats.luz && mat !== this.mats.suelo; m.receiveShadow = !see; this.group.add(m); }
+    for (const [mat, l] of this.lists) { const m = new THREE.Mesh(merged(l), mat), see = (mat as THREE.Material).transparent; m.castShadow = !see && !this.flat.includes(mat); m.receiveShadow = !see; this.group.add(m); }
     this.lists.clear(); return this;
   }
 }
