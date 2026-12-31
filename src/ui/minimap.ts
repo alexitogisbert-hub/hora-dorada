@@ -3,10 +3,11 @@ import { SHOPS } from '../gameplay/shops';
 import type { ShopDoor } from '../world/plan';
 import { KIND_COLOR } from '../gameplay/markers';
 import type { Missions } from '../gameplay/missions';
-import type { P2 } from '../gameplay/route';
-import type { CityPlan } from '../world/plan';
+import { toWorld, type Frame, type P } from '../world/geo';
+import { NX, NZ, OX, OZ, STEP } from '../world/land';
+import type { CityPlan, Rect } from '../world/plan';
 
-const PX = 1.6;
+const PX = 1.25;
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 
 export class Minimap {
@@ -22,23 +23,29 @@ export class Minimap {
     const L = p.limit, M = 40; this.ox = L.x0 - M; this.oz = L.z0 - M;
     this.base.width = (L.x1 - L.x0 + 2 * M) * PX; this.base.height = (L.z1 - L.z0 + 2 * M) * PX;
     const c = this.base.getContext('2d')!;
-    const R = (r: { x0: number; z0: number; x1: number; z1: number }, col: string) => { c.fillStyle = col; c.fillRect((r.x0 - this.ox) * PX, (r.z0 - this.oz) * PX, (r.x1 - r.x0) * PX, (r.z1 - r.z0) * PX); };
-    c.fillStyle = '#1b1e24'; c.fillRect(0, 0, this.base.width, this.base.height);
-    R({ x0: this.ox, x1: p.seaX, z0: this.oz, z1: L.z1 + M }, '#143746');
-    R({ x0: p.seaX, x1: p.bounds.x0, z0: L.z0, z1: L.z1 }, '#4a4840');
-    R(p.bounds, '#8d9096');
-    for (const b of p.blocks) R(b, b.type === 'P' ? '#2f5236' : b.type === 'L' ? '#5c4f74' : b.type === 'Z' ? '#57544b' : '#363a42');
-    for (const b of p.buildings) if (!b.ring) R(b, '#24272e');
+    const X = (x: number) => (x - this.ox) * PX, Z = (z: number) => (z - this.oz) * PX, poly = (q: P[], col: string) => { c.fillStyle = col; c.beginPath(); q.forEach(([x, z], i) => (i ? c.lineTo(X(x), Z(z)) : c.moveTo(X(x), Z(z)))); c.fill(); };
+    const R = (r: Rect, col: string, f?: Frame) => { const q: P[] = [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]]; poly(f ? q.map(([x, z]) => toWorld(f, x, z)) : q, col); };
+    const line = (q: P[], w: number, col: string) => { c.strokeStyle = col; c.lineWidth = w * PX; c.lineCap = c.lineJoin = 'round'; c.beginPath(); q.forEach(([x, z], i) => (i ? c.lineTo(X(x), Z(z)) : c.moveTo(X(x), Z(z)))); c.stroke(); };
+    c.fillStyle = '#143746'; c.fillRect(0, 0, this.base.width, this.base.height);
+    // relieve: arena, campo y monte, a partir de la malla del terreno
+    const t = document.createElement('canvas'); t.width = NX; t.height = NZ; const x = t.getContext('2d')!, img = x.createImageData(NX, NZ), { h, inland } = p.land;
+    for (let i = 0; i < NX * NZ; i++) { const d = inland[i], k = Math.min(1, Math.max(0, h[i]) / 120), s = 1 + ((h[i] - (h[i - 1] ?? h[i])) + (h[i] - (h[i - NX] ?? h[i]))) * 0.025, m = Math.max(0, Math.min(1, (d - 26) / 20)); img.data.set([(118 + (44 + 34 * k - 118) * m) * s, (104 + (64 + 16 * k - 104) * m) * s, (76 + (48 + 14 * k - 76) * m) * s, Math.max(0, Math.min(1, (d + 4) / 8)) * 255], i * 4); }
+    x.putImageData(img, 0, 0); c.imageSmoothingQuality = 'high'; c.drawImage(t, X(OX - STEP / 2), Z(OZ - STEP / 2), NX * STEP * PX, NZ * STEP * PX);
+    for (const q of p.towns) poly(q, '#8d9096'); for (const e of p.net.edges) line(e.pts, e.w, e.dead ? '#6b6e74' : '#8d9096');
+    for (const w of p.walks) poly([w.a, w.b, w.c, w.d], '#4a4840');
+    for (const b of p.blocks) poly(b.kerb, b.type === 'P' || b.isle ? '#2f5236' : b.type === 'L' ? '#5c4f74' : b.type === 'Z' ? '#57544b' : '#363a42');
+    for (const g of p.greens) if (!g.path) poly(g.q, '#2f5236');
+    for (const b of p.buildings) R(b, '#24272e', b.f); for (const b of p.sheds) R(b, '#2c3036', b.f); for (const b of p.houses) { R(b.body, '#24272e', b.f); if (b.pool) R(b.pool, '#2d7c8c', b.f); }
     R(p.garage.building, '#1f4a66');
   }
 
-  draw(s: { x: number; z: number; heading: number; speed: number; car: { x: number; z: number } | null; inCar: boolean; home: { x: number; z: number }; shops: ShopDoor[]; missions: Missions; route: P2[] | null; police: { x: number; z: number }[] }) {
+  draw(s: { x: number; z: number; heading: number; speed: number; car: { x: number; z: number } | null; inCar: boolean; home: { x: number; z: number }; shops: ShopDoor[]; missions: Missions; route: P[] | null; police: { x: number; z: number }[] }) {
     const c = this.ctx, W = this.el.width, r = W / 2, m = s.missions;
     const target = s.inCar ? 1.55 - Math.min(0.6, s.speed / 90) : 2.7;
     this.zoom += (target - this.zoom) * 0.08;
     const k = this.zoom, cos = Math.cos(s.heading + Math.PI), sin = Math.sin(s.heading + Math.PI);
     // girar el mundo para que «adelante» quede arriba
-    const T = (x: number, z: number): P2 => { const dx = (x - s.x) * k, dz = (z - s.z) * k; return [r + dx * cos - dz * sin, r + 34 + dx * sin + dz * cos]; };
+    const T = (x: number, z: number): P => { const dx = (x - s.x) * k, dz = (z - s.z) * k; return [r + dx * cos - dz * sin, r + 34 + dx * sin + dz * cos]; };
     c.save();
     c.beginPath(); c.rect(0, 0, W, W); c.clip();
     c.fillStyle = '#1b1e24'; c.fillRect(0, 0, W, W);
@@ -56,7 +63,7 @@ export class Minimap {
       c.beginPath(); c.arc(px, py, size, 0, 7); c.fillStyle = col; c.fill(); c.lineWidth = 3; c.strokeStyle = 'rgba(10,12,16,.9)'; c.stroke();
       if (glyph) { c.fillStyle = '#12141a'; c.font = `800 ${size * 1.35}px Overpass`; c.textAlign = 'center'; c.textBaseline = 'middle'; if (glyph === '^') { c.beginPath(); c.moveTo(px, py - size * 0.5); c.lineTo(px + size * 0.5, py + size * 0.36); c.lineTo(px - size * 0.5, py + size * 0.36); c.fill(); } else if (glyph === 'o') { c.beginPath(); c.arc(px, py, size * 0.42, 0, 7); c.fill(); } else if (glyph === 'casa') { const q = size * 0.62; c.beginPath(); c.moveTo(px, py - q); c.lineTo(px + q, py); c.lineTo(px + q * 0.66, py); c.lineTo(px + q * 0.66, py + q * 0.8); c.lineTo(px - q * 0.66, py + q * 0.8); c.lineTo(px - q * 0.66, py); c.lineTo(px - q, py); c.fill(); } else c.fillText(glyph, px, py + size * 0.14); }
     };
-    for (const z of m.zones) icon((z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2, hex(KIND_COLOR.drift), 12, false, 'D');
+    for (const z of m.zones) icon(...toWorld(z.f, (z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2), hex(KIND_COLOR.drift), 12, false, 'D');
     for (const q of m.radars) icon(q.x, q.z, hex(KIND_COLOR.radar), 12, false, 'R');
     // los maletines solo se detectan de cerca: hay que buscarlos
     for (const p of m.points) {

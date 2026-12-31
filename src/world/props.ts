@@ -91,6 +91,19 @@ export function tree(seed: number) {
   return { wood: merged(wood), leaves };
 }
 
+/** El mismo árbol para verlo de lejos: tronco simple y unas pocas tarjetas grandes. */
+export function treeFar(seed: number): THREE.BufferGeometry {
+  const full = tree(seed).leaves, P = full.attributes.position, N = full.attributes.normal, n = P.count / 4, pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [], c = new V(), v = new V();
+  for (let q = 0; q < n; q += 6) {
+    c.set(0, 0, 0); for (let k = 0; k < 4; k++) c.add(v.fromBufferAttribute(P, q * 4 + k)); c.multiplyScalar(0.25); const b = pos.length / 3;
+    for (let k = 0; k < 4; k++) { v.fromBufferAttribute(P, q * 4 + k).sub(c).multiplyScalar(2.05).add(c); pos.push(v.x, v.y, v.z); nor.push(N.getX(q * 4 + k), N.getY(q * 4 + k), N.getZ(q * 4 + k)); uv.push(k === 0 || k === 3 ? 0 : 1, k < 2 ? 0 : 1); const l = 0.62 + (c.y - 3.4) * 0.14; col.push(l, l, l); }
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  const b = pos.length / 3; for (const [x, z] of [[-0.17, 0], [0.17, 0], [0, -0.17], [0, 0.17]]) for (const y of [0, 3.6]) { pos.push(x, y, z); nor.push(0, 0.5, 0.8); uv.push(0.5, 0.5); col.push(0.42, 0.3, 0.22); }
+  idx.push(b, b + 2, b + 3, b, b + 3, b + 1, b + 4, b + 6, b + 7, b + 4, b + 7, b + 5);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); return g;
+}
+
 /** Matas de jardinera con las mismas tarjetas de hojas que los árboles. */
 export function shrub(): THREE.BufferGeometry {
   const rng = makeRng(77), list: THREE.BufferGeometry[] = [];

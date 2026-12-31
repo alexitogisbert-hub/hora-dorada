@@ -1,6 +1,5 @@
 import './ui/style.css';
 import { Game } from './game';
-import { route } from './gameplay/route';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const ui = document.getElementById('ui')!;
@@ -19,6 +18,6 @@ if (!document.createElement('canvas').getContext('webgl2')) {
   fatal('Falta WebGL 2', 'Activa la aceleración por hardware en los ajustes del navegador o prueba con Chrome, Edge o Firefox actualizados.');
 } else {
   const game = new Game(canvas, ui);
-  if (import.meta.env.DEV) Object.assign(window, { game, __route: route }); // consola de depuración, solo en desarrollo
+  if (import.meta.env.DEV) Object.assign(window, { game }); // consola de depuración, solo en desarrollo
   game.load().catch((e: Error) => { console.error(e); fatal('No se pudo arrancar', e.message); });
 }

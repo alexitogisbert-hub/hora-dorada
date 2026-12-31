@@ -10,7 +10,9 @@ export interface CarInput { throttle: number; brake: number; steer: number; hand
 export interface CarTuning { topSpeed: number; accel: number; grip: number }
 
 /** Cuerpo rígido 2D compartido por el jugador, el tráfico y los coches aparcados. */
-export interface Body extends Obb { vx: number; vz: number; w: number; mass: number; inertia: number }
+export interface Body extends Obb {
+  /** Altura del suelo bajo el coche. */
+  y?: number; vx: number; vz: number; w: number; mass: number; inertia: number }
 
 export const GEARS = [0.17, 0.31, 0.46, 0.63, 0.81, 1.04];
 const G = 9.81, CG_H = 0.5;
@@ -249,7 +251,7 @@ export function collideStatic(a: Body, grid: ColliderGrid, onHit?: (h: Hit) => v
   for (let iter = 0; iter < 4; iter++) {
     let any = false;
     for (const b of grid.query(a.x - r, a.z - r, a.x + r, a.z + r, nearby)) {
-      if (b.y1 < 0.4 || b.y0 > 1.3) continue;
+      const y = a.y ?? 0; if (b.y1 < y + 0.38 || b.y0 > y + 1.3) continue;
       const ct = obbContact(a, boxToObb(b, boxObb), contact);
       if (!ct) continue;
       any = true;

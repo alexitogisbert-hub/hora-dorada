@@ -17,7 +17,6 @@ import { Combo } from './gameplay/combo';
 import { AREAS, HOME_COSTS, levelOf, maxHealth, mealHeal, regenTo } from './gameplay/home';
 import { Markers } from './gameplay/markers';
 import { Missions } from './gameplay/missions';
-import { route, type P2 } from './gameplay/route';
 import { JACKETS, owned, SHOPS, TROUSERS } from './gameplay/shops';
 import { COLORS, NEONS, tuningOf } from './gameplay/upgrades';
 import { Indoor } from './indoor';
@@ -27,7 +26,10 @@ import { Pipeline } from './render/pipeline';
 import { Hud } from './ui/hud';
 import { Minimap } from './ui/minimap';
 import { buildCity, cullDetails, roadMeshes, type City } from './world/city';
-import { createPlan, laneOffset, makeGround, type CityPlan, type ShopDoor } from './world/plan';
+import type { P } from './world/geo';
+import { PLACES } from './world/map';
+import { laneOf } from './world/network';
+import { createPlan, type CityPlan, type ShopDoor } from './world/plan';
 import { shopInfo } from './world/shopfronts';
 import { setAnisotropy } from './world/textures';
 import { Sky } from './world/sky';
@@ -61,7 +63,7 @@ export class Game {
   private ground!: (x: number, z: number) => number;
   private spotL = new THREE.SpotLight(0xfff1d8, 0, 75, 0.46, 0.75, 1.35);
   private neonLight = new THREE.PointLight(0xffffff, 0, 7, 1.8);
-  private acc = 0; private orbit = 0; private shiftGear = 1; private routeT = 0; private path: P2[] | null = null;
+  private acc = 0; private orbit = 0; private shiftGear = 1; private routeT = 0; private path: P[] | null = null;
   private exiting = false; private beepAt = 0; private last = 0; private driftHold = 0; private scrapeT = 0; private hornT = 0;
   /** Subiendo a un coche: null es el propio. */
   private board: { v: Vehicle | null; t: number; x: number; z: number; h: number; h1: number; side: number; end: number; pulled: boolean; tug: boolean; sit: boolean } | null = null;
@@ -86,9 +88,9 @@ export class Game {
     const tick = async (label: string) => { title.progress(++n / 17, label); await new Promise((r) => setTimeout(r, 0)); };
     await tick('Trazando la ciudad');
     setAnisotropy(Math.min(8, this.pipe.renderer.capabilities.getMaxAnisotropy()));
-    this.grid = new ColliderGrid(this.plan.boxes);
-    this.ground = makeGround(this.plan);
+    this.ground = this.plan.land.ground;
     this.city = await buildCity(this.plan, tick);
+    this.grid = new ColliderGrid(this.plan.boxes); // después de la ciudad, que añade los postes de los semáforos
     this.scene.add(this.city.group);
     this.sky = new Sky(this.scene, this.pipe.renderer);
     this.pipe.setSun(this.sky.light);
@@ -96,12 +98,12 @@ export class Game {
     await tick('Cargando coches y gente');
     const models = await loadModels();
     await tick('Repartiendo tráfico');
-    this.traffic = new Traffic(this.plan, this.grid, this.ground, this.scene, models.car.get('wheelLow')!, (f) => this.city.setSignals(f));
+    this.traffic = new Traffic(this.plan, this.grid, this.ground, this.scene, models.car.get('wheelLow')!, (f, x, z) => this.city.setSignals(f, x, z));
     this.traffic.onHorn = (d) => { if (this.hornT <= 0 && d < 40) { this.audio.horn(1 - d / 45); this.hornT = 3; } };
     this.model = buildPlayerCar(models.car);
     this.person = new PlayerModel(models.player);
     this.people = new People(this.plan, this.grid, this.ground, models.people, this.scene);
-    this.walk = new WalkBody(this.grid, this.ground, this.plan.limit);
+    this.walk = new WalkBody(this.grid, this.ground, this.plan.limit, (b, m) => this.plan.land.confine(b, m));
     this.hero = new Hero(this.walk, this.person, this.grid, this.audio); this.setupHero();
     this.police = new Police(this.plan, this.grid, this.ground, this.traffic, this.people, models.officers, this.scene); this.setupPolice();
     this.street = this.walk; this.indoor = new Indoor(this.pipe, models); this.applyLook(); this.hero.health = this.hero.max;
@@ -131,12 +133,15 @@ export class Game {
 
   /** Avenida Central, mirando al mar y a la puesta de sol. */
   private spawn() {
-    const r = this.plan.roadsZ[2];
-    this.car = this.own; this.ride = null;
-    this.car.place(this.plan.roadsX[4].c + 48, r.c - laneOffset(0), -Math.PI / 2);
-    this.rig.snapBehind(-Math.PI / 2);
-    // despejar la salida
-    this.traffic.cars.forEach((v) => { if (v.npc && Math.hypot(v.x - this.car.x, v.z - this.car.z) < 28) v.x += 9999; });
+    this.car = this.own; this.ride = null; this.onLane(51, -187.3, -Math.PI / 2);
+    this.rig.snapBehind(this.car.heading);
+    this.traffic.clear(this.car.x, this.car.z, 28); // despejar la salida
+  }
+
+  /** Coloca el coche en el carril derecho de la calle más cercana, en el sentido que más se parezca al rumbo dado. */
+  private onLane(x: number, z: number, heading: number) {
+    const net = this.plan.net, n = net.nearest(x, z), S = { x: 0, z: 0, hx: 0, hz: 1 }, s = clamp(n.s, Math.min(n.e.sa, n.e.len / 2), Math.max(n.e.len - n.e.sb, n.e.len / 2)); net.at(n.e, s, 0, S);
+    const d = n.e.oneway || Math.sin(heading) * S.hx + Math.cos(heading) * S.hz >= 0 ? 1 : -1; net.at(n.e, s, d * laneOf(n.e, 0), S); this.car.place(S.x, S.z, Math.atan2(S.hx * d, S.hz * d));
   }
 
   private setupMissions() {
@@ -318,10 +323,10 @@ export class Game {
   }
   /** Coche al que se puede subir: 'own', uno de la calle o ninguno. */
   private nearCar(): 'own' | Vehicle | null {
-    const w = this.walk, c = this.own; if (this.inCar || w.y > c.y + 1.2 && w.y > 1.2) return null;
+    const w = this.walk, c = this.own; if (this.inCar) return null; const low = Math.abs(w.y - this.ground(w.x, w.z)) < 1; if (!low && w.y > c.y + 1.2) return null;
     const dx = w.x - c.x, dz = w.z - c.z, s = Math.sin(c.heading), k = Math.cos(c.heading), d = Math.hypot(Math.max(0, Math.abs(dx * s + dz * k) - c.halfL), Math.max(0, Math.abs(dx * k - dz * s) - c.halfW));
     if (d < 1.7 && Math.abs(w.y - c.y) < 1.2) return 'own';
-    return w.y < 1 ? this.traffic.nearest(w.x, w.z, 1.7) : null;
+    return low ? this.traffic.nearest(w.x, w.z, 1.7) : null;
   }
   /** Empieza a subir: va a la puerta, tira de la manilla y, si hay conductor, lo saca. */
   private startBoard(t: 'own' | Vehicle) {
@@ -417,11 +422,7 @@ export class Game {
 
   /** Devuelve el coche a la calzada más cercana si se queda encajado. */
   recover() {
-    const { car: c, plan: p } = this, near = (a: { c: number }[], v: number) => a.reduce((b, r) => (Math.abs(r.c - v) < Math.abs(b.c - v) ? r : b));
-    const rx = near(p.roadsX, c.x), rz = near(p.roadsZ, c.z);
-    if (Math.abs(rx.c - c.x) < Math.abs(rz.c - c.z)) { const d = Math.cos(c.heading) >= 0 ? 1 : -1; c.place(rx.c - d * laneOffset(0), clamp(c.z, p.roadsZ[0].c, p.roadsZ[8].c), d > 0 ? 0 : Math.PI); }
-    else { const d = Math.sin(c.heading) >= 0 ? 1 : -1; c.place(clamp(c.x, p.roadsX[0].c, p.roadsX[8].c), rz.c + d * laneOffset(0), (d * Math.PI) / 2); }
-    this.traffic.cars.forEach((v) => { if (v.npc && Math.hypot(v.x - c.x, v.z - c.z) < 9) v.x += 9999; });
+    const c = this.car; this.onLane(c.x, c.z, c.heading); this.traffic.clear(c.x, c.z, 9);
     this.combo.reset(); this.rig.snapBehind(c.heading); this.rig.cut();
   }
 
@@ -505,7 +506,7 @@ export class Game {
       if (!this.inCar && !hero.model.doll && !this.board) {
         this.walk.step(STEP, wx, wz, jump); jump = false;
         if (this.walk.landed > 0) hero.touchdown(this.walk.landed);
-        const hit = this.walk.y < 1.2 ? this.traffic.pushPerson(this.walk, 0.33, [c]) : null; if (hit) hero.hit(hit.vx, hit.vz, hit.side);
+        const hit = this.walk.y - this.ground(this.walk.x, this.walk.z) < 1.1 ? this.traffic.pushPerson(this.walk, 0.33, [c]) : null; if (hit) hero.hit(hit.vx, hit.vz, hit.side);
       }
     }
     const who = this.inCar ? c : this.walk;
@@ -521,17 +522,23 @@ export class Game {
     this.missions.update(dt, { x: who.x, y: who.y, z: who.z, inCar: this.inCar, kmh: c.kmh });
     const job = this.missions.job;
     if (job) {
-      if ((this.routeT -= dt) <= 0) { this.routeT = 0.4; this.path = route(this.plan, who.x, who.z, job.target.x, job.target.z).pts; }
+      if ((this.routeT -= dt) <= 0) { this.routeT = 0.4; this.path = this.plan.net.route(who.x, who.z, job.target.x, job.target.z).pts; }
       const s = Math.ceil(job.time); if (job.time < 10 && s !== this.beepAt) { this.beepAt = s; this.audio.beep(s <= 3); }
     }
 
+    // aviso al entrar en un barrio
+    const at = PLACES.find((q) => ((who.x - q.x) / q.rx) ** 2 + ((who.z - q.z) / q.rz) ** 2 < 1)?.name ?? null; this.placeT -= dt;
+    if (at && at !== this.where && this.placeT <= 0 && !this.police.level) { if (this.where !== '') { this.hud.announce(at, 'Benji City', 'var(--ink)', 2.6); this.placeT = 20; } this.where = at; } else if (this.where === '') this.where = at ?? 'fuera';
+
     if (this.inCar) this.rig.car(dt, c, i); else this.rig.foot(dt, this.walk, this.person, i);
   }
+  private where = ''; private placeT = 0;
 
   /** Red de seguridad: ni valores no válidos ni posiciones fuera del mapa. */
   private keepInside() {
     const c = this.car, L = this.plan.limit;
     if (!Number.isFinite(c.x + c.z + c.vx + c.vz + c.w + c.heading)) { this.spawn(); return; }
+    this.plan.land.confine(c, 3);
     if (c.x < L.x0 - 1 || c.x > L.x1 + 1 || c.z < L.z0 - 1 || c.z > L.z1 + 1) { c.x = clamp(c.x, L.x0 + 3, L.x1 - 3); c.z = clamp(c.z, L.z0 + 3, L.z1 - 3); c.vx *= 0.3; c.vz *= 0.3; }
   }
 
@@ -571,7 +578,7 @@ export class Game {
     const { car: c, own: o, model: m, sky } = this, playing = this.state === 'play';
     if (this.indoor.now) { this.syncIndoor(dt); return; }
     const who = this.inCar ? c : this.walk; this.pipe.before = null;
-    this.focus.set(who.x, 0, who.z);
+    this.focus.set(who.x, who.y, who.z);
     this.camera.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
     this.focus.addScaledVector(tmpV, sky.shadowRange * 0.55);
     sky.overcast = this.weather.rain;
@@ -661,8 +668,7 @@ export class Game {
       out.matrixWorld.decompose(eye.position, eye.quaternion, eye.scale); eye.lookAt(d.x + d.nx * 60, 1.6, d.z + d.nz * 60); eye.updateMatrixWorld(); people.update(t, eye, this.near, null, night, wx.rain);
     }
     // ¿llega el sol a la puerta o lo tapa el edificio de enfrente?
-    const v = sky.sunDir, x = d.x + d.nx * 0.8, z = d.z + d.nz * 0.8, B = this.plan.limit;
-    const L = Math.min(160, ((v.x > 0 ? B.x1 : B.x0) - x) / (v.x || 1e-6) - 0.5, ((v.z > 0 ? B.z1 : B.z0) - z) / (v.z || 1e-6) - 0.5); // sin contar los muros invisibles del borde
+    const v = sky.sunDir, x = d.x + d.nx * 0.8, z = d.z + d.nz * 0.8, L = 160;
     this.sunFree = damp(this.sunFree, v.y > 0.02 && this.grid.sweep(x, 1.5, z, x + v.x * L, 1.5 + v.y * L, z + v.z * L, 0) >= 1 ? 1 : 0, 3, dt);
     indoor.daylight(sky.light, v, fog, sky.exposure, this.sunFree);
     traffic.sync(out, night);

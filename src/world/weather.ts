@@ -84,7 +84,7 @@ export class Weather {
     while (this.due >= 1) {
       this.due--;
       const i = this.next = (this.next + 1) % SPLASH, a = f + (Math.random() - 0.5) * 1.9, r = 1.5 + Math.random() * 13, x = cam.position.x + Math.sin(a) * r, z = cam.position.z + Math.cos(a) * r;
-      this.sp[i * 3] = x; this.sp[i * 3 + 1] = clamp(roofY > 1 ? roofY : this.ground(x, z), 0, 200) + 0.07; this.sp[i * 3 + 2] = z; this.age[i] = 0;
+      this.sp[i * 3] = x; this.sp[i * 3 + 1] = clamp(roofY > 1 ? roofY : this.ground(x, z), -5, 400) + 0.07; this.sp[i * 3 + 2] = z; this.age[i] = 0;
     }
     this.splash.geometry.attributes.position.needsUpdate = true; this.splash.geometry.attributes.age.needsUpdate = true;
   }

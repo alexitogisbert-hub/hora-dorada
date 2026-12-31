@@ -1,11 +1,15 @@
 /**
- * Colisiones estáticas: cajas alineadas a los ejes dentro de una rejilla espacial.
+ * Colisiones estáticas: cajas (alineadas a los ejes o giradas) dentro de una rejilla espacial.
  * El coche las resuelve como OBB contra caja en 2D; el peatón, como cilindro con altura.
  */
 
+import { toLocal, toWorld, type Frame } from '../world/geo';
+
 export type ColliderKind = 'wall' | 'pole' | 'fence' | 'step';
 
+/** Con `f`, las medidas horizontales van en ese sistema local girado. */
 export interface Box {
+  f?: Frame;
   x0: number;
   z0: number;
   x1: number;
@@ -13,6 +17,8 @@ export interface Box {
   y0: number;
   y1: number;
   kind: ColliderKind;
+  /** Muro invisible: frena el paso, pero no tapa la vista ni el sol. */
+  ghost?: boolean;
 }
 
 export interface Obb {
@@ -33,18 +39,33 @@ export interface Contact {
   pz: number;
 }
 
+/** ¿Cae el punto dentro de la caja, con un margen? */
+export function within(b: Box, x: number, z: number, r: number): boolean {
+  const f = b.f; if (f) { const dx = x - f.x, dz = z - f.z; x = dx * f.c - dz * f.s; z = dx * f.s + dz * f.c; }
+  return x > b.x0 - r && x < b.x1 + r && z > b.z0 - r && z < b.z1 + r;
+}
+
 const CELL = 16;
 
 export class ColliderGrid {
   private cells = new Map<number, number[]>();
   private stamp: Uint32Array;
   private tick = 1;
+  /** Contorno de cada caja en el mundo: x0, z0, x1, z1. */
+  private ext: Float32Array;
 
   constructor(public readonly boxes: Box[]) {
     this.stamp = new Uint32Array(boxes.length);
+    const E = (this.ext = new Float32Array(boxes.length * 4));
     boxes.forEach((b, i) => {
-      for (let cx = Math.floor(b.x0 / CELL); cx <= Math.floor(b.x1 / CELL); cx++)
-        for (let cz = Math.floor(b.z0 / CELL); cz <= Math.floor(b.z1 / CELL); cz++) {
+      let { x0, z0, x1, z1 } = b;
+      if (b.f) {
+        const q = [toWorld(b.f, b.x0, b.z0), toWorld(b.f, b.x1, b.z0), toWorld(b.f, b.x1, b.z1), toWorld(b.f, b.x0, b.z1)], xs = q.map((p) => p[0]), zs = q.map((p) => p[1]);
+        x0 = Math.min(...xs); x1 = Math.max(...xs); z0 = Math.min(...zs); z1 = Math.max(...zs);
+      }
+      E[i * 4] = x0; E[i * 4 + 1] = z0; E[i * 4 + 2] = x1; E[i * 4 + 3] = z1;
+      for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++)
+        for (let cz = Math.floor(z0 / CELL); cz <= Math.floor(z1 / CELL); cz++) {
           const k = this.key(cx, cz);
           const list = this.cells.get(k);
           if (list) list.push(i);
@@ -68,8 +89,8 @@ export class ColliderGrid {
         for (const i of list) {
           if (this.stamp[i] === t) continue;
           this.stamp[i] = t;
-          const b = this.boxes[i];
-          if (b.x1 >= x0 && b.x0 <= x1 && b.z1 >= z0 && b.z0 <= z1) out.push(b);
+          const E = this.ext, k = i * 4;
+          if (E[k + 2] >= x0 && E[k] <= x1 && E[k + 3] >= z0 && E[k + 1] <= z1) out.push(this.boxes[i]);
         }
       }
     return out;
@@ -78,11 +99,12 @@ export class ColliderGrid {
   /** Distancia libre a lo largo de un segmento corto (para la cámara). Devuelve 0..1. */
   sweep(ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number): number {
     const list = this.query(Math.min(ax, bx) - pad, Math.min(az, bz) - pad, Math.max(ax, bx) + pad, Math.max(az, bz) + pad, sweepBuf);
-    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const dy = by - ay;
     let best = 1;
     for (const b of list) {
-      if (b.x1 - b.x0 < 0.6 && b.z1 - b.z0 < 0.6) continue; // postes finos: no tapan la cámara
-      let t0 = 0, t1 = 1;
+      if (b.ghost || (b.x1 - b.x0 < 0.6 && b.z1 - b.z0 < 0.6)) continue; // postes finos: no tapan la cámara
+      let t0 = 0, t1 = 1, ox = ax, oz = az, dx = bx - ax, dz = bz - az;
+      if (b.f) { const { c, s } = b.f; [ox, oz] = toLocal(b.f, ax, az); [dx, dz] = [dx * c - dz * s, dx * s + dz * c]; }
       const slab = (o: number, d: number, lo: number, hi: number) => {
         if (Math.abs(d) < 1e-7) {
           if (o < lo || o > hi) t0 = 2;
@@ -93,9 +115,9 @@ export class ColliderGrid {
         if (a > t0) t0 = a;
         if (c < t1) t1 = c;
       };
-      slab(ax, dx, b.x0 - pad, b.x1 + pad);
+      slab(ox, dx, b.x0 - pad, b.x1 + pad);
       slab(ay, dy, b.y0 - pad, b.y1 + pad);
-      slab(az, dz, b.z0 - pad, b.z1 + pad);
+      slab(oz, dz, b.z0 - pad, b.z1 + pad);
       if (t0 <= t1 && t0 < best) best = Math.max(0, t0);
     }
     return best;
@@ -163,6 +185,7 @@ export function boxToObb(b: Box, out: Obb): Obb {
   out.x = (b.x0 + b.x1) / 2;
   out.z = (b.z0 + b.z1) / 2;
   out.heading = 0;
+  if (b.f) { [out.x, out.z] = toWorld(b.f, out.x, out.z); out.heading = b.f.a; }
   out.halfL = (b.z1 - b.z0) / 2;
   out.halfW = (b.x1 - b.x0) / 2;
   return out;

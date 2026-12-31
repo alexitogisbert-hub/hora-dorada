@@ -98,9 +98,10 @@ export class Ragdoll {
       B.set(A.x - nx * vn, A.y - ny * vn, A.z - nz * vn); q.copy(p).addScaledVector(B, -(1 - k)); if (vn > 0) q.addScaledVector(C.set(nx, ny, nz), -vn * 0.3);
     };
     for (const b of near) {
-      if (p.x < b.x0 - r || p.x > b.x1 + r || p.z < b.z0 - r || p.z > b.z1 + r || p.y > b.y1 + r || p.y < b.y0 - r) continue;
-      const o = [p.x - b.x0 + r, b.x1 + r - p.x, p.z - b.z0 + r, b.z1 + r - p.z, b.y1 + r - p.y], m = Math.min(...o), k = o.indexOf(m);
-      if (k === 4) { p.y = b.y1 + r; rub(0, 1, 0, 0.09); } else if (k < 2) { p.x = k ? b.x1 + r : b.x0 - r; rub(k ? 1 : -1, 0, 0, 0.05); } else { p.z = k === 3 ? b.z1 + r : b.z0 - r; rub(0, 0, k === 3 ? 1 : -1, 0.05); }
+      const F = b.f, c = F ? F.c : 1, s = F ? F.s : 0, wx = F ? p.x - F.x : p.x, wz = F ? p.z - F.z : p.z, x = wx * c - wz * s, z = wx * s + wz * c;
+      if (x < b.x0 - r || x > b.x1 + r || z < b.z0 - r || z > b.z1 + r || p.y > b.y1 + r || p.y < b.y0 - r) continue;
+      const o = [x - b.x0 + r, b.x1 + r - x, z - b.z0 + r, b.z1 + r - z, b.y1 + r - p.y], m = Math.min(...o), k = o.indexOf(m);
+      if (k === 4) { p.y = b.y1 + r; rub(0, 1, 0, 0.09); } else { const d = k % 2 ? 1 : -1, nx = k < 2 ? d * c : d * s, nz = k < 2 ? -d * s : d * c; p.x += nx * m; p.z += nz * m; rub(nx, 0, nz, 0.05); }
     }
     for (const c of cars) {
       const s = Math.sin(c.heading), k = Math.cos(c.heading), dx = p.x - c.x, dz = p.z - c.z, f = dx * s + dz * k, l = dx * k - dz * s, top = Math.abs(f + 0.2) < c.halfL * 0.45 ? 1.3 : 0.85;

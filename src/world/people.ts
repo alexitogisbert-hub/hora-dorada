@@ -1,17 +1,21 @@
 /** Peatones: recorren las aceras, se asustan, se defienden, se caen y se levantan. */
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
-import type { Box, ColliderGrid } from '../core/collision';
+import { within, type Box, type ColliderGrid } from '../core/collision';
 import { dress, type Rig } from '../core/models';
 import { clamp, damp, makeRng, wrapAngle } from '../core/util';
 import { Figure } from '../entities/figure';
 import { type Intent, Motion } from '../entities/motion';
 import { carKick, type Obstacle } from '../entities/ragdoll';
-import { CURB, type Block, type CityPlan } from './plan';
+import { dist, round, shrink, signed, type P as Pt } from './geo';
+import { CURB, type CityPlan } from './plan';
+import type { Block } from './town';
 
 const COUNT = 46, NEAR = 14, FAR = 78, R = 0.3;
-/** Distancias al bordillo por las que se puede caminar, por orden de preferencia. */
-const LANES = [2.8, 3.5, 2.4, 3.1, 2.05];
+/** Lo que cada carril se aparta de la línea central de la acera (hacia dentro), por orden de preferencia. */
+const LANES = [0, 0.7, -0.4, 0.3, -0.75];
+/** Vuelta a una manzana por el centro de la acera. */
+interface Loop { pts: Pt[]; cum: number[]; len: number; k: number }
 type Doing = 'andar' | 'pasear' | 'quieto' | 'mirar' | 'movil' | 'huir' | 'pelear' | 'dolido' | 'caido' | 'levantarse' | 'perseguir';
 const HP = 4;
 export interface Car extends Obstacle { speed: number; cop?: boolean }
@@ -21,7 +25,7 @@ export class Walker {
   readonly fig: Figure;
   readonly root: THREE.Group;
   x = 0; z = 0; heading = 0; on = false;
-  block!: Block; s = 0; dir = 1; off = 2.8; want = 2.8; lane = 0;
+  block!: Block; s = 0; dir = 1; off = 0; want = 0; lane = 0;
   doing: Doing = 'andar'; left = 0; pace = 1; fx = 0; fz = 0; skip = 0; stuck = 0;
   hp = HP; brave = false; cool = 0; swing = -1; out = 0; seen = false; vx = 0; vz = 0; wary = 0;
   /** Solo agentes: a dónde van, si van a por el jugador y si reparten golpes. */
@@ -63,7 +67,7 @@ export class Walker {
 
 export class People {
   readonly list: Walker[] = [];
-  private rng = makeRng(2718); private buf: Box[] = []; private frame = 0; private cars: Car[] = [];
+  private rng = makeRng(2718); private buf: Box[] = []; private frame = 0; private cars: Car[] = []; private loops = new Map<Block, Loop>(); private near: Block[] = []; private nx = 1e9; private nz = 1e9;
   /** Avisos para el juego. */
   onHit: ((w: Walker, speed: number) => void) | null = null;
   onPunch: ((w: Walker) => void) | null = null;
@@ -81,26 +85,29 @@ export class People {
     w.root.position.y = this.ground(x, z); w.root.rotation.y = h;
   }
   /** Se queda patrullando a pie por la acera más cercana. */
-  stroll(w: Walker) { w.block = this.plan.blocks.reduce((a, b) => (gap(b, w.x, w.z) < gap(a, w.x, w.z) ? b : a)); w.lane = 0; w.want = w.off = LANES[0]; w.goal = null; this.rejoin(w); }
+  stroll(w: Walker) { w.block = this.closest(w.x, w.z); w.lane = 0; w.want = w.off = LANES[0]; w.goal = null; this.rejoin(w); }
 
-  /** Punto del perímetro de la manzana a `off` metros del bordillo, y su dirección de avance. */
-  private at(b: Block, s: number, off: number, out: { x: number; z: number; h: number }) {
-    const w = b.x1 - b.x0 - off * 2, d = b.z1 - b.z0 - off * 2, L = 2 * (w + d); s = ((s % L) + L) % L;
-    if (s < w) { out.x = b.x0 + off + s; out.z = b.z0 + off; out.h = Math.PI / 2; }
-    else if (s < w + d) { out.x = b.x1 - off; out.z = b.z0 + off + s - w; out.h = 0; }
-    else if (s < 2 * w + d) { out.x = b.x1 - off - (s - w - d); out.z = b.z1 - off; out.h = -Math.PI / 2; }
-    else { out.x = b.x0 + off; out.z = b.z1 - off - (s - 2 * w - d); out.h = Math.PI; }
-    return out;
+  private loop(b: Block): Loop {
+    let l = this.loops.get(b); if (l) return l;
+    const mid = Math.min(2.8, b.walk * 0.62), pts = round(shrink(b.kerb, () => mid), 1.6, 0.2), cum = [0]; pts.forEach((p, i) => cum.push(cum[i] + dist(p, pts[(i + 1) % pts.length])));
+    this.loops.set(b, (l = { pts, cum, len: cum[pts.length], k: b.walk < 3.6 ? 0.5 : 1 })); return l;
   }
-  private free(x: number, z: number, r = R) { return !this.grid.query(x - r, z - r, x + r, z + r, this.buf).some((b) => b.y1 > 0.4 && b.y0 < 1.7 && x > b.x0 - r && x < b.x1 + r && z > b.z0 - r && z < b.z1 + r); }
+  /** Punto de la vuelta a la manzana a `s` metros del principio y `off` hacia dentro, y su dirección de avance. */
+  private at(b: Block, s: number, off: number, out: { x: number; z: number; h: number }) {
+    const l = this.loop(b), n = l.pts.length; s = ((s % l.len) + l.len) % l.len; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (l.cum[m] <= s) lo = m; else hi = m - 1; }
+    const p = l.pts[lo], q = l.pts[(lo + 1) % n], d = l.cum[lo + 1] - l.cum[lo] || 1, t = (s - l.cum[lo]) / d, tx = (q[0] - p[0]) / d, tz = (q[1] - p[1]) / d; off *= l.k;
+    out.x = p[0] + (q[0] - p[0]) * t + tz * off; out.z = p[1] + (q[1] - p[1]) * t - tx * off; out.h = Math.atan2(tx, tz); return out;
+  }
+  private closest(x: number, z: number): Block { let best = this.plan.blocks[0], bd = 1e9; for (const b of this.plan.blocks) { if (!walkable(b) || gap(b, x, z) > bd) continue; const d = Math.max(0, signed(b.kerb, x, z)); if (d < bd) { bd = d; best = b; } } return best; }
+  private free(x: number, z: number, r = R) { const y = this.ground(x, z); for (const b of this.grid.query(x - r, z - r, x + r, z + r, this.buf)) if (b.y1 > y + 0.3 && b.y0 < y + 1.6 && within(b, x, z, r)) return false; return true; }
 
   /** ¿Hay un edificio entre la cámara y este punto? */
   private hidden(c: THREE.Vector3, x: number, z: number) { return this.grid.sweep(c.x, 1.6, c.z, x, 1.6, z, 0) < 1; }
 
   private spawn(w: Walker, cam: THREE.Vector3, fx: number, fz: number, first: boolean): boolean {
-    const r = this.rng, b = r.pick(this.plan.blocks), near = Math.hypot(clamp(cam.x, b.x0, b.x1) - cam.x, clamp(cam.z, b.z0, b.z1) - cam.z);
-    if (near > FAR - 10) return false;
-    w.s = r.range(0, 2 * (b.x1 - b.x0 + b.z1 - b.z0)); w.lane = r.int(0, 1); w.off = w.want = LANES[w.lane];
+    if (Math.hypot(cam.x - this.nx, cam.z - this.nz) > 12) { this.nx = cam.x; this.nz = cam.z; this.near = this.plan.blocks.filter((b) => walkable(b) && gap(b, cam.x, cam.z) < FAR - 10); }
+    if (!this.near.length) return false; const r = this.rng, b = r.pick(this.near);
+    w.s = r.range(0, this.loop(b).len); w.lane = r.int(0, 1); w.off = w.want = LANES[w.lane];
     const p = this.at(b, w.s, w.off, P), dx = p.x - cam.x, dz = p.z - cam.z, d = Math.hypot(dx, dz);
     if (d > FAR - 6 || d < (first ? 7 : NEAR)) return false;
     if (!first && d < 55 && (dx * fx + dz * fz) / d > 0.3) return false; // no aparecer a la vista
@@ -177,7 +184,7 @@ export class People {
   /** Saca a alguien de un coche: cae al lado y luego huye o se encara. */
   eject(x: number, z: number, nx: number, nz: number, cam: THREE.Vector3): Walker | null {
     const w = this.list.filter((o) => !o.cop && (!o.on || Math.hypot(o.x - cam.x, o.z - cam.z) > 40)).sort((a, b) => +a.on - +b.on)[0]; if (!w) return null;
-    w.block = this.plan.blocks.reduce((a, b) => (gap(b, x, z) < gap(a, x, z) ? b : a)); w.x = x; w.z = z; w.heading = Math.atan2(nx, nz); w.on = true; w.lane = 0; w.want = w.off = LANES[0];
+    w.block = this.closest(x, z); w.x = x; w.z = z; w.heading = Math.atan2(nx, nz); w.on = true; w.lane = 0; w.want = w.off = LANES[0];
     this.fresh(w); w.doing = 'quieto'; w.root.position.set(x, this.ground(x, z), z); w.root.rotation.y = w.heading; w.root.visible = true; w.pose(0.016, 0, 0, null, this.ground);
     this.topple(w, V.set(nx * 2.4, 0.9, nz * 2.4), S.set(nz * 2.2, 1.5, -nx * 2.2), this.rng.range(0.4, 1.2)); w.hp = HP;
     return w;
@@ -251,7 +258,7 @@ export class People {
       else if (speed > 0 && w.doing !== 'huir' && w.doing !== 'pelear' && w.doing !== 'perseguir' && -(dx * Math.sin(w.heading) + dz * Math.cos(w.heading)) > 0.4 * l) w.want = LANES[w.dir > 0 ? 1 : 2];
     }
     if (w.squeeze <= 0) for (const c of this.cars) if (loose || c === this.cars[0]) push(w, c.x, c.z, c.heading, c.halfL + R, c.halfW + R);
-    if (me && !me.down && me.y < 1.5) { const dx = w.x - me.x, dz = w.z - me.z, l = Math.hypot(dx, dz); if (l < 0.6) w.brush(dx / (l || 1), dz / (l || 1), 0.3); if (l < 0.62 && l > 1e-4) { w.x += (dx / l) * (0.62 - l); w.z += (dz / l) * (0.62 - l); } }
+    if (me && !me.down && Math.abs(me.y - w.root.position.y) < 1.4) { const dx = w.x - me.x, dz = w.z - me.z, l = Math.hypot(dx, dz); if (l < 0.6) w.brush(dx / (l || 1), dz / (l || 1), 0.3); if (l < 0.62 && l > 1e-4) { w.x += (dx / l) * (0.62 - l); w.z += (dz / l) * (0.62 - l); } }
     // ningún empujón mete a nadie dentro de un obstáculo; si se queda atascado, da la vuelta
     if (w.doing === 'perseguir' && w.goal && w.squeeze <= 0) { const near = (w.goal.x - w.x) ** 2 + (w.goal.z - w.z) ** 2 < 0.4 || (me && w.hunt && (me.x - w.x) ** 2 + (me.z - w.z) ** 2 < 2); w.stuck = !near && Math.hypot(w.x - ox, w.z - oz) < dt ? w.stuck + dt : 0; if (w.stuck > 0.6) { w.stuck = 0; w.squeeze = 0.9; } }
     if (this.free(w.x, w.z, 0.05)) { if (w.doing !== 'perseguir') w.stuck = 0; return speed; }
@@ -293,7 +300,7 @@ export class People {
   }
   /** Persigue al jugador y le pega cuando lo tiene a tiro. */
   private fight(w: Walker, dt: number, me: Me | null): number {
-    if (!me || me.down || w.left <= 0 || me.y > 1.6) { this.rejoin(w); return 0; }
+    if (!me || me.down || w.left <= 0 || me.y - w.root.position.y > 1.5) { this.rejoin(w); return 0; }
     const dx = me.x - w.x, dz = me.z - w.z, d = Math.hypot(dx, dz) || 1; if (d > 16) { this.rejoin(w); return 0; }
     w.heading = Math.atan2(dx, dz);
     if (this.swinging(w, dt, d)) return 0;
@@ -303,7 +310,7 @@ export class People {
   }
   /** Vuelve al recorrido por el punto más cercano del perímetro. */
   private rejoin(w: Walker) {
-    let best = 1e9; const L = 2 * (w.block.x1 - w.block.x0 + w.block.z1 - w.block.z0);
+    let best = 1e9; const L = this.loop(w.block).len;
     for (let s = 0; s < L; s += 1.5) { const p = this.at(w.block, s, w.want, P), d = (p.x - w.x) ** 2 + (p.z - w.z) ** 2; if (d < best) { best = d; w.s = s; } }
     w.doing = 'andar'; w.left = this.rng.range(10, 25);
   }
@@ -314,6 +321,7 @@ function push(o: { x: number; z: number }, x: number, z: number, h: number, L: n
   if (pf <= 0 || pl <= 0) return;
   if (pl < pf) { const k = pl * (l < 0 ? -1 : 1); o.x += c * k; o.z -= s * k; } else { const k = pf * (f < 0 ? -1 : 1); o.x += s * k; o.z += c * k; }
 }
+const walkable = (b: Block) => b.type !== 'D' && !b.isle;
 const gap = (b: Block, x: number, z: number) => Math.hypot(Math.max(b.x0 - x, 0, x - b.x1), Math.max(b.z0 - z, 0, z - b.z1));
 /** Desvíos que prueba quien persigue, primero hacia su lado preferido. */
 const TURNS = [0, 0.45, 0.9, -0.45, -0.9, 1.35, 1.8, -1.35, -1.8, 2.4, -2.4];

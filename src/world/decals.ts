@@ -5,8 +5,8 @@
 import * as THREE from 'three';
 import { makeRng } from '../core/util';
 import type { Batcher } from './batch';
-import { CURB, SHOP_H, SIDEWALK, Style, type CityPlan } from './plan';
-import { blankFaces } from './alleys';
+import { CURB, SHOP_H, Style, type CityPlan } from './plan';
+import { walls } from './alleys';
 import { canvas, toTexture, tileNoise, normalOf, type Pbr } from './textures';
 
 const N = 2048, C = 512, PAD = 10;
@@ -109,36 +109,39 @@ export function placeDecals(p: CityPlan, B: Batcher) {
   };
   const Y = 0.007;
   // calzadas: parches, grietas, alcantarillas en el carril y sumideros junto al bordillo
-  for (const vertical of [true, false]) {
-    const R = vertical ? p.roadsX : p.roadsZ, X = vertical ? p.roadsZ : p.roadsX;
-    for (const r of R) for (let k = 0; k < 8; k++) {
-      const a = X[k].c + X[k].w / 2 + 8, b = X[k + 1].c - X[k + 1].w / 2 - 8, put = (d: D, off: number, s: number, w: number, l: number, rot = 0) => floor(d, vertical ? r.c + off : s, vertical ? s : r.c + off, w, l, (vertical ? 0 : Math.PI / 2) + rot, Y);
-      const half = r.w / 2 - (r.parking ? 2.7 : 0.8);
-      for (let q = 0; q < 3; q++) put(D.Patch, rng.range(-half + 1.2, half - 1.2), rng.range(a, b), rng.range(1, 2.6), rng.range(1.4, 5.5));
-      for (let q = 0; q < 4; q++) put(D.Crack, rng.range(-half, half), rng.range(a, b), 3.4, rng.range(3, 5), rng.range(0, 6));
-      for (let q = 0; q < 2; q++) put(D.Stain, rng.range(-half, half), rng.range(a, b), rng.range(3, 5), rng.range(3, 7));
-      const sd = rng.chance(0.5) ? 1 : -1; put(D.Manhole, sd * 1.9, rng.range(a, b), 0.8, 0.8, rng.range(0, 6));
-      for (const e of [-1, 1]) { put(D.Drain, e * (r.w / 2 - 0.33), rng.range(a, b), 0.5, 0.62, Math.PI / 2); for (const s of [a - 2.5, b + 2.5]) if (rng.chance(0.55)) put(D.Oil, e * rng.range(1.4, 2.4), s, 1.7, 2.3, rng.range(0, 6)); }
-      if (rng.chance(0.5)) put(D.Skid, (rng.chance(0.5) ? 1 : -1) * 1.9, rng.chance(0.5) ? a + 5 : b - 5, 2.3, 9);
-    }
+  const S = { x: 0, z: 0, hx: 0, hz: 1 };
+  for (const e of p.net.edges) {
+    const a = e.sa + 8, b = e.len - e.sb - 8; if (b - a < 6 || e.kind === 'barrio' && rng.chance(0.4)) continue;
+    const put = (d: D, off: number, s: number, w: number, l: number, rot = 0) => { p.net.at(e, s, off, S); floor(d, S.x, S.z, w, l, Math.atan2(S.hx, S.hz) + rot, Y); };
+    const half = e.w / 2 - (e.parking ? 2.7 : 0.8), k = Math.min(1.6, (b - a) / 60), many = (n: number, f: () => void) => { for (let q = 0; q < n * k; q++) f(); };
+    many(3, () => put(D.Patch, rng.range(-half + 1.2, half - 1.2), rng.range(a, b), rng.range(1, 2.6), rng.range(1.4, 5.5)));
+    many(4, () => put(D.Crack, rng.range(-half, half), rng.range(a, b), 3.4, rng.range(3, 5), rng.range(0, 6)));
+    many(2, () => put(D.Stain, rng.range(-half, half), rng.range(a, b), rng.range(3, 5), rng.range(3, 7)));
+    put(D.Manhole, (rng.chance(0.5) ? 1 : -1) * 1.9, rng.range(a, b), 0.8, 0.8, rng.range(0, 6));
+    for (const d of [-1, 1]) { put(D.Drain, d * (e.w / 2 - 0.33), rng.range(a, b), 0.5, 0.62, Math.PI / 2); for (const s of [a - 2.5, b + 2.5]) if (rng.chance(0.55)) put(D.Oil, d * rng.range(1.4, 2.4), s, 1.7, 2.3, rng.range(0, 6)); }
+    if (rng.chance(0.3)) put(D.Skid, (rng.chance(0.5) ? 1 : -1) * 1.9, rng.chance(0.5) ? a + 5 : b - 5, 2.3, 9);
   }
-  for (const c of p.parked) if (rng.chance(0.55)) floor(D.Oil, c.x + rng.range(-0.3, 0.3), c.z + rng.range(-0.8, 0.8), 1.3, 1.6, rng.range(0, 6), Y);
-  for (const z of p.driftZones) for (let k = 0; k < 26; k++) floor(rng.pick([D.Skid, D.Skid, D.Crack, D.Patch, D.Oil]), rng.range(z.x0 + 6, z.x1 - 6), rng.range(z.z0 + 6, z.z1 - 6), rng.range(2, 3), rng.range(3, 9), rng.range(0, 6), CURB + 0.016);
+  for (const c of p.parked) if (rng.chance(0.5)) floor(D.Oil, c.x + rng.range(-0.3, 0.3), c.z + rng.range(-0.8, 0.8), 1.3, 1.6, rng.range(0, 6), p.land.ground(c.x, c.z) + Y);
+  for (const z of p.driftZones) { B.frame = z.f; for (let k = 0; k < 26; k++) floor(rng.pick([D.Skid, D.Skid, D.Crack, D.Patch, D.Oil]), rng.range(z.x0 + 5, z.x1 - 5), rng.range(z.z0 + 5, z.z1 - 5), rng.range(2, 3), rng.range(3, 9), rng.range(0, 6), CURB + 0.016); }
+  B.frame = null;
   // aceras: hojarasca bajo los árboles y suciedad
-  for (const t of p.trees) if (rng.chance(0.6)) floor(D.Litter, t.x + rng.range(-0.6, 0.6), t.z + rng.range(-0.6, 0.6), 3 * t.s, 3 * t.s, rng.range(0, 6), CURB + 0.03);
-  for (const b of p.blocks) for (let k = 0; k < 14; k++) {
-    const e = rng.int(0, 3), o = rng.range(1.2, SIDEWALK - 1), x = e < 2 ? rng.range(b.x0 + 5, b.x1 - 5) : e === 2 ? b.x0 + o : b.x1 - o, z = e < 2 ? (e ? b.z1 - o : b.z0 + o) : rng.range(b.z0 + 5, b.z1 - 5);
-    floor(rng.chance(0.7) ? D.Stain : D.Crack, x, z, 2, 2, rng.range(0, 6), CURB + 0.006);
-  }
+  for (const t of p.trees) if (Math.abs(t.y - CURB) < 0.02 && rng.chance(0.6)) floor(D.Litter, t.x + rng.range(-0.6, 0.6), t.z + rng.range(-0.6, 0.6), 3 * t.s, 3 * t.s, rng.range(0, 6), CURB + 0.03);
+  for (const b of p.blocks) if (b.type !== 'D') b.kerb.forEach((v, i) => {
+    const q = b.kerb[(i + 1) % b.kerb.length], L = Math.hypot(q[0] - v[0], q[1] - v[1]), tx = (q[0] - v[0]) / L, tz = (q[1] - v[1]) / L;
+    for (let t = rng.range(3, 14); t < L - 3; t += rng.range(9, 20)) { const o = rng.range(1.4, Math.max(1.6, b.walk - 1.1)); floor(rng.chance(0.7) ? D.Stain : D.Crack, v[0] + tx * t + tz * o, v[1] + tz * t - tx * o, 2, 2, rng.range(0, 6), CURB + 0.006); }
+  });
   // edificios: zócalo sucio, chorretones bajo cornisas y desconchones
   for (const b of p.buildings) {
+    B.frame = b.f; const out = b.side;
     const F: [number, number, number, number][] = [[b.x0, b.z1, b.x1, b.z1], [b.x1, b.z0, b.x0, b.z0], [b.x1, b.z1, b.x1, b.z0], [b.x0, b.z0, b.x0, b.z1]];
-    for (const f of F) { const L = Math.hypot(f[2] - f[0], f[3] - f[1]); for (let t = 2; t < L; t += 4) wall(D.Grime, ...f, Math.min(t, L - 2), 4, CURB, CURB + 0.75); }
+    for (const [i, f] of F.entries()) { if (out[i] === 'medianera' || (!b.core && out[i] === 'patio' && i % 2)) continue; const L = Math.hypot(f[2] - f[0], f[3] - f[1]); for (let t = 2; t < L; t += 4) wall(D.Grime, ...f, Math.min(t, L - 2), 4, CURB, CURB + 0.75); }
     const T = b.tiers[b.tiers.length - 1], G: [number, number, number, number][] = [[T.x0, T.z1, T.x1, T.z1], [T.x1, T.z0, T.x0, T.z0], [T.x1, T.z1, T.x1, T.z0], [T.x0, T.z0, T.x0, T.z1]], old = b.style !== Style.Glass && b.style !== Style.Office;
-    for (const f of G) { const L = Math.hypot(f[2] - f[0], f[3] - f[1]); for (let t = 3; t < L - 3; t += rng.range(4, 9)) if (rng.chance(old ? 0.75 : 0.3)) { const h = rng.range(2.5, 6); wall(rng.chance(0.8) ? D.Leak : D.Rust, ...f, t, rng.range(2.5, 4.5), Math.max(T.y0, T.y1 - 0.4 - h), T.y1 - 0.4); } if (old && b.style !== Style.Brick && rng.chance(0.5)) { const y = rng.range(SHOP_H + 1, Math.max(SHOP_H + 2, T.y1 - 4)); if (y > T.y0) wall(D.Chips, ...f, rng.range(3, L - 3), 2.2, y, y + 2.2); } }
+    for (const [i, f] of G.entries()) { if (out[i] === 'medianera') continue; const L = Math.hypot(f[2] - f[0], f[3] - f[1]); for (let t = 3; t < L - 3; t += b.core ? rng.range(4, 9) : rng.range(7, 15)) if (rng.chance(old ? 0.75 : 0.3)) { const h = rng.range(2.5, 6); wall(rng.chance(0.8) ? D.Leak : D.Rust, ...f, t, rng.range(2.5, 4.5), Math.max(T.y0, T.y1 - 0.4 - h), T.y1 - 0.4); } if (old && b.style !== Style.Brick && T.y1 > SHOP_H + 7 && rng.chance(0.5)) { const y = rng.range(SHOP_H + 1, Math.max(SHOP_H + 2, T.y1 - 4)); if (y > T.y0) wall(D.Chips, ...f, rng.range(3, L - 3), 2.2, y, y + 2.2); } }
   }
+  B.frame = null;
   // callejones: pintadas, carteles y verdín
-  for (const f of blankFaces(p)) {
+  for (const f of walls(p, 'patio')) {
+    if (!f.b.core && rng.chance(0.4)) continue;
     const L = Math.hypot(f.bx - f.ax, f.bz - f.az);
     for (let t = 3; t < L - 2.5; t += 5) { const k = rng(); if (k < 0.3) wall(rng.chance(0.5) ? D.TagA : D.TagB, f.ax, f.az, f.bx, f.bz, t, 3.2, 0.5, 2.9); else if (k < 0.5) wall(D.Poster, f.ax, f.az, f.bx, f.bz, t, 2.2, 0.8, 3.0); if (rng.chance(0.6)) wall(D.Moss, f.ax, f.az, f.bx, f.bz, t + 1, 4, CURB, 1.7); if (rng.chance(0.5)) wall(D.Leak, f.ax, f.az, f.bx, f.bz, t + 2, 3, 1.6, SHOP_H); }
   }

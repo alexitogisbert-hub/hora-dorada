@@ -61,7 +61,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .screen { position: absolute; inset: 0; pointer-events: auto; display: flex; }
 .title { align-items: flex-end; overflow: auto; }
 .front { padding: 0 0 5vh 5vw; text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 14px rgba(0, 0, 0, .5); }
-.title h1 { margin: 0 0 12px; font: 400 clamp(64px, 9vw, 132px)/1 Yellowtail, cursive; transform: rotate(-4deg); transform-origin: 0 100%; }
+.title h1 { margin: 0 0 12px; font: 400 clamp(72px, 11vw, 160px)/0.95 "Bebas Neue", sans-serif; letter-spacing: 0.02em; transform: rotate(-4deg); transform-origin: 0 100%; }
 .go { display: flex; align-items: center; gap: 18px; min-height: 48px; }
 .title .lead { max-width: 44ch; margin: 14px 0 16px; font-size: 17px; }
 .title .keys { grid-template-columns: auto auto auto auto; font-size: 14px; gap: 3px 18px; }

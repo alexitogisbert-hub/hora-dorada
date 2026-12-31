@@ -1,0 +1,89 @@
+/** Mallas de las afueras: chalés, naves, muelle, parterres y fuentes. */
+import * as THREE from 'three';
+import { patch } from '../render/materials';
+import type { Batcher } from './batch';
+import { CELL_SIZE, CURB, Style, type CityPlan, type Rect } from './plan';
+import { EAST } from './map';
+import * as Kit from './kit';
+import * as Props from './props';
+
+const C = (h: number) => new THREE.Color(h), WHITE = C(0xffffff);
+const pick = <T,>(l: T[], k: number) => l[Math.floor(k * l.length * 0.999)];
+const WALLS = [0xf4eee2, 0xeadcc2, 0xe3cdb2, 0xf1e6d6, 0xdcd6ca, 0xe8c9a6, 0xcfd6d2, 0xf0d9c4], DOORS = [0x5b3a24, 0x2f4a3f, 0x2c3b52, 0x6e2b24, 0x3a3a3c];
+
+/** Tejado a cuatro aguas con alero. */
+function hip(B: Batcher, r: Rect, y: number, rise: number, eave: number) {
+  const a = { x0: r.x0 - eave, x1: r.x1 + eave, z0: r.z0 - eave, z1: r.z1 + eave }, w = a.x1 - a.x0, d = a.z1 - a.z0, along = w >= d, run = Math.min(w, d) / 2, H = y + rise, m = B.get('teja', (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2), l = Math.hypot(run, rise), k = 1 / 2.6;
+  const R0 = along ? [a.x0 + run, H, (a.z0 + a.z1) / 2] : [(a.x0 + a.x1) / 2, H, a.z0 + run], R1 = along ? [a.x1 - run, H, (a.z0 + a.z1) / 2] : [(a.x0 + a.x1) / 2, H, a.z1 - run], ny = run / l, no = rise / l;
+  const P = { a: [a.x0, y, a.z1], b: [a.x1, y, a.z1], c: [a.x1, y, a.z0], d: [a.x0, y, a.z0] }, face = (A: number[], E: number[], T1: number[], T0: number[], n: number[], len: number) => { const u = len * k, v = l * k, i0 = Math.hypot(T0[0] - A[0], T0[2] - A[2]), s = (run / Math.max(len, 0.01)) * u; void i0; m.quad(A, E, T1, T0, n, [0, 0, u, 0, u - s, v, s, v], WHITE); };
+  if (along) { face(P.a, P.b, R1, R0, [0, ny, no], w); face(P.c, P.d, R0, R1, [0, ny, -no], w); face(P.b, P.c, R1, R1, [no, ny, 0], d); face(P.d, P.a, R0, R0, [-no, ny, 0], d); }
+  else { face(P.b, P.c, R0, R1, [no, ny, 0], d); face(P.d, P.a, R1, R0, [-no, ny, 0], d); face(P.a, P.b, R1, R1, [0, ny, no], w); face(P.c, P.d, R0, R0, [0, ny, -no], w); }
+  const con = B.get('concrete', (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2), e = C(0xe6dfd2); con.flat(a.x0, a.z0, a.x1, a.z1, y, 0.4, e, true); con.box(a.x0, y - 0.12, a.z0, a.x1, y + 0.02, a.z1, 0.4, e, false);
+}
+
+export function houses(p: CityPlan, B: Batcher, FB: Batcher) {
+  const [cw, ch] = CELL_SIZE[Style.Stucco], y0 = -0.4;
+  for (const h of p.houses) {
+    B.frame = FB.frame = h.f; const { body: b, garage: g } = h, con = B.get('concrete', 0, 0), wall = pick(WALLS, h.tint), col = C(wall), H = h.floors * ch + 0.15, F = FB.get('f' + Style.Stucco, 0, 0), metal = B.get('metal', 0, 0);
+    const f4: [number, number, number, number][] = [[b.x0, b.z1, b.x1, b.z1], [b.x1, b.z0, b.x0, b.z0], [b.x1, b.z1, b.x1, b.z0], [b.x0, b.z0, b.x0, b.z1]];
+    f4.forEach(([ax, az, bx, bz], i) => { const n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / cw)), u = h.seed + i * 13, v = h.seed % 8; F.wall(ax, az, bx, bz, 0.15, H, u / 8, v / 8, (u + n) / 8, (v + h.floors) / 8, col); con.wall(ax, az, bx, bz, y0, 0.15, 0, 0, 4, 0.3, C(0x9d968a)); });
+    con.box(g.x0, y0, g.z0, g.x1, 2.7, g.z1, 0.4, col, false);
+    metal.box(g.x0 + 0.45, 0, g.z1, g.x1 - 0.45, 2.25, g.z1 + 0.05, 1, C(0xd9d6cd), false); for (let k = 1; k < 5; k++) metal.box(g.x0 + 0.45, k * 0.45 - 0.02, g.z1 + 0.05, g.x1 - 0.45, k * 0.45 + 0.01, g.z1 + 0.06, 1, C(0x8f8c84), false);
+    // puerta con marquesina
+    const px = (h.path.x0 + h.path.x1) / 2, door = C(pick(DOORS, (h.seed % 17) / 17)); con.box(px - 0.72, 0, b.z1, px + 0.72, 2.55, b.z1 + 0.1, 0.4, C(0xe9e4d8), false); metal.box(px - 0.52, 0.1, b.z1 + 0.08, px + 0.52, 2.32, b.z1 + 0.14, 1, door, false); con.box(px - 1.1, 2.7, b.z1, px + 1.1, 2.82, b.z1 + 1.1, 0.4, C(0xe9e4d8)); con.box(px - 0.9, -0.1, b.z1, px + 0.9, 0.12, b.z1 + 0.9, 0.4, C(0xb9b2a4), false);
+    B.get('warm', 0, 0).box(px + 0.68, 2, b.z1 + 0.1, px + 0.82, 2.2, b.z1 + 0.2, 1, WHITE, false);
+    if (h.flat) { con.box(b.x0 - 0.35, H, b.z0 - 0.35, b.x1 + 0.35, H + 0.3, b.z1 + 0.35, 0.4, C(0xf2eee4)); con.box(g.x0 - 0.2, 2.7, g.z0 - 0.2, g.x1 + 0.2, 2.9, g.z1 + 0.25, 0.4, C(0xf2eee4)); B.get('gravel', 0, 0).flat(b.x0, b.z0, b.x1, b.z1, H + 0.31, 0.2, WHITE); }
+    else { hip(B, b, H, 1.9 + (h.seed % 5) * 0.12, 0.55); hip(B, g, 2.7, 1.05, 0.3); const cx = b.x0 + (b.x1 - b.x0) * 0.72, cz = b.z0 + (b.z1 - b.z0) * 0.3; con.box(cx - 0.35, H, cz - 0.3, cx + 0.35, H + 2.7, cz + 0.3, 0.5, col, false); con.box(cx - 0.42, H + 2.7, cz - 0.37, cx + 0.42, H + 2.82, cz + 0.37, 0.5, C(0x8f877a)); }
+    const lot = B.get('lot', 0, 0); lot.flat(h.drive.x0, h.drive.z0, h.drive.x1, h.drive.z1 + 0.3, 0.02, 1 / 9, C(0xf0e8dc)); B.get('paving', 0, 0).flat(h.path.x0, h.path.z0, h.path.x1, h.path.z1 + 0.3, 0.02, 1 / 5, WHITE);
+    if (h.pool) { const q = h.pool; con.box(q.x0 - 0.7, -0.4, q.z0 - 0.7, q.x1 + 0.7, 0.06, q.z1 + 0.7, 0.4, C(0xe8e0d0), false); B.get('piscina', 0, 0).flat(q.x0, q.z0, q.x1, q.z1, 0.075, 0.3, WHITE); }
+  }
+  B.frame = FB.frame = null;
+}
+
+export function sheds(p: CityPlan, B: Batcher) {
+  for (const s of p.sheds) {
+    B.frame = s.f; const m = B.get('chapa', 0, 0), con = B.get('concrete', 0, 0), metal = B.get('metal', 0, 0), col = C(pick([0xffffff, 0xdfe7ea, 0xbfd0d8, 0xe9e0cc, 0xb9c4b6], s.tint)), mx = (s.x0 + s.x1) / 2, R = s.h + (s.x1 - s.x0) * 0.085, k = 1 / 3;
+    con.box(s.x0 - 0.06, 0, s.z0 - 0.06, s.x1 + 0.06, 1.1, s.z1 + 0.06, 0.4, C(0xb5b0a6), false);
+    for (const [ax, az, bx, bz] of [[s.x0, s.z1, s.x1, s.z1], [s.x1, s.z0, s.x0, s.z0], [s.x1, s.z1, s.x1, s.z0], [s.x0, s.z0, s.x0, s.z1]]) { const l = Math.hypot(bx - ax, bz - az); m.wall(ax, az, bx, bz, 1.1, s.h, 0, 0, l * k, (s.h - 1.1) * k, col); }
+    for (const [z, n] of [[s.z1, 1], [s.z0, -1]]) { const a = [n > 0 ? s.x0 : s.x1, s.h, z], b = [n > 0 ? s.x1 : s.x0, s.h, z], t = [mx, R, z]; m.quad(a, b, t, t, [0, 0, n], [0, 0, (s.x1 - s.x0) * k, 0, ((s.x1 - s.x0) * k) / 2, (R - s.h) * k, ((s.x1 - s.x0) * k) / 2, (R - s.h) * k], col); }
+    const L = Math.hypot(mx - s.x0, R - s.h), ny = (mx - s.x0) / L, nx = (R - s.h) / L, e = 0.4, D = s.z1 - s.z0 + 2 * e, roof = C(0xc6ccce);
+    m.quad([s.x0 - e, s.h - 0.03, s.z0 - e], [s.x0 - e, s.h - 0.03, s.z1 + e], [mx, R + 0.03, s.z1 + e], [mx, R + 0.03, s.z0 - e], [-nx, ny, 0], [0, 0, D * k, 0, D * k, L * k, 0, L * k], roof); m.quad([s.x1 + e, s.h - 0.03, s.z1 + e], [s.x1 + e, s.h - 0.03, s.z0 - e], [mx, R + 0.03, s.z0 - e], [mx, R + 0.03, s.z1 + e], [nx, ny, 0], [0, 0, D * k, 0, D * k, L * k, 0, L * k], roof);
+    const n = s.doors, w = (s.x1 - s.x0) / n; for (let i = 0; i < n; i++) { const x = s.x0 + (i + 0.5) * w; if (i === n - 1) { metal.box(x - 0.6, 0.1, s.z1 + 0.05, x + 0.6, 2.3, s.z1 + 0.12, 1, C(0x3c4a55), false); B.get('warm', 0, 0).box(x - 0.2, 2.7, s.z1 + 0.05, x + 0.2, 2.85, s.z1 + 0.25, 1, WHITE); continue; } metal.box(x - 2.3, 0.1, s.z1 + 0.05, x + 2.3, 4.6, s.z1 + 0.14, 1, C(pick([0x2e5f86, 0x9a3b28, 0x5c6a70, 0x3f6b4c], (s.tint * 7 + i * 0.3) % 1)), false); for (let q = 1; q < 10; q++) metal.box(x - 2.25, q * 0.46, s.z1 + 0.14, x + 2.25, q * 0.46 + 0.05, s.z1 + 0.16, 1, C(0x24282b), false); }
+  }
+  B.frame = null;
+}
+
+/** Contenedor de 40 pies con costillas. */
+export function container(): THREE.BufferGeometry {
+  const L: THREE.BufferGeometry[] = [Kit.tint(new THREE.BoxGeometry(2.36, 2.5, 12.1).translate(0, 1.3, 0), 0xffffff)];
+  for (let z = -5.8; z <= 5.8; z += 0.58) for (const s of [-1, 1]) L.push(Kit.tint(new THREE.BoxGeometry(0.05, 2.2, 0.27).translate(s * 1.2, 1.3, z), 0xe2e2e2));
+  for (const x of [-1.16, 1.16]) for (const z of [-6.02, 6.02]) L.push(Kit.tint(new THREE.BoxGeometry(0.14, 2.58, 0.14).translate(x, 1.29, z), 0xc4c4c4)); for (const x of [-0.6, 0.6]) L.push(Kit.tint(new THREE.BoxGeometry(0.06, 2.4, 0.06).translate(x, 1.3, 6.1), 0x9a9a9a)); return Props.merged(L);
+}
+export function dockCranes(p: CityPlan, B: Batcher) {
+  for (const c of p.cranes) {
+    B.frame = { x: c.x, z: c.z, c: 1, s: 0, a: 0 }; const m = B.get('metal', 0, 0), red = C(0xb8402a), pale = C(0xd8d4ca);
+    for (const x of [-5, 5]) for (const z of [-7, 7]) m.box(x - 0.55, CURB, z - 0.55, x + 0.55, 27, z + 0.55, 1, red, false);
+    for (const x of [-5, 5]) { m.box(x - 0.4, 9, -7, x + 0.4, 10, 7, 1, red); m.box(x - 0.4, 26, -7, x + 0.4, 27.2, 7, 1, red); }
+    for (const z of [-7, 7]) { m.box(-5, 13, z - 0.4, 5, 14, z + 0.4, 1, red); m.box(-34, 27, z * 0.35 - 0.5, 22, 28.6, z * 0.35 + 0.5, 1, red); }
+    for (let x = -33; x < 22; x += 5) m.box(x, 27.2, -2.4, x + 0.4, 28, 2.4, 1, red); m.box(-3, 27.2, -1.6, 4, 31, 1.6, 1, pale); m.box(-0.4, 28, -0.4, 0.4, 40, 0.4, 1, red); m.box(-16, 24.4, -1.3, -13.4, 26.9, 1.3, 1, pale);
+    for (const x of [-15.4, -14]) m.box(x - 0.05, 14, -0.05, x + 0.05, 25, 0.05, 1, C(0x222222), false); m.box(-15.9, 13.5, -3, -13.5, 14, 3, 1, C(0xd9a02c));
+  }
+  B.frame = null;
+}
+
+/** Valla de obra donde termina, por ahora, el mapa. */
+export function border(p: CityPlan, B: Batcher) {
+  const L = p.land, col = C(0x9aa0a4);
+  for (let z = -1380; z < 1330; z += 6) { if (L.coast(EAST, z) < -4 || L.coast(EAST, z + 6) < -4) continue; const y0 = L.height(EAST, z), y1 = L.height(EAST, z + 6), m = B.get('rail', EAST, z); m.quad([EAST, y0, z], [EAST, y1, z + 6], [EAST, y1 + 1.9, z + 6], [EAST, y0 + 1.9, z], [-1, 0, 0], [0, 0, 3, 0, 3, 1, 0, 1], col); B.get('metal', EAST, z).box(EAST - 0.05, y0 - 0.5, z - 0.05, EAST + 0.05, y0 + 2.05, z + 0.05, 1, col, false); }
+}
+
+export function greens(p: CityPlan, B: Batcher, group: THREE.Group) {
+  p.greens.forEach((g, i) => { const x = g.q[0][0], z = g.q[0][1]; B.get(g.path ? 'path' : 'grass', x, z).poly(g.q, CURB + (g.path ? 0.02 + (i % 5) * 0.002 : 0.01), 1 / 4, WHITE); });
+  const stone = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })), water = patch(new THREE.MeshStandardMaterial({ color: 0x1c3a42, roughness: 0.05, metalness: 0.2 })), made = new Map<number, ReturnType<typeof Props.fountain>>();
+  const ob = Props.merged([new THREE.CylinderGeometry(0.42, 0.78, 8.6, 4).rotateY(Math.PI / 4).translate(0, 5.2, 0), new THREE.ConeGeometry(0.42, 0.8, 4).rotateY(Math.PI / 4).translate(0, 9.9, 0), Props.boxAt(1.9, 1.2, 1.9, 0, 0.5, 0)].map((q) => Kit.tint(q, 0xc9c4b8)));
+  const put = (g: THREE.BufferGeometry, m: THREE.Material, x: number, z: number) => { const q = new THREE.Mesh(g, m); q.position.set(x, CURB, z); q.castShadow = q.receiveShadow = true; group.add(q); };
+  for (const f of p.fountains) { let q = made.get(f.r); if (!q) made.set(f.r, (q = Props.fountain(f.r))); put(q.stone, stone, f.x, f.z); put(q.water, water, f.x, f.z); if (f.obelisk) put(ob, stone, f.x, f.z); }
+  for (const h of p.hedges) { B.frame = h.f; B.get('hedge', (h.x0 + h.x1) / 2, (h.z0 + h.z1) / 2).box(h.x0, -0.1, h.z0, h.x1, 1.15, h.z1, 0.9, WHITE, false); }
+  B.frame = null;
+}
+export const parasol = () => { const c = new THREE.ConeGeometry(1.55, 0.5, 10, 1, true).translate(0, 2.3, 0), t = (g: THREE.BufferGeometry, h: number) => Kit.tint(g, h), L = [t(c, 0xffffff), t(Props.cylAt(0.03, 0.03, 2.4, 0, 1.2, 0, 6), 0xd8d2c4)]; for (const x of [-1.1, 1.1]) { L.push(t(new THREE.BoxGeometry(0.65, 0.08, 1.35).translate(x, 0.34, 0.5), 0xece6d8), t(new THREE.BoxGeometry(0.65, 0.08, 0.75).rotateX(0.75).translate(x, 0.58, -0.42), 0xece6d8)); for (const z of [-0.1, 1]) L.push(t(new THREE.BoxGeometry(0.6, 0.32, 0.05).translate(x, 0.16, z), 0xb8ab94)); } return Props.merged(L); };

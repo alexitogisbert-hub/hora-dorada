@@ -4,10 +4,13 @@ import type { ColliderGrid } from '../core/collision';
 import type { Rig } from '../core/models';
 import { clamp, makeRng, wrapAngle } from '../core/util';
 import { CarPhysics, collideBodies, collideStatic, type CarInput, type Hit } from '../entities/carPhysics';
-import { route, type P2 } from '../gameplay/route';
 import type { People, Walker } from './people';
-import { laneOffset, type CityPlan } from './plan';
+import type { P } from './geo';
+import { laneOffset, type Spot } from './network';
+import type { CityPlan } from './plan';
 import type { Traffic, Vehicle } from './traffic';
+
+const buf: Vehicle[] = [];
 
 export type Crime = 'pegar' | 'tumbar' | 'atropello' | 'robo' | 'hurto' | 'patrullero' | 'embestir' | 'agente' | 'arrollar';
 const HEAT: Record<Crime, number> = { pegar: 0.5, tumbar: 0.7, atropello: 1, robo: 1, hurto: 0.6, patrullero: 1.5, embestir: 0.7, agente: 0.8, arrollar: 1.5 };
@@ -26,7 +29,7 @@ interface Unit {
   /** 'ronda' circula con el tráfico; 'coche' persigue; 'pie' es el agente fuera; 'vuelve' va hacia su coche; 'retira' se marcha. */
   state: 'guardada' | 'ronda' | 'coche' | 'pie' | 'vuelve' | 'retira';
   v: Vehicle | null; p: CarPhysics; w: Walker; in: CarInput;
-  sees: boolean; direct: boolean; path: P2[]; goal: { x: number; z: number }; think: number; stuck: number; back: number; tries: number; lost: number; ram: number; far: number; mark: { x: number; z: number };
+  sees: boolean; direct: boolean; path: P[]; goal: { x: number; z: number }; think: number; stuck: number; back: number; tries: number; lost: number; ram: number; far: number; mark: { x: number; z: number };
 }
 
 export class Police {
@@ -52,7 +55,7 @@ export class Police {
       Object.assign(p, { halfL: v.halfL, halfW: v.halfW, mass: v.mass, inertia: v.mass * 1.7, front: m.front, rear: m.rear, track: m.track, wheelRad: m.rad });
       const u: Unit = { state: 'guardada', v, p, w: people.addOfficer(rigs[i % rigs.length], i * 3 + 1), in: { throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false }, sees: false, direct: false, path: [], goal: { x: 0, z: 0 }, think: i * 0.04, stuck: 0, back: 0, tries: 0, lost: 0, ram: 0, far: 0, mark: { x: 0, z: 0 } };
       this.units.push(u);
-      if (i < BEAT) this.beat(u, { x: 0, z: 0, fx: 0, fz: 1 });
+      if (i < BEAT) this.beat(u, { x: plan.home.x, z: plan.home.z, fx: 0, fz: 1 });
     }
     scene.add(this.light);
   }
@@ -110,7 +113,7 @@ export class Police {
   }
 
   /** ¿Va ya en el sentido de la ruta hacia el jugador? */
-  private faces(v: Vehicle, me: Suspect) { const q = route(this.plan, v.x, v.z, me.x, me.z).pts; return q.length < 2 || (q[1][0] - q[0][0]) * Math.sin(v.heading) + (q[1][1] - q[0][1]) * Math.cos(v.heading) > 0; }
+  private faces(v: Vehicle, me: Suspect) { const q = this.plan.net.route(v.x, v.z, me.x, me.z).pts; return q.length < 2 || (q[1][0] - q[0][0]) * Math.sin(v.heading) + (q[1][1] - q[0][1]) * Math.cos(v.heading) > 0; }
 
   /** Física de los patrulleros, a paso fijo. `own` es el deportivo cuando el jugador lleva otro coche. */
   step(dt: number, me: Suspect, own: CarPhysics | null, onHit: (h: Hit) => void) {
@@ -198,15 +201,15 @@ export class Police {
 
   /** Vista y ruta, cinco veces por segundo. */
   private look(u: Unit, me: Suspect, d: number, x: number, z: number, afoot: boolean) {
-    if (u.state === 'retira') { if (!u.path.length || this.ends(u) < 14) { const r = this.rng.pick(this.plan.roadsX), q = this.rng.pick(this.plan.roadsZ); u.goal.x = r.c; u.goal.z = q.c; u.path = route(this.plan, u.p.x, u.p.z, r.c, q.c).pts; } return; }
+    if (u.state === 'retira') { if (!u.path.length || this.ends(u) < 14) { const near = this.plan.net.nodes.filter((n) => Math.hypot(n.x - u.p.x, n.z - u.p.z) < 420 && Math.hypot(n.x - u.p.x, n.z - u.p.z) > 60), n = this.rng.pick(near.length ? near : this.plan.net.nodes); u.goal.x = n.x; u.goal.z = n.z; u.path = this.plan.net.route(u.p.x, u.p.z, n.x, n.z).pts; } return; }
     const eye = afoot ? this.ground(x, z) + 1.6 : 1.35; u.sees = !(afoot && u.w.down) && !me.dead && d < (afoot ? 45 : me.inCar ? 85 : 60) && this.clear(x, eye, z, me.x, me.y + (me.inCar ? 1.1 : 1.45), me.z);
     if (afoot || u.state !== 'coche') return;
     if (this.seen || this.hidden < 1.5) { u.goal.x = me.x; u.goal.z = me.z; }
     else if (Math.hypot(u.goal.x - u.p.x, u.goal.z - u.p.z) < 22 || this.ends(u) < 10) { // sin verlo: rastrea los alrededores del último sitio
-      const k = 45 + this.hidden * 6; u.goal.x = clamp(this.last.x + this.rng.range(-k, k), this.plan.roadsX[0].c, this.plan.roadsX[8].c); u.goal.z = clamp(this.last.z + this.rng.range(-k, k), this.plan.roadsZ[0].c, this.plan.roadsZ[8].c);
+      const k = 45 + this.hidden * 6; const n = this.plan.net.nearest(this.last.x + this.rng.range(-k, k), this.last.z + this.rng.range(-k, k)), q = this.plan.net.at(n.e, n.s, 0, S); u.goal.x = q.x; u.goal.z = q.z;
     }
     u.direct = u.sees && d < 65 && this.grid.sweep(u.p.x, 0.7, u.p.z, me.x, 0.7, me.z, 0.95) >= 1;
-    u.path = route(this.plan, u.p.x, u.p.z, u.goal.x, u.goal.z).pts;
+    u.path = this.plan.net.route(u.p.x, u.p.z, u.goal.x, u.goal.z).pts;
   }
   /** Metros que quedan hasta el final de la ruta. */
   private ends(u: Unit) { const e = u.path[u.path.length - 1]; return e ? Math.hypot(e[0] - u.p.x, e[1] - u.p.z) : 0; }
@@ -233,11 +236,14 @@ export class Police {
     let best = 1e9, seg = 0, t = 0;
     for (let k = 0; k < q.length - 1; k++) { const ax = q[k][0], az = q[k][1], ux = q[k + 1][0] - ax, uz = q[k + 1][1] - az, l2 = ux * ux + uz * uz || 1, s = clamp(((p.x - ax) * ux + (p.z - az) * uz) / l2, 0, 1), e = Math.hypot(ax + ux * s - p.x, az + uz * s - p.z); if (e < best - 0.5) { best = e; seg = k; t = s; } }
     let left = 6 + p.speed * 0.5, corner = 99, run = 0, tx = 0, tz = 0;
-    for (let k = seg; k < q.length - 1; k++) {
+    for (let k = seg; k < q.length - 1 && run < 130; k++) {
       const [ax, az] = q[k], [bx, bz] = q[k + 1], l = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / l, uz = (bz - az) / l, from = k === seg ? t * l : 0, rest = l - from, off = laneOffset(0), g = Math.min(left, rest);
       if (k > seg && corner < 99 && left > 0) left = Math.min(left, Math.max(2.5, 7.5 - corner * 0.8));
       if (left > 0) { tx = ax + ux * (from + g) - uz * off; tz = az + uz * (from + g) + ux * off; } left -= g; run += rest;
-      if (corner === 99 && k + 2 < q.length) { const [cx, cz] = q[k + 2]; if (Math.abs((cx - bx) * uz - (cz - bz) * ux) > 1) corner = run; }
+      // cuánto gira la ruta en los diez metros siguientes a este vértice: de ahí sale a qué velocidad se pasa
+      let m = k + 1, far = 0; while (m < q.length - 1 && far < 10) { far += Math.hypot(q[m + 1][0] - q[m][0], q[m + 1][1] - q[m][1]); m++; } if (m === k + 1) break;
+      const bend = Math.abs(wrapAngle(Math.atan2(q[m][0] - q[m - 1][0], q[m][1] - q[m - 1][1]) - Math.atan2(ux, uz)));
+      if (bend > 0.9) { if (corner === 99) corner = run; } else if (bend > 0.12) top = Math.min(top, Math.sqrt(70 / bend + 13 * Math.max(0, run - 8)));
       if (left <= 0 && corner < 99) break;
     }
     this.steer(u, dt, tx, tz, top, corner);
@@ -248,7 +254,7 @@ export class Police {
     const p = u.p, n = u.in, s = Math.sin(p.heading), c = Math.cos(p.heading); let dx = tx - p.x, dz = tz - p.z;
     // esquiva a quien tenga delante
     let room = 1e9, dodge = 0;
-    for (const o of this.traffic.cars) {
+    for (const o of ((buf.length = 0), this.traffic.around(p.x, p.z, 32, buf))) {
       const ox = o.x - p.x, oz = o.z - p.z; if (o === u.v || Math.abs(ox) > 32 || Math.abs(oz) > 32 || o.mode === 'player') continue;
       const f = ox * s + oz * c, l = ox * c - oz * s; if (f < 2 || f > 8 + p.speed * 0.8 || Math.abs(l) > 2.3 || f > room) continue; room = f; dodge = (l >= 0 ? -1 : 1) * (2.5 - Math.abs(l) * 0.4);
     }
@@ -296,4 +302,4 @@ export class Police {
     const l = bd || 1; return { d: bd, v: ((best.vx - vx) * (x - best.x) + (best.vz - vz) * (z - best.z)) / l, time: this.traffic.time };
   }
 }
-const noop = () => {};
+const noop = () => {}, S: Spot = { x: 0, z: 0, hx: 0, hz: 1 };

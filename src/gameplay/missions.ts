@@ -1,15 +1,16 @@
 /** Encargos, radares, zonas de derrape, maletines y taller. Lógica pura; los avisos salen por callbacks. */
 import type { SaveData } from '../core/save';
 import { makeRng } from '../core/util';
-import { CURB, laneOffset, type CityPlan, type Rect } from '../world/plan';
-import { route } from './route';
+import { toLocal } from '../world/geo';
+import { laneOf, type Spot } from '../world/network';
+import { CURB, type CityPlan, type Strip } from '../world/plan';
 
 export type PointKind = 'delivery' | 'package' | 'drop' | 'radar' | 'drift' | 'case' | 'garage';
 export interface Point { kind: PointKind; x: number; y: number; z: number; r: number; id: number; name: string; active: boolean }
 
 export interface Job { target: Point; time: number; total: number; pay: number; dist: number; onFoot: boolean; from: string }
-export interface Radar { x: number; z: number; axis: 'x' | 'z'; half: number; heading: number; name: string; cool: number; side: number }
-export interface DriftZone extends Rect { name: string; score: number; inside: boolean; idle: number; cool: number }
+export interface Radar { x: number; z: number; half: number; heading: number; name: string; cool: number; side: number }
+export interface DriftZone extends Strip { name: string; score: number; inside: boolean; idle: number; cool: number }
 
 export interface MissionEvents {
   jobStart(j: Job): void;
@@ -43,11 +44,8 @@ export class Missions {
 
   constructor(private plan: CityPlan, private save: SaveData, private ev: MissionEvents) {
     // paradas: junto al bordillo, a mitad de cada tramo de calle
-    const add = (axis: 'x' | 'z') => {
-      const R = axis === 'x' ? plan.roadsZ : plan.roadsX, X = axis === 'x' ? plan.roadsX : plan.roadsZ;
-      R.forEach((r) => { for (let k = 0; k < 8; k++) for (const s of [-1, 1]) { const m = (X[k].c + X[k + 1].c) / 2 + s * 9, o = r.c + s * laneOffset(r.lanes - 1); this.stops.push(axis === 'x' ? { x: m, z: o } : { x: o, z: m }); } });
-    };
-    add('x'); add('z');
+    const net = plan.net, S: Spot = { x: 0, z: 0, hx: 0, hz: 1 };
+    for (const e of net.edges) { if (e.dead || e.oneway || e.len - e.sa - e.sb < 44) continue; const m = (e.sa + e.len - e.sb) / 2; for (const s of [-1, 1]) { net.at(e, m + s * 9, s * laneOf(e, e.lanes - 1), S); this.stops.push({ x: S.x, z: S.z }); } }
 
     // maletines y paquetes a pie: reparto fijo para que la partida guardada sea coherente
     const by = (k: string) => plan.footSpots.filter((f) => f.kind === k);
@@ -63,11 +61,8 @@ export class Missions {
     this.points.push({ kind: 'garage', x: plan.garage.x, y: CURB, z: plan.garage.z, r: 4.5, id: 0, name: 'Talleres Ródenas', active: true });
     for (const p of this.points) if (p.kind === 'delivery' || p.kind === 'package') this.reroll(p);
 
-    const radar = (axis: 'x' | 'z', road: number, seg: number, name: string) => {
-      const R = axis === 'x' ? plan.roadsZ[road] : plan.roadsX[road], X = axis === 'x' ? plan.roadsX : plan.roadsZ, m = (X[seg].c + X[seg + 1].c) / 2;
-      this.radars.push({ x: axis === 'x' ? m : R.c, z: axis === 'x' ? R.c : m, axis, half: R.w / 2, heading: axis === 'x' ? Math.PI / 2 : 0, name, cool: 0, side: 1 });
-    };
-    radar('z', 3, 4, 'Gran Avenida'); radar('z', 6, 1, 'Avenida del Parque'); radar('x', 2, 5, 'Avenida Central'); radar('x', 5, 2, 'Avenida del Sol'); radar('z', 0, 4, 'Paseo Marítimo'); radar('x', 8, 4, 'Ronda Sur');
+    const radar = (x: number, z: number, name: string) => { const n = net.nearest(x, z, (e) => !e.oneway && !e.dead); net.at(n.e, Math.max(n.e.sa + 8, Math.min(n.e.len - n.e.sb - 8, n.s)), 0, S); this.radars.push({ x: S.x, z: S.z, half: n.e.w / 2, heading: Math.atan2(S.hx, S.hz), name, cool: 0, side: 1 }); };
+    radar(-201, 60, 'Avenida del Puerto'); radar(193, 60, 'Gran Avenida'); radar(150, -187, 'Avenida Central'); radar(-20, 191, 'Avenida del Sol'); radar(-385, -20, 'Paseo Marítimo'); radar(745, -200, 'Ronda B-10');
     this.zones = plan.driftZones.map((z) => ({ ...z, score: 0, inside: false, idle: 0, cool: 0 }));
   }
 
@@ -89,7 +84,7 @@ export class Missions {
     const L = Math.min(this.save.deliveries, 14), foot = p.kind === 'package', want = 260 + L * 45;
     let best = this.stops[0], bd = Infinity, len = 0;
     for (let k = 0; k < 40; k++) {
-      const s = this.rng.pick(this.stops), q = route(this.plan, p.x, p.z, s.x, s.z).length, e = Math.abs(q - want);
+      const s = this.rng.pick(this.stops), q = this.plan.net.route(p.x, p.z, s.x, s.z).length, e = Math.abs(q - want);
       if (e < bd && Math.hypot(s.x - p.x, s.z - p.z) > 120) { bd = e; best = s; len = q; }
     }
     // a pie se da margen para bajar de la azotea y volver al coche
@@ -133,7 +128,7 @@ export class Missions {
     this.radars.forEach((r, i) => {
       r.cool = Math.max(0, r.cool - dt);
       if (!who.inCar || r.cool > 0) return;
-      const a = r.axis === 'x' ? this.prevCar.x - r.x : this.prevCar.z - r.z, b = r.axis === 'x' ? who.x - r.x : who.z - r.z, off = r.axis === 'x' ? Math.abs(who.z - r.z) : Math.abs(who.x - r.x);
+      const hx = Math.sin(r.heading), hz = Math.cos(r.heading), a = (this.prevCar.x - r.x) * hx + (this.prevCar.z - r.z) * hz, dx = who.x - r.x, dz = who.z - r.z, b = dx * hx + dz * hz, off = Math.abs(dx * hz - dz * hx);
       if (a * b > 0 || Math.abs(b - a) > 25 || a === b || off > r.half + 1 || who.kmh < 60) return;
       r.cool = 9;
       const target = this.radarTarget(i), ok = who.kmh >= target, best = this.save.radarBest[i] ?? 0, record = who.kmh > best;
@@ -147,7 +142,7 @@ export class Missions {
 
     this.zones.forEach((z, i) => {
       z.cool = Math.max(0, z.cool - dt);
-      const inside = who.inCar && who.x > z.x0 && who.x < z.x1 && who.z > z.z0 && who.z < z.z1;
+      const [x, y] = toLocal(z.f, who.x, who.z), inside = who.inCar && x > z.x0 && x < z.x1 && y > z.z0 && y < z.z1;
       if (inside && !z.inside && z.cool === 0) { z.inside = true; z.score = 0; z.idle = 0; this.ev.driftEnter(z); }
       if (!z.inside) return;
       z.idle += dt;

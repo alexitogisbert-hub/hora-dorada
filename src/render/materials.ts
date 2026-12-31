@@ -66,7 +66,7 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogCol, fogFactor);
 #endif`;
 
-export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'paint' | 'trim' | 'plate' | PersonKind;
+export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'land' | 'sea' | 'paint' | 'trim' | 'plate' | PersonKind;
 
 const PARS = /* glsl */ `
 uniform sampler2D uLightMap; uniform vec4 uLmRect; uniform float uNight; uniform float uLit; uniform float uTime;
@@ -229,6 +229,43 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
         float dampK = max(smoothstep(0.42, 0.62, gn), uWet);
         diffuseColor.rgb *= (0.8 + 0.4 * gn) * mix(1.0, 0.72, dampK);`);
       f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.45, dampK * 0.7);');
+    } else if (kind === 'land') {
+      // terreno: hierba, arena, roca y hojarasca según el color del vértice (r arena, g roca, b arboleda)
+      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uSand; uniform sampler2D uRock; uniform sampler2D uLeaves;');
+      f = f.replace('#include <color_fragment>', '');
+      f = f.replace('#include <map_fragment>', /* glsl */ `
+        vec2 rwp = vFogRay.xz + cameraPosition.xz;
+        float ly = vFogRay.y + cameraPosition.y;
+        float g1 = texture2D(uNoise, rwp * 0.0037).r, g2 = texture2D(uNoise, rwp * 0.029).g, g3 = texture2D(uNoise, rwp * 0.17).b;
+        float away = smoothstep(18.0, 120.0, vFogDepth);
+        vec3 gr = mix(texture2D(map, rwp / 3.6).rgb, texture2D(map, rwp / 27.0).rgb, 0.35 + 0.4 * away);
+        gr *= mix(vec3(0.96, 1.0, 0.9), vec3(1.5, 1.22, 0.86), smoothstep(0.42, 0.66, g1 * 0.6 + g2 * 0.4)) * (0.82 + 0.36 * g3);
+        vec3 lv = mix(texture2D(uLeaves, rwp / 3.1).rgb, texture2D(uLeaves, rwp / 17.0).rgb, 0.3 + 0.4 * away);
+        vec3 sa = mix(texture2D(uSand, rwp / 3.3).rgb, texture2D(uSand, rwp / 21.0).rgb, 0.4 + 0.3 * away) * 1.08;
+        vec3 ro = mix(texture2D(uRock, rwp / 7.0).rgb, texture2D(uRock, rwp / 41.0).rgb, 0.45);
+        float mn = (g2 - 0.5) * 0.7 + (g3 - 0.5) * 0.35;
+        float wL = smoothstep(0.35, 0.65, vColor.b + mn), wR = smoothstep(0.4, 0.62, vColor.g + mn * 0.7), wS = smoothstep(0.38, 0.62, vColor.r + mn * 0.8);
+        vec3 gc = mix(mix(mix(gr, lv, wL * 0.85), ro, wR), sa, wS);
+        // orilla: arena mojada y espuma que sube y baja
+        float wetS = wS * smoothstep(-1.08, -1.4, ly + (g2 - 0.5) * 0.25);
+        float edge = -1.5 + 0.07 * sin(uTime * 0.55 + g1 * 22.0) + (g3 - 0.5) * 0.05;
+        float foam = wS * smoothstep(0.045, 0.0, abs(ly - edge)) * (0.45 + 0.55 * g2) + wS * smoothstep(edge, edge - 0.03, ly) * 0.35 * g3;
+        gc = mix(gc * (1.0 - 0.45 * max(wetS, uWet * 0.6)), vec3(0.86, 0.89, 0.9), clamp(foam, 0.0, 0.85));
+        diffuseColor.rgb = gc;`);
+      f = f.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.95, 0.35, max(wetS, uWet * 0.55));');
+      f = f.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, max(away, wS * 0.6)));');
+    } else if (kind === 'sea') {
+      // color y espuma según los metros hasta la orilla
+      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uCoast; uniform vec4 uCoastRect;');
+      f = f.replace('#include <map_fragment>', /* glsl */ `
+        vec2 rwp = vFogRay.xz + cameraPosition.xz;
+        float off = texture2D(uCoast, (rwp - uCoastRect.xy) * uCoastRect.zw).r * 90.0;
+        float s1 = texture2D(uNoise, rwp * 0.011 + uTime * 0.002).r, s2 = texture2D(uNoise, rwp * 0.09 - uTime * 0.006).g;
+        diffuseColor.rgb = mix(vec3(0.055, 0.2, 0.2), diffuseColor.rgb, smoothstep(2.0, 60.0, off + (s1 - 0.5) * 24.0));
+        float w = fract(off / 11.0 + uTime * 0.075 + s1 * 1.4);
+        float foam = smoothstep(0.86, 0.97, w) * smoothstep(1.0, 0.975, w) * smoothstep(34.0, 8.0, off) * smoothstep(0.38, 0.6, s2) + smoothstep(2.6, 0.4, off + s2 * 1.5) * 0.6;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.85, 0.87), clamp(foam, 0.0, 0.85));`);
+      f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, clamp(foam, 0.0, 1.0));');
     } else if (kind === 'paint') {
       v = v.replace('#include <fog_pars_vertex>', '#include <fog_pars_vertex>\nvarying vec3 vObj;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
       f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nvarying vec3 vObj;');

@@ -1,6 +1,6 @@
-# Hora Dorada
+# BUNJI
 
-Juego de conducción y exploración en 3D para el navegador, hecho con Three.js, TypeScript y Vite.
+Juego de conducción y exploración en 3D por Benji City y sus afueras, para el navegador, hecho con Three.js, TypeScript y Vite.
 
 ```bash
 npm install
@@ -9,6 +9,7 @@ npm run dev
 
 ## Qué se puede hacer
 
+- Recorrer Benji City: el centro, el casco antiguo, el puerto, el polígono, tres barrios de chalés y las playas. El resto del mapa está en obras y se corta con barreras.
 - Conducir el deportivo o llevarse cualquier otro coche, con o sin conductor.
 - Encargos contrarreloj, radares, derrapes y veinte maletines.
 - Ir a pie: correr, saltar, subir por las escaleras de incendios y pelear. Caer desde más de 3 metros hace daño.

@@ -1,6 +1,6 @@
 /** Personaje a pie: controlador con gravedad, escalones y azoteas, y mezcla de animaciones capturadas. */
 import * as THREE from 'three';
-import type { Box, ColliderGrid } from '../core/collision';
+import { within, type Box, type ColliderGrid } from '../core/collision';
 import type { Rig } from '../core/models';
 import { clamp, damp, wrapAngle } from '../core/util';
 import { patch } from '../render/materials';
@@ -23,7 +23,7 @@ export class WalkBody {
   landed = 0;
   private buf: Box[] = [];
 
-  constructor(private grid: ColliderGrid, readonly ground: (x: number, z: number) => number, private limit: { x0: number; x1: number; z0: number; z1: number }) {}
+  constructor(private grid: ColliderGrid, readonly ground: (x: number, z: number) => number, private limit: { x0: number; x1: number; z0: number; z1: number }, private confine: ((b: WalkBody, m: number) => void) | null = null) {}
 
   place(x: number, z: number, y = this.ground(x, z)) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = this.ax = this.az = this.gx = this.gz = 0; this.grounded = true; }
   /** Tiempo de respuesta: frenar y dar la vuelta cuesta más cuanto más rápido se va. */
@@ -34,7 +34,7 @@ export class WalkBody {
   free(x: number, z: number, r = RADIUS + 0.05) {
     const l = this.limit;
     if (x < l.x0 + r || x > l.x1 - r || z < l.z0 + r || z > l.z1 - r) return false;
-    return !this.grid.query(x - r, z - r, x + r, z + r, this.buf).some((b) => b.y1 > 0.5 && b.y0 < HEIGHT);
+    const y = this.ground(x, z); return !this.grid.query(x - r, z - r, x + r, z + r, this.buf).some((b) => b.y1 > y + 0.35 && b.y0 < y + HEIGHT && within(b, x, z, r));
   }
 
   step(dt: number, wishX: number, wishZ: number, jump: boolean) {
@@ -56,16 +56,18 @@ export class WalkBody {
     if (this.vy > 0) for (const b of q) if (this.over(b, RADIUS * 0.8) && wasY + HEIGHT <= b.y0 + 0.02 && this.y + HEIGHT > b.y0) { this.y = b.y0 - HEIGHT; this.vy = 0; }
     for (let it = 0; it < 3; it++) for (const b of q) {
       if (b.y1 <= feet + STEP || b.y0 >= feet + HEIGHT - 0.05) continue;
-      const cx = clamp(this.x, b.x0, b.x1), cz = clamp(this.z, b.z0, b.z1);
-      let dx = this.x - cx, dz = this.z - cz;
+      // en el sistema de la caja: `c` y `s` giran de ahí al mundo
+      const f = b.f, c = f ? f.c : 1, s = f ? f.s : 0, ox = f ? this.x - f.x : this.x, oz = f ? this.z - f.z : this.z, lx = ox * c - oz * s, lz = ox * s + oz * c;
+      let dx = lx - clamp(lx, b.x0, b.x1), dz = lz - clamp(lz, b.z0, b.z1);
       const d2 = dx * dx + dz * dz;
       if (d2 >= RADIUS * RADIUS) continue;
-      if (d2 > 1e-9) { const d = Math.sqrt(d2), k = (RADIUS - d) / d; dx *= k; dz *= k; this.x += dx; this.z += dz; const l = Math.hypot(dx, dz) || 1, nx = dx / l, nz = dz / l, vn = this.vx * nx + this.vz * nz; if (vn < 0) { this.vx -= vn * nx; this.vz -= vn * nz; const an = this.ax * nx + this.az * nz; if (an < 0) { this.ax -= an * nx; this.az -= an * nz; } } }
+      if (d2 > 1e-9) { const d = Math.sqrt(d2), k = (RADIUS - d) / d, wx = (dx * c + dz * s) * k, wz = (dz * c - dx * s) * k; this.x += wx; this.z += wz; const l = Math.hypot(wx, wz) || 1, nx = wx / l, nz = wz / l, vn = this.vx * nx + this.vz * nz; if (vn < 0) { this.vx -= vn * nx; this.vz -= vn * nz; const an = this.ax * nx + this.az * nz; if (an < 0) { this.ax -= an * nx; this.az -= an * nz; } } }
       else { // centro dentro de la caja: salir por la cara más próxima
-        const o = [this.x - b.x0, b.x1 - this.x, this.z - b.z0, b.z1 - this.z], m = Math.min(...o), i = o.indexOf(m);
-        if (i === 0) this.x = b.x0 - RADIUS; else if (i === 1) this.x = b.x1 + RADIUS; else if (i === 2) this.z = b.z0 - RADIUS; else this.z = b.z1 + RADIUS;
+        const o = [lx - b.x0, b.x1 - lx, lz - b.z0, b.z1 - lz], m = Math.min(...o), i = o.indexOf(m); dx = i === 0 ? -m - RADIUS : i === 1 ? m + RADIUS : 0; dz = i === 2 ? -m - RADIUS : i === 3 ? m + RADIUS : 0;
+        this.x += dx * c + dz * s; this.z += dz * c - dx * s;
       }
     }
+    this.confine?.(this, RADIUS);
     this.x = clamp(this.x, this.limit.x0 + RADIUS, this.limit.x1 - RADIUS); this.z = clamp(this.z, this.limit.z0 + RADIUS, this.limit.z1 - RADIUS);
 
     // apoyo: el suelo o la caja más alta que se pueda pisar
@@ -78,10 +80,10 @@ export class WalkBody {
     } else this.grounded = false;
   }
   /** Lo que hay bajo los pies a partir de una altura: el suelo o la caja pisable más alta. */
-  support(x: number, z: number, y: number) { let top = this.ground(x, z); for (const b of this.grid.query(x - 0.05, z - 0.05, x + 0.05, z + 0.05, this.buf)) if (b.y1 <= y + 0.15 && b.y1 > top && x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) top = b.y1; return top; }
+  support(x: number, z: number, y: number) { let top = this.ground(x, z); for (const b of this.grid.query(x - 0.05, z - 0.05, x + 0.05, z + 0.05, this.buf)) if (b.y1 <= y + 0.15 && b.y1 > top && within(b, x, z, 0)) top = b.y1; return top; }
   /** Suelo de la calle; las cajas chocan aparte. */
   floor(x: number, z: number) { return this.ground(x, z); }
-  private over(b: Box, r: number) { return this.x > b.x0 - r && this.x < b.x1 + r && this.z > b.z0 - r && this.z < b.z1 + r; }
+  private over(b: Box, r: number) { return within(b, this.x, this.z, r); }
 }
 
 /** Altura de caída, en metros, a la que equivale un golpe contra el suelo. */

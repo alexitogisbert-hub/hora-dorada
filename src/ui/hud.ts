@@ -107,7 +107,7 @@ export class Hud {
   private open(e: HTMLElement) { this.close(); this.overlay = e; this.root.append(e); return e; }
 
   title(onPlay: () => void) {
-    const e = this.open(el('screen title', `<div class="front"><h1>Hora Dorada</h1>
+    const e = this.open(el('screen title', `<div class="front"><h1>BUNJI</h1>
       <div class="go"><button class="btn" disabled>Conducir</button><span class="state"></span></div>
       <p class="lead">Encargos contrarreloj, radares, coches ajenos, tiendas donde entrar y una casa por arreglar.</p>
       ${keyList()}<button class="link">Créditos</button><div class="credits hide">${CREDITS}</div></div>`));
