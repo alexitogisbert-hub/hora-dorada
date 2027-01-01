@@ -24,7 +24,7 @@ import { U, patchScene } from './render/materials';
 import { gradeFor, type Grade } from './render/grading';
 import { Pipeline } from './render/pipeline';
 import { Hud } from './ui/hud';
-import { Minimap, type MapState } from './ui/minimap';
+import { Minimap, type Dest, type MapState } from './ui/minimap';
 import { cliffs, SEA } from './world/relief';
 import { buildCity, cullDetails, roadMeshes, type City } from './world/city';
 import type { P } from './world/geo';
@@ -209,8 +209,20 @@ export class Game {
     this.audio.suspend(true); writeSave(this.save);
   }
   /** Mapa de la isla; la partida espera mientras se mira. */
-  private openMap() { this.hold(); this.mapOpen = true; this.hud.open(this.map.full(this.shown!, () => this.play())); }
-  private mapOpen = false; private shown: MapState | null = null;
+  private openMap() { this.hold(); this.mapOpen = true; this.hud.open(this.map.full(this.shown!, (at) => (this.dest = at && this.wayTo(...at)), () => this.play())); }
+  /** Destino y camino hasta él desde donde está el jugador. En el mar se queda en la carretera más cercana. */
+  private wayTo(x: number, z: number, from: { x: number; z: number } = this.shown!): Dest {
+    const { net, land } = this.plan, sea = land.coast(x, z) < 0 && /* salvo un paquete en un muelle */ !this.plan.footSpots.some((s) => s.x === x && s.z === z), r = net.route(from.x, from.z, x, z), end = r.pts[r.pts.length - 1];
+    return sea ? { x: end[0], z: end[1], ...r } : { x, z, ...r };
+  }
+  /** Rehace la ruta al destino marcado y lo quita al llegar: a su lado, o en la calle de delante si está junto a una. */
+  private follow(dt: number, who: { x: number; z: number }) {
+    const d = this.dest; if (!d || (this.destT -= dt) > 0) return; this.destT = 0.5;
+    const e = d.pts[d.pts.length - 1], off = Math.hypot(e[0] - d.x, e[1] - d.z);
+    if (Math.hypot(who.x - d.x, who.z - d.z) < 15 || (off < 60 && Math.hypot(who.x - e[0], who.z - e[1]) < 15)) { this.dest = null; this.hud.pop('Has llegado a tu destino'); return; }
+    this.dest = this.wayTo(d.x, d.z, who);
+  }
+  private dest: Dest | null = null; private destT = 0; private mapOpen = false; private shown: MapState | null = null;
   pause() {
     if (this.state !== 'play') return;
     this.hold();
@@ -545,6 +557,8 @@ export class Game {
       const s = Math.ceil(job.time); if (job.time < 10 && s !== this.beepAt) { this.beepAt = s; this.audio.beep(s <= 3); }
     }
 
+    this.follow(dt, who);
+
     // aviso al entrar en un barrio
     const at = PLACES.find((q) => ((who.x - q.x) / q.rx) ** 2 + ((who.z - q.z) / q.rz) ** 2 < 1)?.name ?? null; this.placeT -= dt;
     if (at && at !== this.where && this.placeT <= 0 && !this.police.level) { if (this.where !== '') { this.hud.announce(at, who.x < 1165 && who.z > -1000 ? 'Benji City' : who.x > 2780 && who.z > -640 ? 'Mango Bay' : 'Isla Bunji', 'var(--ink)', 2.6); this.placeT = 20; } this.where = at; } else if (this.where === '') this.where = at ?? 'fuera';
@@ -720,7 +734,7 @@ export class Game {
       money: this.save.money, clock: this.sky.clock, cases: this.missions.cases, combo: this.combo, firstPerson: !this.inCar && this.rig.footView === 1,
       job: job ? { title: job.target.name, sub: `${Math.round(Math.hypot(job.target.x - who.x, job.target.z - who.z))} m, ${formatMoney(job.pay)}`, time: Math.max(0, job.time) } : null, prompt,
     });
-    this.shown = { x: who.x, z: who.z, heading: this.inCar ? c.heading : this.rig.yaw, speed: this.inCar ? c.speed : 0, car: this.inCar && !this.ride ? null : this.own, inCar: this.inCar, missions: this.missions, home: this.plan.home, shops: this.inCar ? none : this.plan.doors, route: job ? this.path : null, police: this.indoor.now ? none : this.police.blips }; this.map.draw(this.shown);
+    this.shown = { x: who.x, z: who.z, heading: this.inCar ? c.heading : this.rig.yaw, speed: this.inCar ? c.speed : 0, car: this.inCar && !this.ride ? null : this.own, inCar: this.inCar, missions: this.missions, home: this.plan.home, shops: this.inCar ? none : this.plan.doors, route: job ? this.path : null, dest: this.dest, police: this.indoor.now ? none : this.police.blips }; this.map.draw(this.shown);
   }
 }
 const tmpV = new THREE.Vector3();

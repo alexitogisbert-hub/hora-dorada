@@ -14,19 +14,30 @@ const FINE = 1.25, WIDE = 0.62;
 interface Sheet { c: HTMLCanvasElement; ox: number; oz: number; px: number }
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 
+/** Destino marcado por el jugador, con el camino por carretera hasta él y sus metros. */
+export interface Dest { x: number; z: number; pts: P[]; length: number }
 /** Lo que cambia en el mapa: el jugador, sus cosas y los encargos. */
-export interface MapState { x: number; z: number; heading: number; speed: number; car: { x: number; z: number } | null; inCar: boolean; home: { x: number; z: number }; shops: ShopDoor[]; missions: Missions; route: P[] | null; police: { x: number; z: number }[] }
+export interface MapState { x: number; z: number; heading: number; speed: number; car: { x: number; z: number } | null; inCar: boolean; home: { x: number; z: number }; shops: ShopDoor[]; missions: Missions; route: P[] | null; dest: Dest | null; police: { x: number; z: number }[] }
 
 /** Marca redonda con su letra o dibujo. */
 function mark(c: CanvasRenderingContext2D, px: number, py: number, col: string, size: number, glyph: string) {
+  if (glyph === 'pin') { // chincheta: la punta señala el sitio
+    const r = size * 0.72, y = py - size * 1.45; c.beginPath(); c.arc(px, y, r, Math.PI * 0.86, Math.PI * 0.14); c.lineTo(px, py); c.closePath(); c.fillStyle = col; c.fill(); c.lineWidth = 3; c.lineJoin = 'round'; c.strokeStyle = 'rgba(10,12,16,.9)'; c.stroke();
+    c.beginPath(); c.arc(px, y, r * 0.38, 0, 7); c.fillStyle = '#12141a'; c.fill(); return;
+  }
   c.beginPath(); c.arc(px, py, size, 0, 7); c.fillStyle = col; c.fill(); c.lineWidth = 3; c.strokeStyle = 'rgba(10,12,16,.9)'; c.stroke();
   if (glyph) { c.fillStyle = '#12141a'; c.font = `800 ${size * 1.35}px Overpass`; c.textAlign = 'center'; c.textBaseline = 'middle'; if (glyph === '^') { c.beginPath(); c.moveTo(px, py - size * 0.5); c.lineTo(px + size * 0.5, py + size * 0.36); c.lineTo(px - size * 0.5, py + size * 0.36); c.fill(); } else if (glyph === 'o') { c.beginPath(); c.arc(px, py, size * 0.42, 0, 7); c.fill(); } else if (glyph === 'casa') { const q = size * 0.62; c.beginPath(); c.moveTo(px, py - q); c.lineTo(px + q, py); c.lineTo(px + q * 0.66, py); c.lineTo(px + q * 0.66, py + q * 0.8); c.lineTo(px - q * 0.66, py + q * 0.8); c.lineTo(px - q * 0.66, py); c.lineTo(px - q, py); c.fill(); } else c.fillText(glyph, px, py + size * 0.14); }
 }
-const WORKSHOP = 'T', HOME = '#b9e08a', SEA_COLOR = '#143746';
+const WORKSHOP = 'T', HOME = '#b9e08a', SEA_COLOR = '#143746', DEST = '#ff7bf0';
+/** Camino sobre el mapa, con borde oscuro. */
+function trail(c: CanvasRenderingContext2D, q: P[], to: (x: number, z: number) => P, col: string, w: number) {
+  if (q.length < 2) return; c.beginPath(); for (const [x, z] of q) c.lineTo(...to(x, z));
+  c.lineJoin = c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = w * 1.7; c.stroke(); c.strokeStyle = col; c.lineWidth = w; c.stroke();
+}
 /** Leyenda del mapa grande: color, signo y nombre. */
 const LEGEND: [string, string, string][] = [
   [hex(KIND_COLOR.delivery), '€', 'Encargo en coche'], [hex(KIND_COLOR.package), 'P', 'Paquete a pie'], [hex(KIND_COLOR.drop), 'o', 'Entrega en curso'], [hex(KIND_COLOR.garage), WORKSHOP, 'Taller'],
-  [HOME, 'casa', 'Casa'], ['#ffffff', 'C', 'Tu coche'], [hex(KIND_COLOR.radar), 'R', 'Radar'], [hex(KIND_COLOR.drift), 'D', 'Zona de derrapes'],
+  [DEST, 'pin', 'Tu destino'], [HOME, 'casa', 'Casa'], ['#ffffff', 'C', 'Tu coche'], [hex(KIND_COLOR.radar), 'R', 'Radar'], [hex(KIND_COLOR.drift), 'D', 'Zona de derrapes'],
 ];
 /** Rótulos que se ven siempre; los demás sitios aparecen al acercarse. */
 const CITIES = [{ name: 'Benji City', x: 60, z: -60 }, { name: 'Mango Bay', x: 3620, z: 430 }], TOWNS = ['San Telmo', 'Las Eras', 'Cala Chica', 'Villa Roca', 'Pico Bunji', 'Lago Grande', 'Bosque del Lince', 'Faro', 'Manglar', 'Cantera'];
@@ -79,10 +90,7 @@ export class Minimap {
     c.save();
     c.translate(r, r + 34); c.transform(cos, sin, -sin, cos, 0, 0); for (const h of this.sheets) c.drawImage(h.c, (h.ox - s.x) * k, (h.oz - s.z) * k, (h.c.width / h.px) * k, (h.c.height / h.px) * k);
     c.restore();
-    if (s.route && s.route.length > 1) {
-      c.beginPath(); s.route.forEach(([x, z], i) => { const q = T(x, z); i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); });
-      c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 15; c.stroke(); c.strokeStyle = '#ffe14a'; c.lineWidth = 9; c.stroke();
-    }
+    if (s.dest) trail(c, s.dest.pts, T, DEST, 9); if (s.route) trail(c, s.route, T, '#ffe14a', 9);
     const icon = (x: number, z: number, col: string, size: number, pin: boolean, glyph: string) => {
       let [px, py] = T(x, z); const dx = px - r, dy = py - r, d = Math.max(Math.abs(dx), Math.abs(dy)), lim = r - 20;
       if (d > lim) { if (!pin) return; px = r + (dx / d) * lim; py = r + (dy / d) * lim; }
@@ -100,6 +108,7 @@ export class Minimap {
     for (const d of s.shops) if (SHOPS[d.shop] && Math.abs(d.x - s.x) + Math.abs(d.z - s.z) < 110) { const l = SHOPS[d.shop].layout; icon(d.x, d.z, l === 'farmacia' ? '#4fd08a' : l === 'bar' || l === 'comida' ? '#f0c08a' : '#d9d6cd', l === 'farmacia' ? 9 : 6, false, l === 'farmacia' ? '+' : ''); }
     icon(s.home.x, s.home.z, HOME, 13, true, 'casa');
     if (s.car) icon(s.car.x, s.car.z, '#ffffff', 13, true, 'C');
+    if (s.dest) icon(s.dest.x, s.dest.z, DEST, 20, true, 'pin');
     for (const q of s.police) icon(q.x, q.z, performance.now() % 700 < 350 ? '#3f74ff' : '#ff4a3d', 10, true, '');
     const [px, py] = T(s.x, s.z);
     c.translate(px, py); c.beginPath(); c.moveTo(0, -17); c.lineTo(12, 13); c.lineTo(0, 6); c.lineTo(-12, 13); c.closePath();
@@ -110,13 +119,13 @@ export class Minimap {
     c.fillStyle = '#fff'; c.font = '800 20px Overpass'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('N', nx, ny);
   }
 
-  /** Mapa de toda la isla a pantalla completa, con el norte arriba. La rueda acerca y arrastrar lo mueve. */
-  full(s: MapState, close: () => void): HTMLElement {
+  /** Mapa de toda la isla a pantalla completa, con el norte arriba. La rueda acerca, arrastrar lo mueve y un clic marca destino (`choose` lo fija y devuelve su ruta). */
+  full(s: MapState, choose: (at: P | null) => Dest | null, close: () => void): HTMLElement {
     const e = document.createElement('div'), L = this.p.limit, v = { x: (L.x0 + L.x1) / 2, z: (L.z0 + L.z1) / 2, k: 0 }; e.className = 'screen atlas';
-    e.innerHTML = `<canvas></canvas><div class="foot"><div class="key">${LEGEND.map(([, , name]) => `<span><canvas width="48" height="48"></canvas>${name}</span>`).join('')}</div><small>Rueda para acercar, arrastra para mover</small><button class="btn">Volver (M)</button></div>`;
-    e.querySelectorAll<HTMLCanvasElement>('.key canvas').forEach((q, i) => mark(q.getContext('2d')!, 24, 24, LEGEND[i][0], 19, LEGEND[i][1]));
+    e.innerHTML = `<canvas></canvas><div class="foot"><div class="key">${LEGEND.map(([, , name]) => `<span><canvas width="48" height="48"></canvas>${name}</span>`).join('')}</div><small>Clic para marcar destino o quitarlo. Rueda para acercar, arrastra para mover</small><button class="btn">Volver (M)</button></div>`;
+    e.querySelectorAll<HTMLCanvasElement>('.key canvas').forEach((q, i) => mark(q.getContext('2d')!, 24, LEGEND[i][1] === 'pin' ? 43 : 24, LEGEND[i][0], 19, LEGEND[i][1]));
     e.querySelector('button')!.onclick = close;
-    const el = e.querySelector('canvas')!, c = el.getContext('2d')!; let w = 1, h = 1, dpr = 1, due = false;
+    const el = e.querySelector('canvas')!, c = el.getContext('2d')!; const spots: P[] = []; let w = 1, h = 1, dpr = 1, due = false;
     const fit = () => Math.min(w / (L.x1 - L.x0), h / (L.z1 - L.z0)), ask = () => { if (!due) { due = true; requestAnimationFrame(() => { due = false; paint(); }); } };
     const paint = () => {
       const k = v.k = Math.min(3, Math.max(fit(), v.k)), clamp = (a: number, lo: number, hi: number, half: number) => (hi - lo < 2 * half ? (lo + hi) / 2 : Math.min(hi - half, Math.max(lo + half, a))); v.x = clamp(v.x, L.x0, L.x1, w / 2 / k); v.z = clamp(v.z, L.z0, L.z1, h / 2 / k);
@@ -124,8 +133,8 @@ export class Minimap {
       c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = SEA_COLOR; c.fillRect(0, 0, w, h); c.imageSmoothingQuality = 'high';
       // de lejos basta la hoja general, que lleva las carreteras más gruesas
       for (const q of near ? this.sheets : this.sheets.slice(0, 1)) c.drawImage(q.c, X(q.ox), Z(q.oz), (q.c.width / q.px) * k, (q.c.height / q.px) * k);
-      if (s.route && s.route.length > 1) { c.beginPath(); s.route.forEach(([x, z], i) => (i ? c.lineTo(X(x), Z(z)) : c.moveTo(X(x), Z(z)))); c.lineJoin = c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 8; c.stroke(); c.strokeStyle = '#ffe14a'; c.lineWidth = 4.5; c.stroke(); }
-      const m = s.missions, size = near ? 12 : 9, icon = (x: number, z: number, col: string, r: number, glyph: string) => mark(c, X(x), Z(z), col, r, glyph);
+      const to = (x: number, z: number): P => [X(x), Z(z)]; if (s.dest) trail(c, s.dest.pts, to, DEST, 4.5); if (s.route) trail(c, s.route, to, '#ffe14a', 4.5); spots.length = 0;
+      const m = s.missions, size = near ? 12 : 9, icon = (x: number, z: number, col: string, r: number, glyph: string) => { mark(c, X(x), Z(z), col, r, glyph); if (glyph) spots.push([x, z]); };
       for (const z of m.zones) icon(...toWorld(z.f, (z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2), hex(KIND_COLOR.drift), size - 1, 'D');
       for (const q of m.radars) icon(q.x, q.z, hex(KIND_COLOR.radar), size - 1, 'R');
       // los maletines no salen: hay que buscarlos
@@ -133,14 +142,21 @@ export class Minimap {
       icon(s.home.x, s.home.z, HOME, size + 1, 'casa'); if (s.car) icon(s.car.x, s.car.z, '#ffffff', size + 1, 'C');
       for (const q of s.police) icon(q.x, q.z, '#3f74ff', 7, ''); if (m.job) icon(m.job.target.x, m.job.target.z, hex(KIND_COLOR.drop), size + 3, 'o');
       // rótulos, sin que se pisen
-      const used: [number, number, number, number][] = [], label = (name: string, x: number, z: number, px: number) => { c.font = `800 ${px}px Overpass`; const a = c.measureText(name).width / 2 + 5, b = px * 0.6, u = X(x), t = Z(z); if (used.some((q) => Math.abs(q[0] - u) < q[2] + a && Math.abs(q[1] - t) < q[3] + b)) return; used.push([u, t, a, b]); c.lineWidth = 4; c.lineJoin = 'round'; c.strokeStyle = 'rgba(10,12,16,.85)'; c.strokeText(name, u, t); c.fillStyle = '#f3f0e8'; c.fillText(name, u, t); };
+      const used: [number, number, number, number][] = s.dest ? [[X(s.dest.x), Z(s.dest.z) - 12, 12, 16]] : [], label = (name: string, x: number, z: number, px: number) => { c.font = `800 ${px}px Overpass`; const a = c.measureText(name).width / 2 + 5, b = px * 0.6, u = X(x), t = Z(z); if (used.some((q) => Math.abs(q[0] - u) < q[2] + a && Math.abs(q[1] - t) < q[3] + b)) return; used.push([u, t, a, b]); c.lineWidth = 4; c.lineJoin = 'round'; c.strokeStyle = 'rgba(10,12,16,.85)'; c.strokeText(name, u, t); c.fillStyle = '#f3f0e8'; c.fillText(name, u, t); };
       c.textAlign = 'center'; c.textBaseline = 'middle'; if (!near) for (const q of CITIES) label(q.name, q.x, q.z, 24);
       for (const q of PLACES) if (near || TOWNS.includes(q.name)) label(q.name, q.x, q.z - (near ? 0 : 19 / k), near ? 17 : 14); // algo por encima, para no tapar las marcas
+      if (s.dest) { mark(c, X(s.dest.x), Z(s.dest.z), DEST, 17, 'pin'); const km = s.dest.length / 1000, t = km < 1 ? `${Math.round(km * 100) * 10} m` : `${km.toFixed(1).replace('.', ',')} km`; c.font = '800 15px Overpass'; c.textAlign = 'left'; c.lineWidth = 4; c.strokeStyle = 'rgba(10,12,16,.85)'; c.strokeText(t, X(s.dest.x) + 17, Z(s.dest.z) - 22); c.fillStyle = DEST; c.fillText(t, X(s.dest.x) + 17, Z(s.dest.z) - 22); }
       // el jugador, encima de todo
       c.save(); c.translate(X(s.x), Z(s.z)); c.rotate(Math.PI - s.heading); c.beginPath(); c.moveTo(0, -15); c.lineTo(11, 12); c.lineTo(0, 6); c.lineTo(-11, 12); c.closePath(); c.fillStyle = s.inCar ? '#ff4a3d' : '#35e0c0'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); c.restore();
     };
-    el.onpointerdown = (q) => { el.setPointerCapture(q.pointerId); };
-    el.onpointermove = (q) => { if (!el.hasPointerCapture(q.pointerId)) return; v.x -= q.movementX / v.k; v.z -= q.movementY / v.k; ask(); };
+    let moved = 0;
+    el.onpointerdown = (q) => { moved = 0; el.setPointerCapture(q.pointerId); };
+    // un clic sin arrastrar marca el destino, ajustado al signo que haya debajo; sobre la chincheta, lo quita
+    el.onpointerup = (q) => {
+      if (moved > 5 || q.button) return; const wx = v.x + (q.offsetX - w / 2) / v.k, wz = v.z + (q.offsetY - h / 2) / v.k, d = s.dest, near = (x: number, z: number, up = 0) => Math.hypot((x - wx) * v.k, (z - wz) * v.k - up);
+      if (d && near(d.x, d.z, 14) < 18) s.dest = choose(null); else { const hit = spots.reduce<P | null>((a, b) => (near(...b) < (a ? near(...a) : 13) ? b : a), null); s.dest = choose(hit ?? [wx, wz]); } ask();
+    };
+    el.onpointermove = (q) => { if (!el.hasPointerCapture(q.pointerId) || (moved += Math.abs(q.movementX) + Math.abs(q.movementY)) <= 5) return; v.x -= q.movementX / v.k; v.z -= q.movementY / v.k; ask(); };
     el.onwheel = (q) => { q.preventDefault(); const k = Math.min(3, Math.max(fit(), v.k * Math.exp(-q.deltaY * (q.deltaMode ? 0.05 : 0.0016)))), a = q.offsetX - w / 2, b = q.offsetY - h / 2; v.x += a / v.k - a / k; v.z += b / v.k - b / k; v.k = k; ask(); };
     new ResizeObserver(() => { w = el.clientWidth; h = el.clientHeight; dpr = Math.min(2, devicePixelRatio); el.width = w * dpr; el.height = h * dpr; paint(); }).observe(el);
     return e;
