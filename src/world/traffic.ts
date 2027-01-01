@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { obbContact, type ColliderGrid, type Contact, type Ground, type Obb } from '../core/collision';
 import { clamp, damp, makeRng, wrapAngle } from '../core/util';
-import { collideBodies, collideStatic, type Body, type Hit } from '../entities/carPhysics';
+import { BUMP, DROOP, collideBodies, collideStatic, type Body, type Hit } from '../entities/carPhysics';
 import { buildTrafficModels, driverGeometry, patrolKit, plateAtlas, SPORT_WHEEL, type TrafficModel } from '../entities/carModel';
 import { U, patch } from '../render/materials';
 import { isHilly, laneOf, type Edge, type Network, type Node, type Spot } from './network';
@@ -14,7 +14,7 @@ interface Lane { e: Edge; dir: 1 | -1; lane: number; u: number; off: number }
 interface Turn { y0: number; y1: number; x0: number; z0: number; x1: number; z1: number; x2: number; z2: number; x3: number; z3: number; t: number; len: number; node: number; to: Lane }
 
 /** Con `vp` y `vr` la carrocería se balancea sola sobre muelles; sin ellos la mueve la física completa. */
-interface Lean { pitch: number; roll: number; steer: number; vp?: number; vr?: number; v0?: number; h0?: number; al?: number; at?: number }
+interface Lean { pitch: number; roll: number; steer: number; /** Recorrido de cada rueda, si lo calcula la física completa. */ travel?: number[]; vp?: number; vr?: number; v0?: number; h0?: number; al?: number; at?: number }
 
 export interface Vehicle extends Body {
   type: number;
@@ -118,7 +118,7 @@ export class Traffic {
     this.pools.frustumCulled = false; this.pools.renderOrder = 2; this.pools.count = 0;
     scene.add(this.pools);
 
-    for (const s of plan.parked) this.cars.push(this.make(s.x, s.z, s.heading, false));
+    for (const s of plan.parked) { const v = this.make(s.x, s.z, s.heading, false); v.y = ground(s.x, s.z); this.cars.push(v); }
     for (let i = 0; i < NPCS; i++) {
       const v = this.make(1e5, 0, 0, true); this.cars.push(v);
       for (let k = 0; k < 40 && !this.spawn(v, { x: plan.home.x, z: plan.home.z, fx: 0, fz: 0 }, 0); k++);
@@ -407,16 +407,18 @@ export class Traffic {
       const lod = v.type + (d2 > LOD * LOD ? this.models.length / 2 : 0), k = n[lod]; if (k >= MAX) continue;
       n[lod]++;
       if (v.lean) M.makeRotationFromEuler(eul.set(v.lean.pitch + (v.mode === 'player' || v.mode === 'cop' ? 0 : v.tilt ?? 0), v.heading, v.lean.roll, 'YXZ')); else M.makeRotationFromEuler(eul.set(v.tilt ?? 0, v.heading, 0, 'YXZ'));
-      M.setPosition(v.x, v.y, v.z); if (v.lean) MY.makeRotationFromEuler(eul.set(v.tilt ?? 0, v.heading, 0, 'YXZ')).setPosition(v.x, v.y, v.z); else MY.copy(M);
+      M.setPosition(v.x, v.y, v.z);
       const m = this.meshes[lod];
       for (const q of [m.paint, m.trim, m.glass, m.head, m.tail, m.plates]) q.setMatrixAt(k, M);
       const pn = v.plate; m.plates.setColorAt(k, col.setRGB((pn % 4) / 4, Math.floor(pn / 4) / 8, 0));
       const T = this.models[v.type], moved = v.px === undefined ? 0 : (v.x - v.px) * Math.sin(v.heading) + (v.z - v.pz!) * Math.cos(v.heading);
       if (Math.abs(moved) < 3) v.roll = ((v.roll ?? 0) + moved / T.wheelRad) % (Math.PI * 2);
       v.px = v.x; v.pz = v.z;
-      if (d2 < NEAR * NEAR && wheels < NEAR_CARS * 4) for (const h of T.hubs) {
-        W.makeRotationFromEuler(eul.set((h.x < 0 ? -1 : 1) * v.roll!, (h.x < 0 ? Math.PI : 0) + (h.z > 0 && v.lean ? v.lean.steer : 0), 0, 'YXZ')).scale(tmpS.setScalar(T.wheelRad / SPORT_WHEEL.rad)).setPosition(h);
-        this.wheel.setMatrixAt(wheels++, W.premultiply(MY)); // las ruedas no se inclinan con la carrocería
+      if (d2 < NEAR * NEAR && wheels < NEAR_CARS * 4) for (const [i, h] of T.hubs.entries()) {
+        // la rueda va con la carrocería y solo sube o baja dentro de su hueco; en el tráfico, lo justo para no despegarse del suelo
+        const L = v.lean, up = !L ? 0 : L.travel ? L.travel[i] : clamp(h.z * L.pitch - h.x * L.roll, -DROOP, BUMP);
+        W.makeRotationFromEuler(eul.set((h.x < 0 ? -1 : 1) * v.roll!, (h.x < 0 ? Math.PI : 0) + (h.z > 0 && v.lean ? v.lean.steer : 0), 0, 'YXZ')).scale(tmpS.setScalar(T.wheelRad / SPORT_WHEEL.rad)).setPosition(h.x, h.y + up, h.z);
+        this.wheel.setMatrixAt(wheels++, W.premultiply(M));
       } else m.wheels.setMatrixAt(far[lod]++, M);
       const on = v.npc || v.mode === 'player';
       if (on && d2 < 60 * 60 && drivers < NPCS) this.driver.setMatrixAt(drivers++, W.makeTranslation(T.driver).premultiply(M));
@@ -444,4 +446,4 @@ let roadY = 0;
 const big: Obb = { x: 0, z: 0, heading: 0, halfL: 0, halfW: 0 };
 const ct: Contact = { nx: 0, nz: 0, depth: 0, px: 0, pz: 0 };
 const W = new THREE.Matrix4(), eul = new THREE.Euler(), tmpS = new THREE.Vector3();
-const M = new THREE.Matrix4(), MY = new THREE.Matrix4(), dirV = new THREE.Vector3(), col = new THREE.Color();
+const M = new THREE.Matrix4(), dirV = new THREE.Vector3(), col = new THREE.Color();

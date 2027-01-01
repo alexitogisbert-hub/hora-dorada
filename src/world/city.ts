@@ -239,8 +239,7 @@ function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeo
   const F = b.f, out = (x: number, z: number): [number, number] => toWorld(F, x, z);
   facesOf(b).forEach(([ax, az, bx, bz], fi) => {
     const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 8));
-    if (b.side[fi] === 'medianera' && !b.core) return;
-    if (b.side[fi] !== 'calle') { // trasera sin escaparates
+    if (b.side[fi] !== 'calle') { // trasera o medianera, sin escaparates: el vecino rara vez la tapa entera
       con.wall(ax, az, bx, bz, 0, SHOP_H + CURB, 0, 0, len / 2.4, 2, C(0xe2dacd).lerp(tint, 0.35));
       return;
     }

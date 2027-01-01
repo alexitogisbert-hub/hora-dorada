@@ -289,7 +289,7 @@ export class Police {
   private sync(u: Unit) {
     const v = u.v, p = u.p; if (!v) return;
     v.x = p.x; v.z = p.z; v.y = p.y; v.heading = p.heading; v.vx = p.vx; v.vz = p.vz; v.w = p.w; v.speed = p.speed; v.braking = u.in.brake > 0 || u.in.handbrake; v.siren = u.state !== 'retira';
-    v.lean = { pitch: p.pitch, roll: p.roll, steer: p.steer };
+    v.lean = { pitch: p.pitch, roll: p.roll, steer: p.steer, travel: p.travel };
   }
 
   /** Luz y sirena de la patrulla más cercana al punto de escucha. */

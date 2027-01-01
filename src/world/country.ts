@@ -57,7 +57,7 @@ function forest(p: CityPlan) {
     if (onCove(x, z) || quarryAt(x, z) < 1.12 || (x > 1100 && x < 2560 && inField(x, z))) continue;
     const sl = slope(p, x, z);
     if (n === 2) { if (sl > 0.16 && sl < 1 && y < 255) W.bushes.push({ x, z, r: r1 * 6.28, s: 0.6 + r2 * 1.1, y: y - 0.45 }); continue; } // matorral de ladera, sin colisión
-    if (n || sl > 0.95 || y > 268) { if ((sl > 0.55 || y > 200 || r1 < 0.1) && r2 < 0.5) { const s = 0.5 + r1 * 1.7; W.rocks.push({ x, z, r: r2 * 12.6, s, y: y - 0.25 * s }); box(p, x, z, 0.62 * s, y - 1, y + 0.85 * s, 'fence'); } else if (sl < 0.9 && y < 262) W.bushes.push({ x, z, r: r1 * 6.28, s: 0.9 + r2, y: y - 0.45 }); continue; }
+    if (n || sl > 0.95 || y > 268) { if ((sl > 0.55 || y > 200 || r1 < 0.1) && r2 < 0.5) { const s = 0.5 + r1 * 1.7; W.rocks.push({ x, z, r: r2 * 12.6, s, y: y - 0.25 * s }); box(p, x, z, 0.85 * s, y - 1, y + 0.95 * s, 'fence'); } else if (sl < 0.9 && y < 262) W.bushes.push({ x, z, r: r1 * 6.28, s: 0.9 + r2, y: y - 0.45 }); continue; }
     const pine = smoothstep(26, 90, y) * 0.9 + cliffs(z) * 0.5 > hash(k, 4), s = pine ? 0.85 + r2 * 0.75 : 0.95 + r2 * 0.75; (pine ? W.pines : p.trees).push({ x, z, r: r1 * 6.28, s, y: y - 0.12 - sl * 0.25 }); box(p, x, z, pine ? 0.24 : 0.27, y - 1, y + 5);
   }
 }

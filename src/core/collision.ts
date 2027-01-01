@@ -99,6 +99,24 @@ export class ColliderGrid {
     return out;
   }
 
+  /** Aparta un punto de las paredes que tenga a menos de `r`, en horizontal (para la cámara). Devuelve cuánto lo ha movido. */
+  keepOut(p: { x: number; y: number; z: number }, r: number): number {
+    const x0 = p.x, z0 = p.z;
+    for (let it = 0; it < 3; it++) {
+      let any = false;
+      for (const b of this.query(p.x - r, p.z - r, p.x + r, p.z + r, sweepBuf)) {
+        if (b.ghost || (b.x1 - b.x0 < 0.6 && b.z1 - b.z0 < 0.6) || p.y > b.y1 + 0.05 || p.y < b.y0 - 0.05) continue;
+        const f = b.f, [lx, lz] = f ? toLocal(f, p.x, p.z) : [p.x, p.z]; let dx = lx - Math.max(b.x0, Math.min(b.x1, lx)), dz = lz - Math.max(b.z0, Math.min(b.z1, lz)); const d = Math.hypot(dx, dz);
+        if (d >= r) continue;
+        if (d > 1e-6) { const k = (r - d) / d; dx *= k; dz *= k; }
+        else { const o = [lx - b.x0, b.x1 - lx, lz - b.z0, b.z1 - lz], m = Math.min(...o), i = o.indexOf(m); dx = i === 0 ? -m - r : i === 1 ? m + r : 0; dz = i === 2 ? -m - r : i === 3 ? m + r : 0; }
+        p.x += f ? dx * f.c + dz * f.s : dx; p.z += f ? dz * f.c - dx * f.s : dz; any = true;
+      }
+      if (!any) break;
+    }
+    return Math.hypot(p.x - x0, p.z - z0);
+  }
+
   /** Distancia libre a lo largo de un segmento corto (para la cámara). Devuelve 0..1. */
   sweep(ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number): number {
     const list = this.query(Math.min(ax, bx) - pad, Math.min(az, bz) - pad, Math.max(ax, bx) + pad, Math.max(az, bz) + pad, sweepBuf);

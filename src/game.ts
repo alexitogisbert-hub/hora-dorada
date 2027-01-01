@@ -394,7 +394,7 @@ export class Game {
   private syncRide() {
     const v = this.ride, c = this.car; if (!v) return;
     v.x = c.x; v.z = c.z; v.y = c.y; v.heading = c.heading; v.vx = c.vx; v.vz = c.vz; v.w = c.w; v.speed = c.speed; v.braking = c.braking > 0 || c.handbrake;
-    v.lean = { pitch: c.pitch, roll: c.roll, steer: c.steer };
+    v.lean = { pitch: c.pitch, roll: c.roll, steer: c.steer, travel: c.travel };
   }
 
   // ---------------------------------------------------------------- golpes, atropellos y salud
@@ -628,7 +628,7 @@ export class Game {
     m.root.position.set(o.x, 0, o.z); m.root.rotation.y = o.heading;
     m.body.position.y = o.y; m.body.rotation.set(o.pitch, 0, o.roll);
     m.wheels.forEach((w, i) => {
-      w.steer.position.y = SPORT_WHEEL.rad + o.wheels[i].y;
+      w.steer.position.y = SPORT_WHEEL.rad + o.travel[i];
       if (i < 2) w.steer.rotation.y = o.steer;
       w.spin.rotation.x = o.handbrake && mine && i > 1 ? w.spin.rotation.x : o.wheelRot + (i > 1 ? o.wheelspin * o.wheelRot * 0.2 : 0);
     });

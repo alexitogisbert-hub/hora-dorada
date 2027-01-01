@@ -25,7 +25,8 @@ export function suburbs(p: CityPlan, rng: Rng) {
     const drive: Rect = { x0: garage.x0 + 0.4, x1: garage.x1 - 0.4, z0: garage.z1, z1: road }, px = body.x0 + w * (side > 0 ? 0.32 : 0.68), path: Rect = { x0: px - 0.7, x1: px + 0.7, z0: body.z1, z1: road };
     const pool: Rect | null = rng.chance(h.look ? 0 : 0.22) ? { x0: -4, x1: 3.5, z0: -11.6, z1: -8.2 } : null;
     p.houses.push({ f, body, garage, floors, flat: rng.chance(h.look === 'cal' ? 0.5 : h.look ? 0 : 0.24), tint: rng(), seed: rng.int(1, 200), pool, drive, path, wall: rng.chance(0.45), look: h.look });
-    solid(body, floors * 3.1, 'wall'); solid(garage, 2.9, 'wall'); if (pool) solid(pool, 0.3, 'fence');
+    const flat = p.houses[p.houses.length - 1].flat; // hasta media altura del tejado, para que la cámara no se meta dentro
+    solid(body, floors * 3.2 + (flat ? 0.45 : 1.3), 'wall'); solid(garage, flat ? 2.95 : 3.3, 'wall'); if (pool) solid(pool, 0.3, 'fence');
     // seto o tapia, con hueco para el coche y para la puerta
     const cuts = [[drive.x0 - 0.3, drive.x1 + 0.3], [path.x0 - 0.2, path.x1 + 0.2]].sort((a, b) => a[0] - b[0]), front = 12.2, put = (r: Rect) => { if (r.x1 - r.x0 < 0.3 || r.z1 - r.z0 < 0.3) return; if ([[r.x0, r.z0], [r.x1, r.z1], [(r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2]].some(([x, z]) => { const [wx, wz] = toWorld(f, x, z); return off(wx, wz) < 0.9 || p.land.fromRoad(wx, wz) > 34; })) return; p.hedges.push({ ...r, f }); solid(r, 1.15, 'fence'); };
     let x = -10.3; for (const [a, b] of [...cuts, [10.3, 10.3]]) { put({ x0: x, x1: a, z0: front - 0.55, z1: front }); x = b; }

@@ -287,7 +287,7 @@ export function buildPlayerCar(parts: Map<string, THREE.BufferGeometry>): Player
     if (side < 0) flip.rotation.y = fixed.rotation.y = Math.PI;
     add('tyre', rubber, flip); add('rim', metal, flip, false); add('rimDark', rimDark, flip); add('disc', metal, flip, false);
     add('caliper', std({ roughness: 0.4 }), fixed, false);
-    spin.add(flip); steer.add(spin, fixed); root.add(steer);
+    spin.add(flip); steer.add(spin, fixed); body.add(steer); // van con la carrocería: la suspensión solo las sube y las baja
     return { steer, spin, side };
   });
 

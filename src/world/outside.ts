@@ -137,7 +137,7 @@ export function caravan(): THREE.BufferGeometry {
 /** Casco de barco: eslora, manga y francobordo; la proa mira a +z. */
 function hull(l: number, w: number, h: number, col: number): THREE.BufferGeometry {
   const N = 14, M = 6, pos: number[] = [], idx: number[] = []; for (let i = 0; i <= N; i++) { const t = i / N, b = (w / 2) * Math.min(1, 1.16 * (1 - t ** 3.2) * (0.86 + 0.5 * t * (1 - t))), d = 0.55 * (1 - t ** 4), y = h * (1 + 0.35 * t * t); for (let j = 0; j <= M; j++) { const a = (j / M) * Math.PI; pos.push(-Math.cos(a) * b, Math.sin(a) > 0.01 ? y - (y + d) * Math.sin(a) ** 0.6 : y, -l / 2 + l * t + (j === 0 || j === M ? 0 : -0.06 * l * t * Math.sin(a))); } }
-  const W = M + 1; for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) { const a = i * W + j; idx.push(a, a + W, a + 1, a + 1, a + W, a + W + 1); } for (let j = 1; j < M; j++) idx.push(0, j, j + 1); for (let i = 0; i < N; i++) { const a = i * W, b = a + M, c = a + W, e = c + M; idx.push(a, b, c, b, e, c); }
+  const W = M + 1; for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) { const a = i * W + j; idx.push(a, a + 1, a + W, a + 1, a + W + 1, a + W); } for (let j = 1; j < M; j++) idx.push(0, j + 1, j); for (let i = 0; i < N; i++) { const a = i * W, b = a + M, c = a + W, e = c + M; idx.push(a, c, b, b, c, e); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); const q = g.toNonIndexed(); q.computeVertexNormals(); q.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((q.attributes.position.count) * 2), 2)); return Kit.tint(q, col);
 }
 export function sailboat(): THREE.BufferGeometry {

@@ -218,12 +218,27 @@ export function outerWalks(p: CityPlan, rng: Rng) {
       if (front && (k === 6 || k === n - 6)) { const a = at(k, 9.4); p.footSpots.push({ x: a[0], z: a[1], y: CURB, kind: 'paseo' }); }
       if (!front && id % 5 === 3 && !isDock(...at(k, 5))) { const a = at(k, 3); p.trees.push({ x: a[0], z: a[1], r: rng.range(0, 6), s: 0.95, y: CURB }); addPole(p, ...a, 0.2, 4); }
     }
-    // el pretil del paseo cierra el paso al mar
-    if (sea) for (let k = 0; k < n; k++) if (good(k)) { const A = W[k].o, B = W[k + 1].o, l = dist(A, B); addBox(p, { x0: 0, x1: l, z0: -0.45, z1: 0.6 }, 0, 30, 'fence', frame(A[0], A[1], Math.atan2(-(B[1] - A[1]), B[0] - A[0]))); p.boxes[p.boxes.length - 1].ghost = true; }
   }
+  joinWalks(p);
+  // el pretil del paseo cierra el paso al mar
+  for (const { c: B, d: A, sea } of p.walks) if (sea) { addBox(p, { x0: 0, x1: dist(A, B), z0: -0.45, z1: 0.6 }, 0, 30, 'fence', frame(A[0], A[1], Math.atan2(-(B[1] - A[1]), B[0] - A[0]))); p.boxes[p.boxes.length - 1].ghost = true; }
   // farolas de las carreteras de fuera
   for (const e of net.edges) if (!e.out && (e.kind === 'ronda' || e.kind === 'barrio' || e.kind === 'carretera')) {
     const step = e.kind === 'ronda' ? 42 : 38; for (let s = step / 2, k = e.id; s < e.len - 6; s += step, k++) { const sd = k % 2 ? 1 : -1; net.at(e, s, sd * (e.w / 2 + 0.9), q); if (!p.lit.some((r, i) => q.x > r.x0 && q.x < r.x1 - (i < 2 ? 65 : 0) && q.z > r.z0 + (i < 2 ? 220 : 0) && q.z < r.z1 && (i < 2 || e.kind === 'barrio' || p.towns.some((t) => signed(t, q.x, q.z) < 130))) || p.towns.some((t) => signed(t, q.x, q.z) < 6) || !clear(q.x, q.z, 0.6)) continue; lamp(p, q.x, q.z, Math.atan2(sd * q.hz, -sd * q.hx), q.y ?? 0); }
+  }
+}
+/** Donde dos aceras de fuera se encuentran en ángulo quedaba una cuña abierta: sus esquinas se llevan al mismo punto. */
+function joinWalks(p: CityPlan) {
+  const W = p.walks, ends = W.flatMap((w) => [...(w.end0 ? [{ w, k: 0 as const, i: w.a, o: w.d }] : []), ...(w.end1 ? [{ w, k: 1 as const, i: w.b, o: w.c }] : [])]), done = new Set<unknown>();
+  for (const A of ends) {
+    if (done.has(A)) continue; let B: (typeof ends)[0] | null = null, best = 3;
+    for (const q of ends) if (q.w !== A.w && !done.has(q) && dist(A.i, q.i) < best) { best = dist(A.i, q.i); B = q; }
+    if (!B) continue; const a = dist(A.i, A.o), b = dist(B.i, B.o), same = Math.abs(a - b) < 1; if (same && dist(A.o, B.o) > 4.5) continue;
+    // si se pisan (esquina hacia dentro), no hay hueco que cerrar
+    const ux = (A.o[0] - A.i[0]) / a, uz = (A.o[1] - A.i[1]) / a, inward = A.k ? [A.w.a[0] - A.i[0], A.w.a[1] - A.i[1]] : [A.w.b[0] - A.i[0], A.w.b[1] - A.i[1]], m = Math.min(a, b), tip: P = [B.i[0] + ((B.o[0] - B.i[0]) / b) * m, B.i[1] + ((B.o[1] - B.i[1]) / b) * m];
+    if ((tip[0] - A.i[0] - ux * m) * inward[0] + (tip[1] - A.i[1] - uz * m) * inward[1] > 0) continue;
+    const mid = (u: P, v: P): P => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2], i = mid(A.i, B.i), wide = a > b ? A : B, o = same ? mid(A.o, B.o) : ([i[0] + ((wide.o[0] - i[0]) * m) / Math.max(a, b), i[1] + ((wide.o[1] - i[1]) * m) / Math.max(a, b)] as P);
+    for (const q of [A, B]) { const out = same || q !== wide ? o : q.o; if (q.k) { q.w.b = i; q.w.c = out; if (same || q !== wide) q.w.end1 = false; } else { q.w.a = i; q.w.d = out; if (same || q !== wide) q.w.end0 = false; } done.add(q); }
   }
 }
 function distTo(e: Edge, x: number, z: number) { let d = 1e9; for (let i = 1; i < e.pts.length; i++) { const a = e.pts[i - 1], b = e.pts[i], dx = b[0] - a[0], dz = b[1] - a[1], t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1); d = Math.min(d, Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)); } return d; }

@@ -35,12 +35,16 @@ export class CameraRig {
   // a pie: el punto que sigue la cámara va con algo de retraso
   private ax = new Spring(0.07); private ay = new Spring(0.1); private az = new Spring(0.07); private back = new Spring(0.2); private shoulder = new Spring(0.3); private far = true; private clear = 1;
   private pos = new THREE.Vector3(); private look = new THREE.Vector3();
+  /** Punto despejado desde el que mira cada vista: la cabeza o el techo del coche. */
+  private from = new THREE.Vector3();
+  /** Lo que se aparta de la pared que tiene al lado. */
+  private slipX = 0; private slipZ = 0; private fresh = true;
   private blend = 1; private fromPos = new THREE.Vector3(); private fromQ = new THREE.Quaternion();
 
   constructor(readonly cam: THREE.PerspectiveCamera, public grid: ColliderGrid, public ground: Ground) { this.fov.set(62); this.dist.set(5); this.back.set(2.75); this.shoulder.set(0.42); }
 
   /** Transición suave al subir o bajar del coche o cambiar de vista. */
-  cut(t = 0) { this.blend = t; this.far = true; this.clear = 1; this.fromPos.copy(this.cam.position); this.fromQ.copy(this.cam.quaternion); }
+  cut(t = 0) { this.blend = t; this.far = this.fresh = true; this.clear = 1; this.fromPos.copy(this.cam.position); this.fromQ.copy(this.cam.quaternion); }
   kick(v: number) { this.trauma = Math.min(1, this.trauma + v * 0.85); }
   snapBehind(h: number) { this.yaw = h; this.chase.set(h); this.lookX = this.lookY = 0; }
 
@@ -58,7 +62,7 @@ export class CameraRig {
       this.pos.set(c.x + s * c.eye.z, c.y + c.eye.y + c.pitch * -0.6, c.z + k * c.eye.z);
       const y = c.heading + this.lookX + clamp(c.steer * 0.25, -0.1, 0.1);
       this.look.set(this.pos.x + Math.sin(y) * 10, this.pos.y - 0.55 - c.pitch * 7 - this.lookY * 9, this.pos.z + Math.cos(y) * 10);
-      this.finish(dt, -c.roll * 0.7, v, 1);
+      this.from.set(c.x, this.pos.y, c.z); this.finish(dt, -c.roll * 0.7, v, 1);
       return;
     }
     const far = this.carView === 1;
@@ -88,7 +92,7 @@ export class CameraRig {
       const up = m.bob.y * 0.75, sw = m.bob.x * 0.55;
       this.pos.set(b.x + sy * 0.1 + cy * sw, y + 1.62 + up, b.z + cy * 0.1 - sy * sw);
       this.look.set(this.pos.x + sy * cp, this.pos.y + sp, this.pos.z + cy * cp);
-      this.finish(dt, this.roll.to(-sw * 0.14, dt, 0.08), 0, 0.5);
+      this.from.set(b.x, this.pos.y, b.z); this.finish(dt, this.roll.to(-sw * 0.14, dt, 0.08), 0, 0.5);
       return;
     }
     const f = this.back.to(2.75 + run * 0.55 + (m.guard > 0 ? 0.35 : 0), dt), sh = this.shoulder.to(0.42 + (m.guard > 0 ? 0.12 : 0), dt), up = m.bob.y * 0.35;
@@ -110,9 +114,12 @@ export class CameraRig {
     this.finish(dt, 0, 0, 1);
   }
 
-  /** No atraviesa paredes: se acerca al instante y se aleja despacio. */
+  /** No atraviesa paredes: si tiene una al lado se desliza junto a ella; si se interpone, se acerca al instante y se aleja despacio. */
   private unclip(dt: number, fx: number, fy: number, fz: number) {
-    const t = this.grid.sweep(fx, fy, fz, this.pos.x, this.pos.y, this.pos.z, 0.22);
+    p.copy(this.pos); this.grid.keepOut(p, 0.34); const e = this.fresh ? 1 : 1 - Math.exp(-14 * dt); this.fresh = false;
+    this.slipX += (p.x - this.pos.x - this.slipX) * e; this.slipZ += (p.z - this.pos.z - this.slipZ) * e; this.pos.x += this.slipX; this.pos.z += this.slipZ;
+    p.set(fx, fy, fz); this.grid.keepOut(p, 0.16); fx = p.x; fz = p.z;
+    const t = this.grid.sweep(fx, fy, fz, this.pos.x, this.pos.y, this.pos.z, 0.04); this.from.set(fx, fy, fz);
     this.clear = t < this.clear ? t : Math.min(t, damp(this.clear, 1, 3.5, dt) + dt * 0.1);
     if (this.clear < 0.999) this.pos.set(lerp(fx, this.pos.x, this.clear), lerp(fy, this.pos.y, this.clear), lerp(fz, this.pos.z, this.clear));
   }
@@ -130,6 +137,9 @@ export class CameraRig {
       cam.position.lerpVectors(this.fromPos, p.copy(cam.position), e); q.copy(cam.quaternion); cam.quaternion.slerpQuaternions(this.fromQ, q, e);
     }
     if (Math.abs(cam.fov - this.fov.v) > 0.01) { cam.fov = this.fov.v; cam.updateProjectionMatrix(); }
+    // lo último, ya con sacudidas y transiciones: ni el ojo ni las esquinas de lo que encuadra pueden entrar en una pared
+    const f = this.from, c = cam.position, k1 = this.grid.sweep(f.x, f.y, f.z, c.x, c.y, c.z, 0.02); if (k1 < 1) c.lerpVectors(f, p.copy(c), k1);
+    const h1 = Math.tan((cam.fov * Math.PI) / 360); this.grid.keepOut(c, cam.near * Math.sqrt(1 + h1 * h1 * (1 + cam.aspect * cam.aspect)) + 0.07);
     cam.updateMatrixWorld();
   }
 }

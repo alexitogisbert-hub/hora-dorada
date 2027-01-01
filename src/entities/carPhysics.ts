@@ -17,6 +17,8 @@ export interface Body extends Obb {
 export const GEARS = [0.17, 0.31, 0.46, 0.63, 0.81, 1.04];
 const G = 9.81, CG_H = 0.5;
 const IDLE = 900, REDLINE = 8200;
+/** Recorrido de la suspensión, en metros: lo que puede subir la rueda dentro de su hueco y lo que cuelga. */
+export const BUMP = 0.06, DROOP = 0.1;
 
 /** `y`: altura a la que va la rueda, que copia los baches; la carrocería cuelga de ella con un muelle. */
 export interface WheelState { x: number; z: number; ground: number; y: number }
@@ -45,13 +47,15 @@ export class CarPhysics implements Body {
   hold = 1; tilt = 0; bank = 0; landed = 0; private airT = 0;
   private vPitch = 0; private vRoll = 0; private wasX = 0; private wasZ = 0; private pushL = 0; private pushT = 0;
   wheels: WheelState[] = [0, 1, 2, 3].map(() => ({ x: 0, z: 0, ground: 0, y: 0 }));
+  /** Cuánto se aparta cada rueda de su sitio en la carrocería, siempre entre -DROOP y BUMP. Con esto se dibujan. */
+  travel = [0, 0, 0, 0];
   wheelRot = 0;
 
   get speed() { return Math.hypot(this.vx, this.vz); }
   get kmh() { return this.speed * 3.6; }
 
   place(x: number, z: number, heading: number, y = 0) {
-    this.x = x; this.z = z; this.heading = heading; this.y = y; this.hold = 1; this.tilt = this.bank = this.landed = this.airT = 0; for (const w of this.wheels) w.y = w.ground = y;
+    this.x = x; this.z = z; this.heading = heading; this.y = y; this.hold = 1; this.tilt = this.bank = this.landed = this.airT = 0; for (const w of this.wheels) w.y = w.ground = y; this.travel.fill(0);
     this.vx = this.vz = this.w = this.steer = this.pitch = this.roll = this.vPitch = this.vRoll = this.vy = this.wasX = this.wasZ = this.pushL = this.pushT = 0;
     this.gear = 1; this.rpm = IDLE; this.reversing = false;
   }
@@ -198,10 +202,10 @@ export class CarPhysics implements Body {
       w.x = this.x + s * f + c * l; w.z = this.z + c * f - s * l; w.ground = ground(w.x, w.z, this.y);
       // irregularidades del asfalto: milímetros, pero son lo que da vida a la carrocería
       const rough = v > 0.5 ? (Math.sin(w.x * 1.9 + w.z * 0.7) * Math.sin(w.z * 2.3 - w.x * 0.4) + 0.5 * Math.sin(w.x * 5.1 + 2) * Math.sin(w.z * 4.7)) * 0.0065 : 0;
-      const corner = this.y - f * this.pitch + l * this.roll, was = w.y; w.y = Math.max(damp(w.y, w.ground + rough, 55, dt), corner - 0.13);
-      const speed = this.vy - f * this.vPitch + l * this.vRoll, x = w.y - corner, stop = Math.max(0, Math.abs(x) - 0.075) * Math.sign(x);
+      const corner = this.y - f * this.pitch + l * this.roll, was = w.y; w.y = Math.max(damp(w.y, w.ground + rough, 55, dt), corner - DROOP);
+      const speed = this.vy - f * this.vPitch + l * this.vRoll, x = w.y - corner, stop = Math.max(0, Math.abs(x) - 0.04) * Math.sign(x);
       // el muelle empuja, pero lo más que cae el coche es por su peso
-      const F = clamp((x * 150 + stop * 900 + (clamp((w.y - was) / dt, -7, 7) - speed) * 9.5) / 4, -G / 4, G * 3); if (w.ground > corner - 0.13) touch++;
+      const F = clamp((x * 150 + stop * 900 + (clamp((w.y - was) / dt, -7, 7) - speed) * 9.5) / 4, -G / 4, G * 3); if (w.ground > corner - DROOP) touch++;
       lift += F; nose -= F * f; bank += F * l;
     }
     // reparto de masas (r² de cabeceo y de balanceo) y altura del centro de gravedad, algo exagerada para que se lea
@@ -211,6 +215,17 @@ export class CarPhysics implements Body {
     // topes: el bastidor no baja del suelo ni se separa demasiado de su inclinación
     const mean = (g[0].ground + g[1].ground + g[2].ground + g[3].ground) / 4 - 0.15; if (this.y < mean) { this.y = mean; if (this.vy < 0) this.vy *= -0.12; }
     const a = 0.22 + (1 - on) * 0.35, b = 0.24 + (1 - on) * 0.3, p0 = this.pitch + this.vPitch * dt, r0 = this.roll + this.vRoll * dt; this.pitch = clamp(p0, this.tilt - a, this.tilt + a); this.roll = clamp(r0, this.bank - b, this.bank + b); if (this.pitch !== p0) this.vPitch *= 0.5; if (this.roll !== r0) this.vRoll *= 0.5;
+    this.bumpStops();
+  }
+  /** Topes de goma: una rueda no entra en la carrocería más que su recorrido. Si aún empuja, levanta y endereza el coche. */
+  private bumpStops() {
+    const arm = (i: number) => [i < 2 ? this.front + 0.08 : -this.rear - 0.05, i % 2 ? -this.track : this.track], off = (i: number, [f, l]: number[]) => this.wheels[i].y - (this.y - f * this.pitch + l * this.roll);
+    for (let it = 0; it < 6; it++) for (let i = 0; i < 4; i++) {
+      const a = arm(i), [f, l] = a, pen = off(i, a) - BUMP; if (pen <= 0) continue;
+      const m = 1 + (f * f) / 1.7 + (l * l) / 0.62, v = this.vy - f * this.vPitch + l * this.vRoll, k = pen / m, j = Math.max(0, -v) / m;
+      this.y += k; this.pitch -= (k * f) / 1.7; this.roll += (k * l) / 0.62; this.vy += j; this.vPitch -= (j * f) / 1.7; this.vRoll += (j * l) / 0.62;
+    }
+    for (let i = 0; i < 4; i++) this.travel[i] = clamp(off(i, arm(i)), -DROOP, BUMP);
   }
   private slope(g: WheelState[]) { return Math.atan((g[2].y + g[3].y - g[0].y - g[1].y) / 2 / (this.front + this.rear)); }
   private camber(g: WheelState[]) { return Math.atan((g[0].y + g[2].y - g[1].y - g[3].y) / 4 / this.track); }
