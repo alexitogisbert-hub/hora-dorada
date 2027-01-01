@@ -9,7 +9,7 @@ export type RoadKind = 'calle' | 'avenida' | 'ronda' | 'barrio' | 'carretera' | 
 /** Carreteras fuera de los cascos, sin manzanas a los lados. */
 export const isOut = (e: { kind: RoadKind }) => e.kind !== 'calle' && e.kind !== 'avenida';
 /** Las que siguen el relieve; las demás son llanas, a cota 0. */
-export const isHilly = (e: { kind: RoadKind }) => e.kind === 'carretera' || e.kind === 'autopista' || e.kind === 'enlace' || e.kind === 'pista';
+export const isHilly = (e: { kind: RoadKind; high?: boolean }) => !!e.high || e.kind === 'carretera' || e.kind === 'autopista' || e.kind === 'enlace' || e.kind === 'pista';
 export interface Edge {
   id: number; a: number; b: number; pts: P[]; cum: number[]; len: number;
   w: number; lanes: number; parking: boolean; kind: RoadKind;
@@ -19,6 +19,8 @@ export interface Edge {
   dead: boolean;
   /** Acera exterior donde no hay manzana: lado (1 derecha, -1 izquierda) y ancho. */
   out: { side: 1 | -1; w: number } | null;
+  /** Calle de un pueblo de ladera: sigue el relieve aunque su tipo sea de los llanos. */
+  high?: boolean;
   /** Altura de cada punto; sin ella, la calle es llana. */
   y: number[] | null;
   /** Qué puntos van sobre un puente. */

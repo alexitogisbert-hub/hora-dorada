@@ -8,7 +8,8 @@ import { LANDING, STAIR_GAP, STAIR_LANE, STEPS, STEP_RUN } from './core';
 import { decalAtlas, placeDecals } from './decals';
 import { area, signed, toWorld } from './geo';
 import * as Kit from './kit';
-import { caravan, container, dockCranes, greens, houses, launch, parasol, sailboat, sheds } from './outside';
+import { cityOf } from './map';
+import { caravan, churches, container, dockCranes, greens, houses, launch, parasol, sailboat, sheds, townRoof } from './outside';
 import * as Props from './props';
 import { markings, roadMeshes, roadSurface, trafficSignals, type SignalFn } from './roads';
 import { homeFront, SHOP_N, shopDoorAt, shopfronts } from './shopfronts';
@@ -94,7 +95,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   garage(plan, B);
   greens(plan, B, group); sheds(plan, B); dockCranes(plan, B);
   const late: (() => void)[] = [], flow = wildMeshes(plan, B, (list, g, m, far, cast = false, tints) => late.push(() => scatter(group, list, g, m, cast, tints, far)), (m, far) => { m.geometry.computeBoundingSphere(); group.add(m); details.push({ m, far, near: 0 }); }, rockP, leafMat, sea, kit);
-  const FB = new Batcher(); houses(plan, B, FB);
+  const FB = new Batcher(); houses(plan, B, FB); churches(plan, B);
   placeDecals(plan, B);
   await tick('Fundiendo geometría');
   B.build(mats, group, {
@@ -148,7 +149,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   grassTufts(plan, group);
 
   const signals = trafficSignals(plan, group, metalMat, (l, g, m) => scatter(group, l, g, m, true));
-  const night = plan.lit.map((r) => lightMap(plan, r)), light = (x: number) => { const n = night[x < (plan.lit[0].x1 + plan.lit[1].x0) / 2 ? 0 : 1]; if (U.uLightMap.value !== n.t) { U.uLightMap.value = n.t; U.uLmRect.value.copy(n.rect); } }; light(0);
+  const night = plan.lit.map((r, i) => lightMap(plan, r, i < 2 ? 3072 : 2048)), light = (x: number) => { const n = night[cityOf(x)]; if (U.uLightMap.value !== n.t) { U.uLightMap.value = n.t; U.uLmRect.value.copy(n.rect); } }; light(0);
   // las superficies que usan el reflejo no pueden dibujarse dentro de él
   for (const o of group.children) if (o.name === 'paving' || o.name === 'lot') roadMeshes.push(o as THREE.Mesh);
 
@@ -175,7 +176,9 @@ const PASTEL: Partial<Record<number, number[]>> = {
   [Style.Deco]: [0xffffff, 0xffd3d6, 0xc6efe8, 0xffeec2, 0xe6dcf4],
   [Style.Concrete]: [0xffffff, 0xffe9d8, 0xdff0ec, 0xfbe3df],
 };
-const tintOf = (b: Building) => { const t = (b.pastel && PASTEL[b.style]) || TINTS[b.style]; const c = C(t[Math.floor(b.tint * t.length * 0.999)]); return b.pastel && b.style !== Style.Glass && b.style !== Style.Office ? c.multiplyScalar(1.45) : c; };
+/** Ocres, almagres y cremas de San Telmo. */
+const EARTH = [0xffe2b0, 0xf0b878, 0xe09a6c, 0xfff0d4, 0xf6cf9a, 0xd98a66, 0xffffff];
+const tintOf = (b: Building) => { const t = b.tiled && b.style === Style.Stucco ? EARTH : (b.pastel && PASTEL[b.style]) || TINTS[b.style]; const c = C(t[Math.floor(b.tint * t.length * 0.999)]); return b.pastel && b.style !== Style.Glass && b.style !== Style.Office ? c.multiplyScalar(1.45) : c; };
 
 const faces = (r: Rect): [number, number, number, number][] => [
   [r.x0, r.z1, r.x1, r.z1], [r.x1, r.z0, r.x0, r.z0], [r.x1, r.z1, r.x1, r.z0], [r.x0, r.z0, r.x0, r.z1],
@@ -228,7 +231,7 @@ function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeo
       const p = (t: number) => [ax + (bx - ax) * t, az + (bz - az) * t];
       const [x0, z0] = p(i / n), [x1, z1] = p((i + 1) / n);
       shop.wall(x0, z0, x1, z1, 0, SHOP_H + CURB, u + e, v + e, u + q - e, v + q - e, WHITE);
-      const [qx, qz] = p((i + shopDoorAt(s)) / n); { const [wx, wz] = out(qx + nx * 0.75, qz + nz * 0.75); plan.doors.push({ x: wx, z: wz, nx: nx * F.c + nz * F.s, nz: nz * F.c - nx * F.s, shop: s }); }
+      const [qx, qz] = p((i + shopDoorAt(s)) / n); { const [wx, wz] = out(qx + nx * 0.75, qz + nz * 0.75), [vx, vz] = out(qx + nx * 1.25, qz + nz * 1.25), shut = plan.buildings.some((o) => o !== b && Math.abs(o.f.x - wx) < 90 && Math.abs(o.f.z - wz) < 90 && signed([toWorld(o.f, o.x0, o.z0), toWorld(o.f, o.x1, o.z0), toWorld(o.f, o.x1, o.z1), toWorld(o.f, o.x0, o.z1)], vx, vz) < 0.3); if (!shut) plan.doors.push({ x: wx, z: wz, nx: nx * F.c + nz * F.s, nz: nz * F.c - nx * F.s, shop: s }); }
       // pilastra entre locales
       if (i > 0) con.box(x0 - 0.17, 0, z0 - 0.17, x0 + 0.17, SHOP_H, z0 + 0.17, 0.4, stone, false);
       // toldo
@@ -239,7 +242,7 @@ function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeo
   const fine = b.core, trim = B.get('concrete+', cx, cz);
   moulding(trim, b, SHOP_H + CURB - 0.06, fine ? [[0, 0], [o * 0.45, 0.02], [o * 0.6, 0.1], [o, 0.17], [o, 0.29], [o * 0.9, 0.34], [0, 0.36]] : [[0, 0], [o, 0.12], [o, 0.3], [0, 0.36]], stone);
   b.tiers.forEach((t, k) => {
-    const last = k === b.tiers.length - 1;
+    const last = k === b.tiers.length - 1; if (b.tiled) { townRoof(B, b, t.y1, tint); return; }
     roof.flat(t.x0, t.z0, t.x1, t.z1, t.y1 + 0.004, 1 / 5, WHITE);
     const T = 0.3, y0 = t.y1, y1 = t.y1 + (last ? 0.95 : 0.7);
     const px = (xa: number, xb: number, za: number, zb: number) => con.box(xa, y0, za, xb, y1, zb, 0.4, stone, false);
@@ -470,8 +473,8 @@ function lod(group: THREE.Group, list: PropAt[], full: [THREE.BufferGeometry, TH
 
 // ---------------------------------------------------------------- luz nocturna de cada ciudad en una textura
 
-function lightMap(p: CityPlan, L: Rect): { t: THREE.Texture; rect: THREE.Vector4 } {
-  const N = 3072, m = 34;
+function lightMap(p: CityPlan, L: Rect, N: number): { t: THREE.Texture; rect: THREE.Vector4 } {
+  const m = 34;
   const x0 = L.x0 - m, z0 = L.z0 - m, W = L.x1 - L.x0 + 2 * m, D = L.z1 - L.z0 + 2 * m;
   const [c, x] = Tex.canvas(N);
   x.fillStyle = '#04050a'; x.fillRect(0, 0, N, N);

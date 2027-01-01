@@ -68,6 +68,13 @@ export class Land {
       if (low[k] < 1e8) { h[k] = Math.min(low[k], under[k]) + FIELD * 2.4; continue; }
       const y = wy[k] / sum[k], d = road[k], b = Math.min(Math.max(16, Math.abs(h[k] - y) * 2), R - HARD - 6), t = smoothstep(HARD, HARD + b, d); if (this.inland[k] > 6) h[k] = mix(y - 0.1, h[k], t);
     }
+    // en los pueblos de ladera cada casa tiene su explanada, a la altura de la calle
+    const pad = new Float32Array(NX * NZ).fill(1e9), py = new Float32Array(NX * NZ);
+    for (const q of out.houses) if (q.high) {
+      const e = q.high, fx = q.x + Math.sin(q.a) * 13, fz = q.z + Math.cos(q.a) * 13; let b = 1e9; for (let i = 1; i < e.pts.length; i++) { const u = e.pts[i - 1], v = e.pts[i], dx = v[0] - u[0], dz = v[1] - u[1], t = Math.max(0, Math.min(1, ((fx - u[0]) * dx + (fz - u[1]) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(fx - u[0] - dx * t, fz - u[1] - dz * t); if (d < b) { b = d; q.y = e.y![i - 1] + (e.y![i] - e.y![i - 1]) * t; } }
+      around([q.x, q.z], [q.x, q.z], 34, (k, d) => { if (d < pad[k]) { pad[k] = d; py[k] = q.y!; } });
+    }
+    for (let k = 0; k < h.length; k++) if (pad[k] < 34 && low[k] > 1e8) h[k] = mix(py[k] - 0.1, h[k], smoothstep(13, 34, pad[k]));
     // el cauce manda sobre los terraplenes de los puentes
     for (let k = 0; k < h.length; k++) if (fresh[k] < 26 && h[k] > SEA) { const x = OX + (k % NX) * STEP, z = OZ + Math.floor(k / NX) * STEP; if (z > -420 && lakeDist(x, z) > -4) h[k] = Math.min(h[k], channel(riverAt(x, z), Math.max(h[k], 0))); }
   }
@@ -115,7 +122,7 @@ export class Land {
       if (h < y + 1.4) { if (end) cap = Math.max(cap, h); else if (h > top) top = h; }
     }
     if (top < -1e8) top = cap; // la punta redondeada de un tramo solo cuenta si no hay calzada que siga
-    for (const [bx, bz] of this.out.bulbs) if (top < 0 && (x - bx) ** 2 + (z - bz) ** 2 < 81) top = 0;
+    for (const { p: [bx, bz], e } of this.out.bulbs) if ((x - bx) ** 2 + (z - bz) ** 2 < 81) { const h = e.y ? e.y[e.y.length - 1] : 0; if (h > top && h < y + 1.4) top = h; }
     return top > -1e8 ? ((HIT.y = top), HIT) : null;
   }
 

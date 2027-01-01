@@ -3,7 +3,7 @@ import { makeRng, smoothstep, type Rng } from '../core/util';
 import type { Shed } from './fill';
 import { dist, fbm, frame, hash, signed, toWorld, type Frame, type P } from './geo';
 import { STEP } from './land';
-import { COVE, LAKE, onCove, QUARRY, TELMO } from './map';
+import { COVE, LAKE, onCove, QUARRY } from './map';
 import { isHilly, isOut, type Edge } from './network';
 import { lamp, type CityPlan, type PropAt } from './plan';
 import { cliffs, lakeDist, marsh, quarryAt, SEA } from './relief';
@@ -53,8 +53,8 @@ function forest(p: CityPlan) {
     if (sea < (cliffs(z) > 0.5 ? 20 : 54)) continue;
     // fuera del bosque quedan arboledas y pies sueltos
     const loose = Math.max(0, fbm(x / 120 + 3, z / 120 + 7, 3) - 0.5) * 2.2, want = Math.max(d * 0.86, loose * (road > 26 ? 1 : 0.15), 0.006); if (r3 > want) { if (r3 > 0.93 && road > 7) n = 1; else continue; }
-    if ((x < 1300 || x > 2700) && p.towns.some((t) => signed(t, x, z) < 20)) continue; if (houses.has(Math.floor(x / 16) * 4096 + Math.floor(z / 16))) continue;
-    if (onCove(x, z) || Math.hypot(x - TELMO.x, z - TELMO.z) < 60 || quarryAt(x, z) < 1.12 || (x > 1100 && x < 2560 && inField(x, z))) continue;
+    if (p.towns.some((t) => signed(t, x, z) < 20)) continue; if (houses.has(Math.floor(x / 16) * 4096 + Math.floor(z / 16))) continue;
+    if (onCove(x, z) || quarryAt(x, z) < 1.12 || (x > 1100 && x < 2560 && inField(x, z))) continue;
     const sl = slope(p, x, z);
     if (n || sl > 0.95 || y > 268) { if ((sl > 0.55 || y > 200 || r1 < 0.1) && r2 < 0.5) { const s = 0.5 + r1 * 1.7; W.rocks.push({ x, z, r: r2 * 12.6, s, y: y - 0.25 * s }); box(p, x, z, 0.62 * s, y - 1, y + 0.85 * s, 'fence'); } else if (sl < 0.9 && y < 262) W.bushes.push({ x, z, r: r1 * 6.28, s: 0.9 + r2, y: y - 0.45 }); continue; }
     const pine = smoothstep(26, 90, y) * 0.9 + cliffs(z) * 0.5 > hash(k, 4), s = pine ? 0.85 + r2 * 0.75 : 0.95 + r2 * 0.75; (pine ? W.pines : p.trees).push({ x, z, r: r1 * 6.28, s, y: y - 0.12 - sl * 0.25 }); box(p, x, z, pine ? 0.24 : 0.27, y - 1, y + 5);
@@ -107,9 +107,10 @@ export function seaPiers(p: CityPlan) {
   let x = COVE[0] - 318; while (L.coast(x, COVE[1]) > 44) x++;
   const f = jetty(x, COVE[1], Math.PI / 2, 6, 158, 0, true); for (let s = 14; s < 158; s += 24) for (const e of [-1, 1]) { const [lx, lz] = toWorld(f, e * 2.75, s + (e > 0 ? 12 : 0)); lamp(p, lx, lz, f.a - (e * Math.PI) / 2, 0); }
   const [ex, ez] = toWorld(f, 0, 155); p.wild.scopes.push({ x: ex, z: ez, r: f.a, s: 1, y: 0 }); box(p, ex, ez, 0.2, -1, 1.4); p.footSpots.push({ x: ex - 4, z: ez, y: 0, kind: 'paseo' });
-  for (let k = 0; k < 5; k++) {
-    const px = 3380 + k * 60; let z = 1130; while (L.coast(px, z) > 33) z++; const Y = SEA + 1.2, l = 104, g = jetty(px, z, 0, 2.6, l, Y, false);
-    for (let s = 48, n = 0; s < l - 4; s += 7.5) for (const e of [-1, 1]) { n++; const r = hash(k * 31 + n, 9); if (r < 0.18) continue; const sail = r > 0.55, [bx, bz] = toWorld(g, e * (sail ? 7.3 : 5.9), s), a = e > 0 ? Math.PI / 2 : -Math.PI / 2; (sail ? p.sails : p.launches).push({ x: bx, z: bz, r: a, s: 0.9 + hash(n, k) * 0.2, y: SEA }); }
+  // La Marina y, más pequeño, el embarcadero de pesca de Cala Chica
+  for (let k = 0; k < 7; k++) {
+    const px = k < 5 ? 3380 + k * 60 : 1100 + k * 92; let z = 1130; while (L.coast(px, z) > 33) z++; const Y = SEA + 1.2, l = 104, g = jetty(px, z, 0, 2.6, l, Y, false); if (k > 4) { const [ex, ez] = toWorld(g, 0, l - 3); p.footSpots.push({ x: ex, z: ez, y: Y, kind: 'paseo' }); }
+    for (let s = 48, n = 0; s < l - 4; s += 7.5) for (const e of [-1, 1]) { n++; const r = hash(k * 31 + n, 9); if (r < 0.18) continue; const sail = r > (k < 5 ? 0.55 : 0.85), [bx, bz] = toWorld(g, e * (sail ? 7.3 : 5.9), s), a = e > 0 ? Math.PI / 2 : -Math.PI / 2; (sail ? p.sails : p.launches).push({ x: bx, z: bz, r: a, s: 0.9 + hash(n, k) * 0.2, y: SEA }); }
   }
 }
 function lake(p: CityPlan) {
@@ -131,19 +132,21 @@ function summit(p: CityPlan) {
   p.footSpots.push({ x: x + hx * 4.5, z: z + hz * 4.5, y: p.land.ground(x + hx * 4.5, z + hz * 4.5), kind: 'paseo' });
 }
 
-/** Campos de cultivo alrededor del llano de San Telmo, con tres granjas. */
+const FARMS = [[1310, 385, 0.9], [1990, 375, 0.35], [1775, 695, 0.35]] as const;
+/** Campos de cultivo alrededor de San Telmo, con tres granjas. */
 function farms(p: CityPlan, rng: Rng) {
   const L = p.land, W = p.wild, h2 = hash, crops: Crop[] = ['trigo', 'girasol', 'surcos', 'vid', 'trigo', 'pasto'];
-  for (let a = 1200; a < 2440; a += 118) for (let b = 140; b < 660; b += 92) {
-    const x = a + h2(a, b) * 14, z = b + h2(b, a) * 10, w = 100 - h2(b, a + 1) * 16, d = 76 - h2(a, b + 5) * 12, f = frame(x, z, 0.06); if (Math.hypot(x - TELMO.x, z - TELMO.z) < TELMO.r - 20 || h2(a + 3, b) < 0.18) continue;
-    let ok = true, lo = 1e9, hi = -1e9; for (let u = -1; u <= 1 && ok; u += 0.25) for (let v = -1; v <= 1; v += 0.25) { const [qx, qz] = toWorld(f, (u * w) / 2, (v * d) / 2), y = L.height(qx, qz); lo = Math.min(lo, y); hi = Math.max(hi, y); if (L.fromRoad(qx, qz) < 7) { ok = false; break; } } if (!ok || hi - lo > 14) continue;
+  for (let a = 1200; a < 2440; a += 118) for (let b = 140; b < 1060; b += 92) {
+    const x = a + h2(a, b) * 14, z = b + h2(b, a) * 10, w = 100 - h2(b, a + 1) * 16, d = 76 - h2(a, b + 5) * 12, f = frame(x, z, 0.06); if (h2(a + 3, b) < 0.18) continue; const hits = (x: number, z: number, m: number) => { const dx = x - f.x, dz = z - f.z; return Math.abs(dx * f.c - dz * f.s) < w / 2 + m && Math.abs(dx * f.s + dz * f.c) < d / 2 + m; };
+    if (p.towns.some((t) => signed(t, x, z) < 64) || p.out.houses.some((h) => hits(h.x, h.z, 13)) || FARMS.some(([u, v]) => hits(u, v, 30))) continue;
+    let ok = true, lo = 1e9, hi = -1e9; for (let u = -1; u <= 1 && ok; u += 0.25) for (let v = -1; v <= 1; v += 0.25) { const [qx, qz] = toWorld(f, (u * w) / 2, (v * d) / 2), y = L.height(qx, qz); lo = Math.min(lo, y); hi = Math.max(hi, y); if (L.fromRoad(qx, qz) < 7) { ok = false; break; } } if (!ok || hi - lo > 14 || (b > 660 && (wooded(x, z, lo) > 0.2 || L.coast(x, z) < 110))) continue;
     const crop = crops[Math.floor(h2(a, b + 9) * crops.length)]; W.fields.push({ f, w, d, crop }); if (crop === 'surcos') continue;
     if (crop === 'pasto') { for (let k = 0; k < 9; k++) { const [qx, qz] = toWorld(f, rng.range(-w / 2 + 6, w / 2 - 6), rng.range(-d / 2 + 6, d / 2 - 6)), y = L.height(qx, qz); W.hay.push({ x: qx, z: qz, r: rng.range(0, 3), s: 1, y }); box(p, qx, qz, 0.72, y - 0.5, y + 1.4, 'fence'); } continue; }
     const row = crop === 'trigo' ? 1.5 : crop === 'girasol' ? 1.7 : 2.8, st = crop === 'vid' ? 2 : 3; for (let v = -d / 2 + 2; v < d / 2 - 1; v += row) for (let u = -w / 2 + 2; u < w / 2 - 2; u += st) { const [qx, qz] = toWorld(f, u + (crop === 'vid' ? 0 : rng.range(-0.3, 0.3)), v); W.crops[crop].push({ x: qx, z: qz, r: f.a + (crop === 'vid' ? 0 : rng.range(-0.12, 0.12)), s: rng.range(0.88, 1.12), y: L.height(qx, qz) - 0.04 }); }
   }
   // granjas: nave, casa y silo de chapa al lado de una carretera
-  for (const [x, z, a] of [[1392, 520, 0.9], [2116, 330, 2.7], [1250, 292, 0.35]] as const) {
-    const y = L.height(x, z) + 0.05, f: Frame = { ...frame(x, z, a), y }; const s: Shed = { f, x0: -7, x1: 7, z0: -13, z1: 13, h: 5.6, doors: 2, tint: hash(x, z) } as Shed; p.sheds.push(s); p.boxes.push({ x0: -7, x1: 7, z0: -13, z1: 13, y0: y - 1, y1: y + 6, kind: 'wall', f });
+  for (const [x, z, a] of FARMS) {
+    const y = L.height(x, z) + 0.05, f: Frame = { ...frame(x, z, a), y }; const s: Shed = { f, x0: -7, x1: 7, z0: -13, z1: 13, h: 5.6, doors: 2, tint: hash(x, z) } as Shed; p.sheds.push(s); p.boxes.push({ x0: -7, x1: 7, z0: -13, z1: 13, y0: y - 1, y1: y + 6, kind: 'wall', f }); const [qx, qz] = toWorld(f, -9.5, 6); p.footSpots.push({ x: qx, z: qz, y: L.height(qx, qz), kind: 'paseo' });
     const g: Frame = { ...frame(...toWorld(f, 27, 2), a), y: 0 }; g.y = L.height(g.x, g.z) + 0.05; p.houses.push(farmhouse(g, x)); p.boxes.push({ x0: -7, x1: 7, z0: -5, z1: 5, y0: g.y! - 1, y1: g.y! + 5.4, kind: 'wall', f: g }, { x0: 7, x1: 11, z0: -4, z1: 4, y0: g.y! - 1, y1: g.y! + 3, kind: 'wall', f: g });
   }
 }
@@ -154,7 +157,8 @@ function signs(p: CityPlan) {
     const n = p.net.nearest(x, z, (e) => isOut(e) && e.kind !== 'enlace'); p.net.at(n.e, n.s, 0, S); const t = Math.sign((x - S.x) * -S.hz + (z - S.z) * S.hx) || 1, o = n.e.w / 2 + (big ? 3.4 : 2.2), sx = S.x - S.hz * t * o, sz = S.z + S.hx * t * o, y = p.land.height(sx, sz), a = Math.atan2(-S.hx * t, -S.hz * t); // mira a quien viene por ese lado
     p.wild.signs.push({ f: frame(sx, sz, a), y, text, sub, big }); for (const u of big ? [-2.2, 2.2] : [0]) { const [qx, qz] = toWorld(frame(sx, sz, a), u, 0); box(p, qx, qz, 0.1, y - 1, y + 4.5); }
   };
-  put(1370, 60, 'San Telmo', 'Salida · 400 m', true); put(1560, 26, 'I-1  ·  V-2', 'Campos · Costa sur', true); put(2050, 30, 'M-1', 'Sierra · Pico Bunji', true); put(2340, 34, 'Lago Grande', 'V-3 · 150 m', true); put(2900, 158, 'M-20', 'Costa norte · Faro', true); put(2860, 138, 'Mango Bay', 'Playa · Centro', true); put(3686, -160, 'Mango Bay', 'N-1'); put(3130, 20, 'Palmeral', ''); put(3390, 1036, 'La Marina', 'Puerto deportivo'); put(2760, 498, 'Zona comercial', ''); put(2990, 905, 'Caravanas', ''); put(3170, 300, 'Benji City', 'A-1 · Oeste', true);
+  put(1370, 60, 'San Telmo', 'Salida · 400 m', true); put(1560, 26, 'I-1  ·  V-2', 'Campos · Costa sur', true); put(2050, 30, 'M-1', 'Sierra · Pico Bunji', true); put(2340, 34, 'Lago Grande', 'V-3 · Las Eras', true); put(2900, 158, 'M-20', 'Costa norte · Faro', true); put(2860, 138, 'Mango Bay', 'Playa · Centro', true); put(3686, -160, 'Mango Bay', 'N-1'); put(3130, 20, 'Palmeral', ''); put(3390, 1036, 'La Marina', 'Puerto deportivo'); put(2760, 498, 'Zona comercial', ''); put(2990, 905, 'Caravanas', ''); put(3170, 300, 'Benji City', 'A-1 · Oeste', true);
   put(2060, 6, 'Benji City', 'A-1 · Oeste', true); put(1580, 22, 'Benji City', 'A-1 · Oeste', true);
   put(1610, -765, 'Mirador del pico', '1 km'); put(3850, -655, 'Faro', '300 m'); put(872, -300, 'Cantera', 'Prohibido el paso'); put(2790, 942, 'Manglar', 'Pasarelas'); put(120, -880, 'Pico Bunji', 'M-1'); put(2800, -222, 'Lago Grande', 'Embarcadero');
+  put(1692, 91, 'San Telmo', 'Centro'); put(1300, 352, 'San Telmo', ''); put(1958, 384, 'San Telmo', ''); put(1602, 690, 'San Telmo', ''); put(1530, 755, 'Cala Chica', 'Playa · Embarcadero'); put(1330, 1178, 'Cala Chica', ''); put(1835, 1197, 'Cala Chica', ''); put(2132, 441, 'Las Eras', ''); put(2446, 409, 'Las Eras', ''); put(1830, -775, 'Villa Roca', ''); put(2408, -526, 'Villa Roca', '');
 }

@@ -29,7 +29,7 @@ export function roadSurface(p: CityPlan, B: Batcher, group: THREE.Group, asphalt
   const disc = (x: number, z: number, r: number, y = 0, dirt = false) => put(Array.from({ length: 40 }, (_, k): P => { const a = (-k / 40) * 6.28319; return [x + Math.cos(a) * r, z + Math.sin(a) * r]; }), Array(40).fill(y), dirt);
   for (const e of p.net.edges) if (e.out || outside(e)) along(p, e, 0, e.len, -e.w / 2, e.w / 2, e.out ? 9 : 5, (a, b, c, d, _s, y0, y1) => put([a, d, c, b], [y0, y1, y1, y0], e.kind === 'pista'));
   for (const n of p.net.nodes) { const es = n.es.map((i) => p.net.edges[i]).filter((e) => e.out || outside(e)), w = Math.max(0, ...es.map((e) => e.w)); if (!w || es.some((e) => e.kind === 'autopista') || (n.es.length === 2 && es[0].y)) continue; const e = es[0]; disc(n.x, n.z, w / 2 - 0.02, e.y ? (e.a === n.id ? e.y[0] : e.y[e.y.length - 1]) : 0, es.every((q) => q.kind === 'pista')); }
-  for (const [x, z] of p.out.bulbs) disc(x, z, 9);
+  for (const { p: [x, z], e } of p.out.bulbs) disc(x, z, 9, e.y ? e.y[e.y.length - 1] : 0);
   const dirt = patch(new THREE.MeshStandardMaterial({ map: earth.map, normalMap: earth.normalMap, roughness: 1, color: 0xd6cfc0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), 'soil');
   for (const [key, l] of tiles) {
     const pos: number[] = [], idx: number[] = [];

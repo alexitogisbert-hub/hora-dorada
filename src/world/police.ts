@@ -177,7 +177,7 @@ export class Police {
       this.pursue(u, i, dt, me, d);
       // se queda atrás: lo releva otra patrulla
       u.lost = u.sees || d < 90 ? 0 : u.lost + dt; if ((u.lost > 9 || (d > 170 && u.lost > 4) || (u.tries > 3 && d > 30)) && away(p.x, p.z)) { this.park(u); return false; }
-      const still = me.inCar ? me.speed < 1.6 && d < 12 : d < 15 || (d < 45 && this.ends(u) < 9 && this.hidden < 4);
+      const still = me.inCar ? me.speed < 1.6 && (d < 12 || (d < 45 && u.sees && (u.tries > 2 || this.ends(u) < 9))) : d < 15 || (d < 45 && this.ends(u) < 9 && this.hidden < 4);
       if (still && p.speed < 1.4 && (u.sees || d < 45)) this.dismount(u);
     } else {
       this.halt(u); if (w.doing !== 'perseguir') { u.stuck = 0; if (w.on) return false; }

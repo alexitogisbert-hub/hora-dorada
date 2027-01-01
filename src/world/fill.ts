@@ -1,9 +1,11 @@
 /** Rellena las manzanas de cualquier forma: edificios en fila a lo largo de cada calle, parques, plazas, aparcamientos y naves. */
+import { within } from '../core/collision';
 import { clamp, type Rng } from '../core/util';
 import { centroid, clip, dist, frame, overlap, signed, toLocal, toWorld, type Frame, type P } from './geo';
-import type { BlockKind } from './map';
+import { PLAZA, TELMO, type BlockKind } from './map';
 import type { Edge } from './network';
 import { addBox, addPole, addTurned, bollardRow, CURB, lamp, makeBuilding, Style, type Building, type CityPlan, type PropAt, type Rect } from './plan';
+import { addChurch } from './suburbs';
 import type { Block } from './town';
 
 /** Nave industrial: caja de chapa con cubierta a dos aguas a lo largo de su eje z local. */
@@ -59,6 +61,7 @@ export function fillBlock(p: CityPlan, b: Block, rng: Rng) {
   if (b.type === 'Z') return plaza(p, b);
   if (b.type === 'L') return lot(p, b, rng);
   if (b.type === 'I') return yard(p, b, rng);
+  if (b.type === 'C') return church(p, b);
   const m = MIX[b.type] ?? MIX.B, S = styles(b.type), taken: P[][] = [], L = linesOf(b.lot).sort((a, c) => c.len - a.len), before = p.buildings.length; let gaps = 0;
   for (const { f, len } of L) {
     const nx = -f.s, nz = -f.c, D: number[] = [], n = Math.floor(len);
@@ -110,7 +113,7 @@ function basin(p: CityPlan, x: number, z: number, r: number, obelisk: boolean) {
 const bench = (p: CityPlan, x: number, z: number, r: number) => { p.benches.push({ x, z, r, s: 1, y: CURB }); addPole(p, x, z, 0.5, 0.9, 'fence'); };
 
 function park(p: CityPlan, b: Block, rng: Rng) {
-  const [cx, cz] = centroid(b.lot), R = -signed(b.lot, cx, cz); if (R < 16) return plaza(p, b);
+  const [cx, cz] = centroid(b.lot), R = -signed(b.lot, cx, cz); if (R < 16) { b.type = 'Z'; return plaza(p, b); } // sin sitio para césped, se queda en plaza
   p.greens.push({ q: b.lot, path: false }); const gates: P[] = [], mine: P[] = [];
   for (const { f, len } of linesOf(b.lot)) {
     const gate = len > 24 ? 3.2 : 0, m = len / 2, T = 0.7;
@@ -138,7 +141,7 @@ function plaza(p: CityPlan, b: Block) {
     const bz = big ? 10 : 5.6, bx = big ? 14 : 6; if (ok(bx * sx, bz * sz, 1)) bench(p, ...toWorld(g, bx * sx, bz * sz), g.a + (sz > 0 ? 0 : Math.PI));
     const [lx, lz] = big ? [9 * sx, 20 * sz] : [10 * sx, 3 * sz]; if (ok(lx, lz, 0.8) && (big || sx === sz)) { const [x, z] = toWorld(g, lx, lz); lamp(p, x, z, Math.atan2(cx - x, cz - z)); }
   }
-  for (const [x, z] of [[24, 20], [-24, -26]]) if (big && ok(x, z, 1)) { const [wx, wz] = toWorld(g, x, z); p.footSpots.push({ x: wx, z: wz, y: CURB, kind: 'plaza' }); }
+  for (const [x, z] of b.town === TELMO ? [[7, 9], [-8, -8]] : big ? [[24, 20], [-24, -26]] : []) if (ok(x, z, 1)) { const [wx, wz] = toWorld(g, x, z); p.footSpots.push({ x: wx, z: wz, y: CURB, kind: 'plaza' }); }
 }
 
 function lot(p: CityPlan, b: Block, rng: Rng) {
@@ -147,6 +150,13 @@ function lot(p: CityPlan, b: Block, rng: Rng) {
   // dos báculos centrales: obstáculos alrededor de los que derrapar
   for (const s of [-1, 1]) { const [x, z] = toWorld(f, s * Math.min(15, hx * 0.45), 0); p.lamps.push({ x, z, r: f.a - (s * Math.PI) / 2, s: 1.25, y: CURB }); addPole(p, x, z, 0.35, 8); }
   const [x, z] = toWorld(f, -hx + 1.5, rng.range(-hz + 4, hz - 4)); p.footSpots.push({ x, z, y: CURB, kind: 'callejón' });
+}
+
+/** La iglesia de San Telmo, mirando a la plaza. */
+function church(p: CityPlan, b: Block) {
+  const { f, hx, hz } = inner(b.lot, 1), a = [0, 1, 2, 3].map((k) => f.a + (k * Math.PI) / 2).sort((u, v) => dist(toWorld(frame(f.x, f.z, u), 0, 20), PLAZA) - dist(toWorld(frame(f.x, f.z, v), 0, 20), PLAZA))[0], odd = Math.abs(Math.sin(a - f.a)) > 0.5, [w, d] = odd ? [hz, hx] : [hx, hz];
+  p.churches.push({ f: frame(f.x, f.z, a), s: Math.min(1, w / 9.5, d / 13.5), big: true }); addChurch(p, p.churches[p.churches.length - 1]);
+  for (const [u, v] of [[-0.82, 0.8], [-0.82, 0.1], [0.82, -0.3], [0.82, -0.85]]) { const [x, z] = toWorld(frame(f.x, f.z, a), u * w, v * d); if (signed(b.lot, x, z) > -1.2 || p.boxes.slice(-2).some((q) => within(q, x, z, 1.6))) continue; p.trees.push({ x, z, r: u * 9, s: 0.9, y: CURB }); addPole(p, x, z, 0.24, 4); }
 }
 
 /** Polígono: una nave o dos por parcela, con patio de maniobras delante. */
@@ -213,7 +223,7 @@ export function outerWalks(p: CityPlan, rng: Rng) {
   }
   // farolas de las carreteras de fuera
   for (const e of net.edges) if (!e.out && (e.kind === 'ronda' || e.kind === 'barrio' || e.kind === 'carretera')) {
-    const step = e.kind === 'ronda' ? 42 : 38; for (let s = step / 2, k = e.id; s < e.len - 6; s += step, k++) { const sd = k % 2 ? 1 : -1; net.at(e, s, sd * (e.w / 2 + 0.9), q); if (!p.lit.some((r) => q.x > r.x0 && q.x < r.x1 - 65 && q.z > r.z0 + 220 && q.z < r.z1) || p.towns.some((t) => signed(t, q.x, q.z) < 6) || !clear(q.x, q.z, 0.6)) continue; lamp(p, q.x, q.z, Math.atan2(sd * q.hz, -sd * q.hx), q.y ?? 0); }
+    const step = e.kind === 'ronda' ? 42 : 38; for (let s = step / 2, k = e.id; s < e.len - 6; s += step, k++) { const sd = k % 2 ? 1 : -1; net.at(e, s, sd * (e.w / 2 + 0.9), q); if (!p.lit.some((r, i) => q.x > r.x0 && q.x < r.x1 - (i < 2 ? 65 : 0) && q.z > r.z0 + (i < 2 ? 220 : 0) && q.z < r.z1 && (i < 2 || e.kind === 'barrio' || p.towns.some((t) => signed(t, q.x, q.z) < 130))) || p.towns.some((t) => signed(t, q.x, q.z) < 6) || !clear(q.x, q.z, 0.6)) continue; lamp(p, q.x, q.z, Math.atan2(sd * q.hz, -sd * q.hx), q.y ?? 0); }
   }
 }
 function distTo(e: Edge, x: number, z: number) { let d = 1e9; for (let i = 1; i < e.pts.length; i++) { const a = e.pts[i - 1], b = e.pts[i], dx = b[0] - a[0], dz = b[1] - a[1], t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1); d = Math.min(d, Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)); } return d; }

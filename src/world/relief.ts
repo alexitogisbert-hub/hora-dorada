@@ -1,7 +1,7 @@
 /** El relieve: monte, acantilados, lago, río y cantera, y el perfil de las carreteras que lo cruzan. */
 import { clamp, lerp, smoothstep } from '../core/util';
 import { fbm, resample, smooth } from './geo';
-import { LAKE, LINES, PEAKS, QUARRY, RIVER, TELMO } from './map';
+import { LAKE, LINES, PEAKS, QUARRY, RIVER, VEGA } from './map';
 import { isHilly, type Edge, type Network } from './network';
 
 export const SEA = -1.6;
@@ -35,8 +35,8 @@ export function natural(x: number, z: number, sea: number, flat: number, town: n
   if (cl > 0) { const q = sea + (fbm(x / 34, z / 34, 3) - 0.5) * 26 * smoothstep(-4, 12, sea); y = lerp(y, q < 0 ? SEA + Math.max(-9, q * 0.4) : SEA + (13 + 16 * fbm(x / 160, z / 160, 2)) * smoothstep(0, 24, q), cl); }
   if (sea < -20) return y;
   y += (fbm(x / 26, z / 26, 3) - 0.35) * 1.3 * smoothstep(14, 46, near) * smoothstep(42, 70, sea);
-  const telmo = Math.hypot(x - TELMO.x, z - TELMO.z), farm = 1 - 0.72 * smoothstep(1120, 1260, x) * smoothstep(2520, 2380, x) * smoothstep(90, 180, z) * smoothstep(760, 620, z);
-  const m = smoothstep(26, 210, flat) * smoothstep(30, 240, town) * smoothstep(60, 260, sea) * smoothstep(TELMO.r - 60, TELMO.r + 190, telmo) * farm;
+  const vega = Math.hypot(x - VEGA.x, z - VEGA.z), farm = 1 - 0.72 * smoothstep(1120, 1260, x) * smoothstep(2520, 2380, x) * smoothstep(90, 180, z) * smoothstep(760, 620, z);
+  const m = smoothstep(26, 210, flat) * smoothstep(30, 240, town) * smoothstep(60, 260, sea) * smoothstep(VEGA.r - 60, VEGA.r + 190, vega) * farm;
   if (m > 0) { let H = 30 * fbm(x / 230 + 9, z / 230 + 4, 4); for (const [px, pz, ph, pr] of PEAKS) { const q = Math.hypot(x - px, z - pz) / pr; if (q < 2.6) { const r = 1 - Math.abs(2 * fbm(x / 190 + px, z / 190 + pz, 4) - 1); H += ph * Math.exp(-q * q) * (0.55 + 0.75 * r * r); } } y += H * m; }
   // cantera: bancales alrededor de un fondo llano
   const q = quarryAt(x, z); if (q < 2) { y = lerp(QUARRY.rim, y, smoothstep(1.02, 1.7, q)); if (q < 1) { const t = Math.min(1, (1 - q) / 0.42) * 3, k = Math.min(3, Math.floor(t) + smoothstep(0.5, 0.95, t % 1)); y -= (QUARRY.deep * k) / 3; } }
@@ -51,7 +51,7 @@ export function natural(x: number, z: number, sea: number, flat: number, town: n
 export const channel = (r: { d: number; y: number }, y: number) => (r.d < 0 ? Math.min(y, r.y + Math.max(-2.2, r.d * 0.55)) : lerp(r.y + 1.3 * smoothstep(0, 8, r.d), y, smoothstep(6, 150, r.d)));
 
 /** Cuestas máximas, en metros por metro. */
-const SLOPE: Partial<Record<Edge['kind'], number>> = { autopista: 0.05, carretera: 0.092, enlace: 0.085, pista: 0.17 };
+const SLOPE: Partial<Record<Edge['kind'], number>> = { autopista: 0.05, carretera: 0.092, enlace: 0.085, pista: 0.17, barrio: 0.1 };
 /** Líneas del plano que pasan por encima de la A-1. */
 const LIFTED = new Set(LINES.map((l, i) => (l.over ? i : -1)).filter((i) => i >= 0));
 /** Metros que salva un paso elevado, de calzada a calzada. */
@@ -62,7 +62,7 @@ export function profile(net: Network, ground: (x: number, z: number) => number, 
   const E = net.edges.filter(isHilly), fixed = new Set<number>(); for (const e of net.edges) if (!isHilly(e)) { fixed.add(e.a); fixed.add(e.b); }
   const N = net.nodes.length, at: number[][] = []; let n = N;
   // los puntos pegados a un cruce comparten su altura: el cruce queda a nivel
-  const pad = (e: Edge, node: number) => (e.kind === 'autopista' || (e.kind === 'enlace' && net.nodes[node].es.some((i) => net.edges[i].kind === 'autopista')) || (net.nodes[node].es.length < 3 && !fixed.has(node)) ? 0.1 : net.nodes[node].es.some((i) => net.edges[i].kind === 'enlace') ? 13 : Math.max(13, (node === e.a ? e.sa : e.sb) + 3)); // hasta que las calzadas dejan de pisarse
+  const pad = (e: Edge, node: number) => (e.high && e.dead && node === e.b ? 12 : e.kind === 'autopista' || (e.kind === 'enlace' && net.nodes[node].es.some((i) => net.edges[i].kind === 'autopista')) || (net.nodes[node].es.length < 3 && !fixed.has(node)) ? 0.1 : net.nodes[node].es.some((i) => net.edges[i].kind === 'enlace') ? 13 : Math.max(13, (node === e.a ? e.sa : e.sb) + 3)); // hasta que las calzadas dejan de pisarse
   // dentro del casco el suelo es llano: la carretera no empieza a subir hasta que lo deja del todo
   const leave = (e: Edge, node: number, back: boolean) => { let s = pad(e, node); if (fixed.has(node)) for (let k = 0; k < e.pts.length; k++) { const i = back ? e.pts.length - 1 - k : k, [x, z] = e.pts[i]; if (town(x, z) > e.w / 2 + 2) break; s = Math.max(s, (back ? e.len - e.cum[i] : e.cum[i]) + 0.1); } return Math.min(s, e.len * 0.6); };
   for (const e of E) { const pa = leave(e, e.a, false), pb = leave(e, e.b, true); at.push(e.pts.map((_, i) => { const s = e.cum[i], t = e.len - s, s0 = pa > 1 && i && e.kind !== 'enlace' ? e.cum[i - 1] : s, t0 = pb > 1 && e.kind !== 'enlace' && i < e.pts.length - 1 ? e.len - e.cum[i + 1] : t; return i === 0 || (s0 < pa && s <= t) ? e.a : i === e.pts.length - 1 || t0 < pb ? e.b : n++; })); }

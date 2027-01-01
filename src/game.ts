@@ -16,7 +16,7 @@ import { PlayerModel, WalkBody } from './entities/player';
 import { Combo } from './gameplay/combo';
 import { AREAS, HOME_COSTS, levelOf, maxHealth, mealHeal, regenTo } from './gameplay/home';
 import { Markers } from './gameplay/markers';
-import { cityOf, Missions } from './gameplay/missions';
+import { Missions } from './gameplay/missions';
 import { JACKETS, owned, SHOPS, TROUSERS } from './gameplay/shops';
 import { COLORS, NEONS, tuningOf } from './gameplay/upgrades';
 import { Indoor } from './indoor';
@@ -28,7 +28,7 @@ import { Minimap } from './ui/minimap';
 import { cliffs, SEA } from './world/relief';
 import { buildCity, cullDetails, roadMeshes, type City } from './world/city';
 import type { P } from './world/geo';
-import { PLACES } from './world/map';
+import { cityOf, PLACES } from './world/map';
 import { laneOf } from './world/network';
 import { createPlan, type CityPlan, type ShopDoor } from './world/plan';
 import { shopInfo } from './world/shopfronts';
@@ -402,7 +402,7 @@ export class Game {
   private get suspect(): Suspect {
     const c = this.car, w = this.walk, b = this.inCar ? c : w; sus.x = b.x; sus.y = b.y; sus.z = b.z; sus.vx = b.vx; sus.vz = b.vz; sus.speed = b.speed; sus.inCar = this.inCar; sus.down = this.hero.down; sus.dead = this.hero.dead; sus.car = c; return sus;
   }
-  /** Detenido: multa, pierdes el coche robado y el encargo, y sales por la mañana delante de casa o en el paseo de Mango Bay. */
+  /** Detenido: multa, pierdes el coche robado y el encargo, y sales por la mañana delante de casa, en el paseo de Mango Bay o en la plaza de San Telmo. */
   private async jailed() {
     if (this.busy) return; this.busy = true; const h = this.base(), s = this.save, level = this.police.level, stolen = !!this.ride; this.board = null; this.exiting = false; this.audio.fail(); await this.dark(true); await new Promise((r) => setTimeout(r, 600));
     const fine = Math.min(s.money, Math.round((s.money * 0.15 + 150 * level) / 10) * 10); s.money -= fine; if (fine) this.hud.gain(-fine);
@@ -416,7 +416,7 @@ export class Game {
   private async wake() {
     this.busy = true; await this.dark(true); this.outside(); this.police.stash();
     const s = this.save, bill = Math.min(500, Math.round(s.money * 0.1)); s.money -= bill; if (bill) this.hud.gain(-bill);
-    const h = this.base(), where = h === this.plan.home ? 'llevado a casa' : 'dejado en el paseo de Mango Bay'; this.hero.revive(this.hero.max); this.goTo(h);
+    const h = this.base(), where = h === this.plan.home ? 'llevado a casa' : h === this.plan.away[1] ? 'dejado en el paseo de Mango Bay' : 'dejado en la plaza de San Telmo'; this.hero.revive(this.hero.max); this.goTo(h);
     this.hud.announce('Has perdido el conocimiento', bill ? `Te han atendido y ${where}. Factura: ${formatMoney(bill)}` : `Te han atendido y ${where}`, 'var(--ink)', 5); writeSave(s); this.busy = false; await this.dark(false);
   }
   /** Al pie de un acantilado no hay salida: se vuelve a la carretera más cercana. */
@@ -426,8 +426,8 @@ export class Game {
     c.w = 0; this.hud.pop('Te han sacado del agua'); this.busy = false; await this.dark(false);
   }
   private wetT = 0;
-  /** Adónde se vuelve tras una detención o un desmayo: a casa o, desde la parte este, al paseo de Mango Bay. */
-  private base() { return cityOf(this.inCar ? this.car.x : this.walk.x) ? this.plan.away : this.plan.home; }
+  /** Adónde se vuelve tras una detención o un desmayo: a casa, al paseo de Mango Bay o a la plaza de San Telmo, lo que quede en esa parte de la isla. */
+  private base() { const c = cityOf(this.inCar ? this.car.x : this.walk.x); return c ? this.plan.away[c] : this.plan.home; }
   private goTo(p: { x: number; z: number; h: number }) { this.walk.place(p.x, p.z); this.walk.heading = p.h; this.rig.yaw = p.h; this.rig.pitch = -0.1; this.rig.cut(1); this.person.put(this.walk); }
 
   /** Devuelve el coche a la calzada más cercana si se queda encajado. */

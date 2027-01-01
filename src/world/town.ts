@@ -50,8 +50,9 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
   const far = (q: Zone, x: number, z: number) => Math.hypot(q.c[0] - x, q.c[1] - z) / (q.w ?? 1), zone = (x: number, z: number): Zone => T.zones.reduce((a, b) => (far(b, x, z) < far(a, x, z) ? b : a));
   const inCore = (x: number, z: number, m: number) => { if (!core) return false; for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) if (core.has(i, j) && x > core.xs[i] - m && x < core.xs[i + 1] + m && z > core.zs[j] - m && z < core.zs[j + 1] + m) return true; return false; };
   if (core) { const r = rim(core); for (const p of r.real) if (inside(O, p[0], p[1])) S.push({ p }); fake.push(...r.fake); }
-  const add = (x: number, z: number, m: number) => { if (!inside(O, x, z) || inCore(x, z, 34) || S.some((q) => (q.p[0] - x) ** 2 + (q.p[1] - z) ** 2 < m * m)) return; S.push({ p: [x, z] }); };
+  const add = (x: number, z: number, m: number) => { if (!inside(O, x, z) || inCore(x, z, 34) || T.set?.some((q) => Math.hypot(q.p[0] - x, q.p[1] - z) < q.r) || S.some((q) => (q.p[0] - x) ** 2 + (q.p[1] - z) ** 2 < m * m)) return; S.push({ p: [x, z] }); };
   for (const r of T.round ?? []) S.push({ p: r, t: 'Z', rnd: true });
+  for (const q of T.set ?? []) S.push({ p: q.p, t: q.t });
   for (const p of avS) {
     const q = resample(p, zone(p[0][0], p[0][1]).s * 0.98);
     for (let i = 0; i < q.length - 1; i++) { const x = (q[i][0] + q[i + 1][0]) / 2, z = (q[i][1] + q[i + 1][1]) / 2, l = dist(q[i], q[i + 1]) || 1, nx = -(q[i + 1][1] - q[i][1]) / l, nz = (q[i + 1][0] - q[i][0]) / l, o = zone(x, z).s * 0.46; for (const e of [-1, 1]) add(x + nx * o * e, z + nz * o * e, o * 1.45); }
@@ -117,6 +118,8 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
     const m: P = [(V[a][0] + V[b][0]) / 2, (V[a][1] + V[b][1]) / 2], z = zone(m[0], m[1]);
     if (ringKeys.has(k)) return { w: WIDTH.round, lanes: 1, oneway: true, kind: 'avenida' };
     if (core && fixed.has(a) && fixed.has(b)) { const vert = Math.abs(V[a][0] - V[b][0]) < 0.1, w = vert ? core.wx[core.xs.findIndex((x) => Math.abs(x - V[a][0]) < 0.1)] : core.wz[core.zs.findIndex((x) => Math.abs(x - V[a][1]) < 0.1)]; return w > 18 ? { w, lanes: 2, parking: true, kind: 'avenida' } : { w, lanes: 1, parking: true }; }
+    if (T.small && n === 1) return { w: 11, lanes: 1, out: { side: 1, w: 3 } };
+    if (T.small && avenue.has(k)) return { w: WIDTH.st, lanes: 1, parking: true };
     if (avenue.has(k)) return { w: WIDTH.av, lanes: 2, parking: true, kind: 'avenida' };
     if (n === 1) { const sea = T.front?.(m[0], m[1]); return { w: WIDTH.pe, lanes: 2, kind: 'avenida', out: { side: 1, w: sea ? 11 : 4 } }; }
     if (z.t === 'O') return { w: WIDTH.old, lanes: 1 };
@@ -130,7 +133,7 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
     const pts: P[] = [], d: number[] = [];
     v.forEach((a, i) => { const b = v[(i + 1) % v.length], k = key(a, b), w = spec.get(k)!.w / 2, arc = arcs.get(k); let q: P[] = [V[a], V[b]]; if (arc) q = dist(arc[0], V[a]) < 0.01 ? arc : arc.slice().reverse(); for (let s = 0; s < q.length - 1; s++) { pts.push(q[s]); d.push(w); } });
     const sharp = shrink(pts, (i) => d[i]); if (sharp.length < 3 || area(sharp) < 60) continue;
-    const old = c.type === 'O', b = makeBlock(blocks.length, area(sharp) < (old ? 330 : 700) && c.type !== 'G' ? 'Z' : c.type, sharp, old ? 2.6 : 4, fixed.size > 0 && v.length === 4 && v.every((k) => fixed.has(k)));
+    const old = c.type === 'O' || !!T.small, b = makeBlock(blocks.length, area(sharp) < (old ? 330 : 700) && c.type !== 'G' ? 'Z' : c.type, sharp, old ? 2.6 : 4, fixed.size > 0 && v.length === 4 && v.every((k) => fixed.has(k)));
     b.town = T; if (c.rnd) b.isle = true; blocks.push(b);
   }
 

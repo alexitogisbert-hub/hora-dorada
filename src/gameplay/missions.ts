@@ -2,7 +2,7 @@
 import type { SaveData } from '../core/save';
 import { makeRng } from '../core/util';
 import { toLocal } from '../world/geo';
-import { cove } from '../world/map';
+import { cityOf, cove } from '../world/map';
 import { isHilly, laneOf, type Spot } from '../world/network';
 import { CURB, type CityPlan, type Strip } from '../world/plan';
 
@@ -30,10 +30,8 @@ export const CASE_SET_PAY = 600;
 export const MEDALS: [string, number, number][] = [['ORO', 9000, 800], ['PLATA', 4500, 380], ['BRONCE', 1800, 160]];
 const START_TARGET = 120;
 
-/** Ciudad en la que cae un punto: 0, Benji City; 1, Mango Bay. Cada una tiene sus encargos. */
-export const cityOf = (x: number) => (x > 2780 ? 1 : 0);
-/** Encargos en coche y a pie que hay a la vez en cada ciudad. */
-const CARS = 6, WALKS = 4;
+/** Parte a la que pertenece cada encargo en coche y a pie de los que hay a la vez. */
+const CARS = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2], WALKS = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2];
 
 const CLIENTS = ['Bar Montoya', 'Farmacia Ortuño', 'Horno San Gil', 'Cafetería Nieves', 'Bodega La Parra', 'Óptica Miralles', 'Mei Hua', 'Floristería Amparo', 'Librería Cervera', 'Ferretería Cerdá'];
 
@@ -54,22 +52,22 @@ export class Missions {
     for (const e of net.edges) { if (e.dead || e.oneway || isHilly(e) || e.len - e.sa - e.sb < 44) continue; const m = (e.sa + e.len - e.sb) / 2; for (const s of [-1, 1]) { net.at(e, m + s * 9, s * laneOf(e, e.lanes - 1), S); this.stops.push({ x: S.x, z: S.z }); } }
 
     // maletines y paquetes a pie: reparto fijo para que la partida guardada sea coherente
-    const by = (k: string, c = 0) => plan.footSpots.filter((f) => f.kind === k && (c ? cityOf(f.x) : f.x < 1165));
+    const by = (k: string, c = 0) => plan.footSpots.filter((f) => f.kind === k && (c ? cityOf(f.x) === c : f.x < 1165));
     const roofs = by('azotea'), alleys = by('callejón'), step = Math.max(1, Math.floor(alleys.length / 8));
     const cases = [...roofs.filter((_, i) => i % 3 === 0).slice(0, 8), ...alleys.filter((_, i) => i % step === 0).slice(0, 6), ...by('parque').filter((_, i) => i % 3 === 0).slice(0, 4), ...by('plaza').slice(0, 1), ...by('paseo').slice(0, 1)];
     for (const f of [...by('parque'), ...alleys]) if (cases.length < CASES && !cases.includes(f)) cases.push(f);
     cases.slice(0, CASES).forEach((f, id) => this.points.push({ kind: 'case', x: f.x, y: f.y, z: f.z, r: 1.3, id, name: `Maletín (${f.kind})`, active: !save.cases.includes(id) }));
-    this.packageSpots = [...roofs, ...alleys, ...by('callejón', 1)].filter((f) => !cases.includes(f));
+    this.packageSpots = [...roofs, ...alleys, ...by('callejón', 1), ...plan.footSpots.filter((f) => cityOf(f.x) === 2)].filter((f) => !cases.includes(f));
 
-    for (let i = 0; i < CARS * 2; i++) { this.points.push({ kind: 'delivery', x: 0, y: 0, z: 0, r: 4.6, id: i, name: '', active: true }); }
-    for (let i = 0; i < WALKS * 2; i++) this.points.push({ kind: 'package', x: 0, y: 0, z: 0, r: 1.4, id: i, name: '', active: true });
+    for (let i = 0; i < CARS.length; i++) { this.points.push({ kind: 'delivery', x: 0, y: 0, z: 0, r: 4.6, id: i, name: '', active: true }); }
+    for (let i = 0; i < WALKS.length; i++) this.points.push({ kind: 'package', x: 0, y: 0, z: 0, r: 1.4, id: i, name: '', active: true });
     this.points.push({ kind: 'drop', x: 0, y: 0, z: 0, r: 5.2, id: 0, name: '', active: false });
     this.points.push({ kind: 'garage', x: plan.garage.x, y: CURB, z: plan.garage.z, r: 4.5, id: 0, name: 'Talleres Ródenas', active: true });
     for (const p of this.points) if (p.kind === 'delivery' || p.kind === 'package') this.reroll(p);
 
     const radar = (x: number, z: number, name: string) => { const n = net.nearest(x, z, (e) => !e.oneway && !e.dead && !isHilly(e)); net.at(n.e, Math.max(n.e.sa + 8, Math.min(n.e.len - n.e.sb - 8, n.s)), 0, S); this.radars.push({ x: S.x, z: S.z, half: n.e.w / 2, heading: Math.atan2(S.hx, S.hz), name, cool: 0, side: 1 }); };
     radar(-201, 60, 'Avenida del Puerto'); radar(193, 60, 'Gran Avenida'); radar(150, -187, 'Avenida Central'); radar(-20, 191, 'Avenida del Sol'); radar(-385, -20, 'Paseo Marítimo'); radar(745, -200, 'Ronda B-10');
-    radar(...cove(-45, 405), 'Avenida de los Hoteles'); radar(...cove(12, 640), 'Avenida de las Torres'); radar(3592, 850, 'Avenida de la Marina');
+    radar(...cove(-45, 405), 'Avenida de los Hoteles'); radar(...cove(12, 640), 'Avenida de las Torres'); radar(3592, 850, 'Avenida de la Marina'); radar(1830, 325, 'Calle Mayor de San Telmo');
     this.zones = plan.driftZones.map((z) => ({ ...z, score: 0, inside: false, idle: 0, cool: 0 }));
   }
 
@@ -77,7 +75,7 @@ export class Missions {
   radarTarget(i: number) { return this.save.radarTarget[i] ?? START_TARGET; }
 
   private reroll(p: Point) {
-    const r = this.rng, city = p.id < (p.kind === 'delivery' ? CARS : WALKS) ? 0 : 1;
+    const r = this.rng, city = (p.kind === 'delivery' ? CARS : WALKS)[p.id];
     for (let k = 0; k < 120; k++) {
       const s = p.kind === 'delivery' ? { ...r.pick(this.stops), y: 0 } : r.pick(this.packageSpots);
       if (cityOf(s.x) !== city) continue;
