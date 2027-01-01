@@ -5,6 +5,7 @@ import { patch } from '../render/materials';
 import type { Batcher } from './batch';
 import { wooded, type Crop } from './country';
 import { frame, hash, toWorld } from './geo';
+import { shrub } from './flora';
 import * as Kit from './kit';
 import { LAKE, onCove } from './map';
 import type { CityPlan, PropAt } from './plan';
@@ -26,7 +27,13 @@ export function pine(seed: number, low = false): { wood: THREE.BufferGeometry; l
   const rng = makeRng(seed), H = 10.5, L: Parameters<typeof cards>[0] = [], rows = low ? 5 : 12;
   for (let r = 0; r < rows; r++) { const t = r / (rows - 0.4), y = 3.3 + t * (H - 3.4), len = (2.75 * (1 - t) ** 0.85 + 0.35) * (low ? 1.12 : 1), n = low ? 3 : Math.round(7 - t * 3), a0 = rng.range(0, 6.28); for (let i = 0; i < n; i++) { const a = a0 + (i / n) * 6.283 + rng.range(-0.2, 0.2), d = low ? -0.42 : -0.3 - 0.25 * (1 - t) + rng.range(-0.1, 0.1), u = new V(Math.cos(a) * Math.cos(d), Math.sin(d), Math.sin(a) * Math.cos(d)), v = new V(-Math.sin(a), 0, Math.cos(a)).applyAxisAngle(u, rng.range(-0.35, 0.35)); L.push({ p: new V(0, y + (low ? 0.35 : 0), 0), u, v, w: len * (low ? 1.9 : 0.95), l: len, k: 0.62 + 0.45 * t }); } }
   for (const a of [0, 1.57]) L.push({ p: new V(0, H - 1.7, 0), u: new V(0, 1, 0), v: new V(Math.cos(a), 0, Math.sin(a)), w: 0.95, l: 2, k: 1.05 });
-  const wood = new THREE.CylinderGeometry(0.05, 0.24, H, low ? 4 : 7, 1, true).translate(0, H / 2 - 0.3, 0); return { wood, leaves: cards(L) };
+  const wood = pineTrunk(H, low, seed); return { wood, leaves: cards(L) };
+}
+/** Tronco que se ensancha en las raíces y se tuerce un poco, con muñones de ramas secas. */
+function pineTrunk(H: number, low: boolean, seed: number): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(1, 1, 1, low ? 4 : 9, low ? 1 : 9, true), p = g.attributes.position, c = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { const t = (p.getY(i) + 0.5) ** 1.5, y = t * H - 0.3, a = Math.atan2(p.getZ(i), p.getX(i)), h = Math.max(0, y), r = (0.235 - 0.185 * t) * (1 + Math.exp(-h / 0.22) * (0.35 + 0.6 * Math.max(0, Math.cos(a * 5 + seed)) ** 2) + 0.07 * Math.sin(a * 3 + y * 1.7)), k = Math.min(1, 0.55 + h * 0.5); p.setXYZ(i, Math.cos(a) * r + Math.sin(y * 0.5 + seed) * 0.05 * Math.min(1, h), y, Math.sin(a) * r + Math.cos(y * 0.43 + seed) * 0.05 * Math.min(1, h)); c.set([0.98 * k, 0.74 * k, 0.6 * k], i * 3); }
+  const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, uv.getY(i) ** 1.5 * 7); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.computeVertexNormals(); return g;
 }
 /** Pino de lejos: ramas y tronco en una sola malla. */
 export function pineFar(): THREE.BufferGeometry {
@@ -36,7 +43,7 @@ function rock(): THREE.BufferGeometry {
   const g = new THREE.IcosahedronGeometry(1, 2), p = g.attributes.position, v = new V(); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const n = 1 + 0.2 * Math.sin(v.x * 3.1 + v.y * 2.3) + 0.16 * Math.sin(v.z * 4.3 - v.x * 2.7) + 0.08 * Math.sin(v.y * 9 + v.z * 7); v.multiplyScalar(n); p.setXYZ(i, v.x, v.y * 0.72 + 0.2, v.z * 0.86); }
   const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 3, uv.getY(i) * 2); g.computeVertexNormals(); return g;
 }
-function bush(): THREE.BufferGeometry { const g = Props.tree(77).leaves.clone(); return g.translate(0, -3.4, 0).scale(0.42, 0.42, 0.42); }
+const bush = () => shrub(83, 1.05, 1.15, 0.95, 30, 1);
 const strip = (w: number, h: number, both: boolean) => { const one = () => { const g = new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0), n = g.attributes.normal; for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0); return g; }; return both ? Props.merged([one(), one().rotateY(Math.PI / 2)]) : one(); };
 
 export function wildMeshes(p: CityPlan, B: Batcher, scatter: Scatter, add: Add, rockP: Tex.Pbr, leafMat: THREE.Material, water: THREE.Texture, kit: THREE.Material) {

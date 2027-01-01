@@ -431,19 +431,38 @@ export function adPanel(): THREE.Texture {
 
 // ---------------------------------------------------------------- vegetación, partículas y utilidades
 
-export function leafCard(): THREE.Texture {
-  const N = 512, [c, x] = canvas(N), rng = makeRng(131);
-  for (let i = 0; i < 250; i++) {
-    const a = rng.range(0, 6.28), r = Math.sqrt(rng()) * (165 + 55 * Math.sin(a * 5 + 1) * rng());
-    const px = N / 2 + Math.cos(a) * r, py = N / 2 + Math.sin(a) * r;
-    const l = rng.range(17, 32), light = rng.range(0.7, 1.35);
-    x.save(); x.translate(px, py); x.rotate(rng.range(0, 6.28));
-    x.fillStyle = `rgb(${(96 * light) | 0},${(124 * light) | 0},${(48 * light) | 0})`;
-    x.beginPath(); x.moveTo(-l, 0); x.quadraticCurveTo(0, -l * 0.62, l, 0); x.quadraticCurveTo(0, l * 0.62, -l, 0); x.fill();
-    x.strokeStyle = 'rgba(30,44,14,.5)'; x.lineWidth = 1.4; x.beginPath(); x.moveTo(-l, 0); x.lineTo(l, 0); x.stroke();
+/** Ramilletes de hojas en cuatro casillas: ancha, lustrosa, plumosa y flor lila. Nacen abajo y crecen hacia arriba. */
+export function leafAtlas(): THREE.Texture {
+  const N = 512, [c, x] = canvas(N * 2), rng = makeRng(131); x.lineCap = 'round';
+  const shade = (rgb: [number, number, number], v: number) => `rgb(${(rgb[0] * v) | 0},${(rgb[1] * v) | 0},${(rgb[2] * v) | 0})`;
+  const at = (px: number, py: number, a: number, fn: () => void) => { x.save(); x.translate(px, py); x.rotate(a); fn(); x.restore(); };
+  // hoja hacia -y desde el origen, con una mitad más clara y su nervio
+  const blade = (l: number, w: number, rgb: [number, number, number], v: number, lobed = false) => {
+    const half = (s: number) => { x.fillStyle = shade(rgb, v * (s > 0 ? 1.14 : 0.9)); x.beginPath(); x.moveTo(0, 0); if (lobed) { x.lineTo(s * w * 0.5, -l * 0.12); x.lineTo(s * w, -l * 0.34); x.lineTo(s * w * 0.62, -l * 0.46); x.lineTo(s * w * 0.74, -l * 0.74); x.lineTo(s * w * 0.3, -l * 0.72); x.lineTo(0, -l); } else { x.quadraticCurveTo(s * w, -l * 0.42, 0, -l); } x.fill(); };
+    half(-1); half(1); x.strokeStyle = shade([rgb[0] * 1.5, rgb[1] * 1.3, rgb[2] * 1.3], v); x.lineWidth = 1.6; x.beginPath(); x.moveTo(0, 0); x.lineTo(0, -l * 0.9); x.stroke();
+  };
+  const sprig = (cx: number, cy: number, wood: string, twigs: number, put: (px: number, py: number, a: number, t: number) => void) => {
+    x.save(); x.beginPath(); x.rect(cx + 4, cy + 4, N - 8, N - 8); x.clip();
+    const X = cx + N / 2, Y = cy + N - 4, list: [number, number, number, number][] = [[X, Y, 0, 430]]; for (let i = 0; i < twigs; i++) { const t = 0.1 + (0.72 * i) / twigs; list.push([X + Math.sin(t * 5) * 10, Y - t * 430, (i % 2 ? 1 : -1) * rng.range(0.6, 1.05), (1 - t * 0.62) * rng.range(200, 255)]); }
+    for (const [a, b, r, l] of list) { x.strokeStyle = wood; x.lineWidth = l > 400 ? 8 : 4.5; x.beginPath(); x.moveTo(a, b); x.lineTo(a + Math.sin(r) * l, b - Math.cos(r) * l); x.stroke(); }
+    for (const [a, b, r, l] of list) { const n = Math.round(l / 17); for (let i = 2; i <= n; i++) { const t = i / n; put(a + Math.sin(r) * l * t, b - Math.cos(r) * l * t, r + (i === n ? 0 : (i % 2 ? 1 : -1) * rng.range(0.55, 1.25)), t); } }
     x.restore();
+  };
+  sprig(0, 0, '#6a5a3c', 9, (a, b, r, t) => at(a, b, r, () => blade(rng.range(44, 68) * (1.1 - t * 0.3), rng.range(19, 28), [90, 122, 50], rng.range(0.66, 1.3), true)));
+  sprig(N, 0, '#4f4632', 12, (a, b, r) => at(a, b, r, () => blade(rng.range(44, 64), rng.range(18, 26), [62, 96, 44], rng.range(0.6, 1.45))));
+  sprig(0, N, '#6b5a40', 9, (a, b, r, t) => at(a, b, r, () => { const l = rng.range(62, 96) * (1.1 - t * 0.3), v = rng.range(0.7, 1.3); for (let i = 1; i < 11; i++) for (const s of [-1, 1]) { x.save(); x.translate(0, (-l * i) / 11); x.rotate(s * 1.05); blade(17 * (1.15 - i / 16), 4.5, [106, 132, 58], v * rng.range(0.85, 1.15)); x.restore(); } }));
+  sprig(N, N, '#6b5a40', 8, (a, b, r) => at(a, b, r, () => { for (let i = 0; i < 4; i++) { x.save(); x.rotate(rng.range(-0.9, 0.9)); x.translate(0, -rng.range(4, 34)); blade(rng.range(22, 34), rng.range(11, 16), [150, 116, 186], rng.range(0.75, 1.3)); x.restore(); } }));
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 22, 22); // punto macizo para los troncos lejanos
+  return bleed(c, [82, 104, 48]);
+}
+/** Corteza con grietas verticales y placas; el tono lo pone el color de cada vértice. */
+export function bark(): { map: THREE.Texture; normalMap: THREE.Texture } {
+  const N = 512, big = tileNoise(N, 4, 3, 301), fine = tileNoise(N, 16, 3, 302), warp = tileNoise(N, 3, 2, 303), h = new Float32Array(N * N), [c, x] = canvas(N), img = x.createImageData(N, N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const w = (warp[j * N + i] - 0.5) * 70, sx = (((i + w) * 5) % N + N) % N | 0, r = Math.abs(big[j * N + sx] - 0.5) * 2, r2 = Math.abs(fine[((j >> 1) * N + ((i * 2) % N)) | 0] - 0.5) * 2, v = clamp(Math.min(r * 2.6, 1) * 0.75 + Math.min(r2 * 2, 1) * 0.25, 0, 1), k = j * N + i; h[k] = v;
+    const l = 84 + v * 52 + (fine[k] - 0.5) * 50 + (big[k] - 0.5) * 30; img.data[k * 4] = l * 1.06; img.data[k * 4 + 1] = l * 0.95; img.data[k * 4 + 2] = l * 0.82; img.data[k * 4 + 3] = 255;
   }
-  return bleed(c, [86, 108, 42]);
+  x.putImageData(img, 0, 0); return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, N, 2.6), false) };
 }
 
 /** Rellena el color bajo el alfa para que los mipmaps no saquen bordes negros. */
@@ -454,17 +473,15 @@ function bleed(c: HTMLCanvasElement, rgb: [number, number, number]) {
   return toTexture(c, true, false);
 }
 
+/** Arriba, hoja pinnada a lo largo de u; abajo a la izquierda, abanico que nace en el centro del borde inferior. */
 export function palmFrond(): THREE.Texture {
-  const [c, x] = canvas(512, 256), rng = makeRng(141);
-  x.strokeStyle = '#7c7a3c'; x.lineWidth = 6; x.beginPath(); x.moveTo(0, 128); x.lineTo(500, 128); x.stroke();
-  for (let i = 0; i < 44; i++) {
-    const t = i / 44, px = 20 + t * 480, l = 118 * Math.sin(Math.PI * Math.min(1, t * 0.85 + 0.16)) + 6;
-    for (const s of [-1, 1]) {
-      const v = rng.range(0.75, 1.15);
-      x.strokeStyle = `rgb(${(88 * v) | 0},${(112 * v) | 0},${(46 * v) | 0})`; x.lineWidth = 5.2 * (1 - t * 0.4);
-      x.beginPath(); x.moveTo(px, 128); x.quadraticCurveTo(px + l * 0.3, 128 + s * l * 0.5, px + l * 0.55, 128 + s * l); x.stroke();
-    }
-  }
+  const N = 1024, [c, x] = canvas(N), rng = makeRng(141); x.lineCap = 'round';
+  const strap = (x0: number, y0: number, x1: number, y1: number, bx: number, by: number, w: number, col: string) => { const dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, nx = (-dy / l) * w, ny = (dx / l) * w, mx = (x0 + x1) / 2 + bx, my = (y0 + y1) / 2 + by; x.fillStyle = col; x.beginPath(); x.moveTo(x0 - nx * 0.5, y0 - ny * 0.5); x.quadraticCurveTo(mx - nx, my - ny, x1, y1); x.quadraticCurveTo(mx + nx, my + ny, x0 + nx * 0.5, y0 + ny * 0.5); x.fill(); };
+  const green = (v: number) => `rgb(${(88 * v) | 0},${(112 * v) | 0},${(48 * v) | 0})`;
+  for (let i = 0; i < 74; i++) { const t = i / 74, px = 70 + t * 930; for (const s of [-1, 1]) { const l = (236 * Math.sin(Math.PI * Math.min(1, t * 0.8 + 0.2)) ** 0.7 + 14) * rng.range(0.84, 1.04), a = rng.range(0.42, 0.68) + t * 0.25; if (rng.chance(0.035)) continue; strap(px, 256, Math.min(1020, px + l * a), 256 + s * l * Math.sqrt(1 - a * a * 0.6), l * 0.1, -s * l * 0.07, 6.6 * (1 - t * 0.35), green(rng.range(0.66, 1.28))); } }
+  strap(0, 256, 1016, 256, 0, 0, 7, '#98934e');
+  for (let i = 0; i < 46; i++) { const a = -2.75 + (i / 45) * 5.5 * 1, l = 250 * (0.86 + 0.14 * Math.cos(a)) * rng.range(0.9, 1), px = 256, py = 1018 - 215; strap(px, py, px + Math.sin(a) * l, Math.min(1019, py - Math.cos(a) * l), rng.range(-6, 6), 0, 10, green(rng.range(0.72, 1.25))); }
+  strap(256, 1024, 256, 790, 0, 0, 7, '#8f8c4c');
   return bleed(c, [80, 100, 42]);
 }
 

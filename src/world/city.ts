@@ -1,6 +1,6 @@
 /** Convierte el plano en mallas: suelo, marcas viales, edificios, mobiliario, mar y mapa de luz. */
 import * as THREE from 'three';
-import { makeRng } from '../core/util';
+import { clamp, makeRng } from '../core/util';
 import { U, patch, wearMaterial } from '../render/materials';
 import { facesOf, walls } from './alleys';
 import { Batcher, type Batch } from './batch';
@@ -11,6 +11,7 @@ import * as Kit from './kit';
 import { cityOf } from './map';
 import { caravan, churches, container, dockCranes, greens, houses, launch, parasol, sailboat, sheds, townRoof } from './outside';
 import * as Props from './props';
+import * as Flora from './flora';
 import { markings, roadMeshes, roadSurface, trafficSignals, type SignalFn } from './roads';
 import { homeFront, SHOP_N, shopDoorAt, shopfronts } from './shopfronts';
 import { landMeshes, photo, seaMesh } from './terrain';
@@ -84,7 +85,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
     warm: patch(new THREE.MeshStandardMaterial({ color: 0x20160c, emissive: 0xffc58a, emissiveIntensity: 1.5 }), 'night'),
   };
 
-  const leafMat = patch(new THREE.MeshStandardMaterial({ map: Tex.leafCard(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.75, vertexColors: true }), 'foliage');
+  const leafMat = patch(new THREE.MeshStandardMaterial({ map: Tex.leafAtlas(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.75, vertexColors: true }), 'foliage');
   const furniture = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 }));
   const kit = patch(std(sheet, { side: THREE.DoubleSide }));
   const B = new Batcher();
@@ -128,19 +129,20 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const ad = Tex.adPanel();
   scatter(group, street.shelters, stop.ad, patch(new THREE.MeshStandardMaterial({ map: ad, emissiveMap: ad, emissive: 0xffffff, emissiveIntensity: 2.2, roughness: 0.2 }), 'night'), false);
   scatter(group, street.shelters, stop.glass, patch(new THREE.MeshStandardMaterial({ color: 0x9fb4bb, transparent: true, opacity: 0.22, roughness: 0.04, metalness: 0.2, depthWrite: false })), false);
-  scatter(group, street.planters, Props.shrub(), leafMat, true, undefined, 120);
+  scatter(group, street.planters, Flora.shrub(77, 0.72, 0.62, 0.3, 26, 1, 0.55), leafMat, true, undefined, 120);
   scatter(group, alley.lamps, lamp.head, lampGlow, false);
   scatter(group, plan.lamps, lp.pole, metalMat, true, undefined, 650);
   scatter(group, plan.lamps, lp.head, lampGlow, false, undefined, 900);
-  const bark = Tex.dirtPath();
-  const woodMat = patch(new THREE.MeshStandardMaterial({ map: bark.map, normalMap: bark.normalMap, color: 0x6d5848, roughness: 0.95 }));
+  const barkT = Tex.bark(), woodMat = patch(new THREE.MeshStandardMaterial({ map: barkT.map, normalMap: barkT.normalMap, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95, vertexColors: true }));
   const palmMat = patch(new THREE.MeshStandardMaterial({ map: Tex.palmFrond(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.6, vertexColors: true }), 'foliage');
-  lod(group, plan.trees, [0, 1, 2].map((v) => { const t = Props.tree(300 + v); return [[t.wood, woodMat], [t.leaves, leafMat]]; }), Props.treeFar(300), leafMat);
+  const form = (f: Flora.Form, leaf: THREE.Material): Shape => ({ near: [[f.near.wood, woodMat], [f.near.leaves, leaf]], mid: [[f.mid.wood, woodMat], [f.mid.leaves, leaf]], far: f.far });
+  // cada barrio tiene su especie, como en una ciudad de verdad; dentro, dos portes distintos
+  lod(group, plan.trees, (['platano', 'laurel', 'jacaranda'] as const).map((k, i) => [0, 1].map((v) => form(Flora.tree(k, 300 + i * 10 + v), leafMat))), leafMat);
   const pineMat = patch(new THREE.MeshStandardMaterial({ map: Tex.pineBranch(), alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.8, vertexColors: true }), 'foliage');
-  lod(group, plan.wild.pines, [0, 1, 2].map((v) => { const t = pine(400 + v); return [[t.wood, woodMat], [t.leaves, pineMat]]; }), pineFar(), pineMat);
-  lod(group, plan.wild.mangroves, [[...(({ wood, leaves }) => [[wood, woodMat], [leaves, leafMat]] as [THREE.BufferGeometry, THREE.Material][])(Props.tree(311))]], Props.treeFar(311), leafMat);
-  const pm = Props.palm();
-  lod(group, plan.palms, [[[pm.wood, woodMat], [pm.leaves, palmMat]]], null, palmMat);
+  lod(group, plan.wild.pines, [[0, 1, 2].map((v) => { const t = pine(400 + v); return { mid: [[t.wood, woodMat], [t.leaves, pineMat]], far: pineFar() } as Shape; })], pineMat);
+  lod(group, plan.wild.mangroves, [[0, 1].map((v) => form(Flora.tree('mangle', 340 + v), leafMat))], leafMat);
+  lod(group, plan.palms, (['datilera', 'washingtonia'] as const).map((k, i) => [0, 1].map((v) => form(Flora.palm(k, 500 + i * 10 + v), palmMat))), palmMat);
+  greenery(plan, group, leafMat, earth, mats.concrete);
   scatter(group, plan.containers, container(), kit, true, [0xa8432e, 0x2f5f8a, 0x3e6b4a, 0xc2a13c, 0x8a8f94, 0x7a3550], 520);
   scatter(group, plan.parasols, parasol(), kit, true, [0xf4f0e6, 0xd8563c, 0x3f83a8, 0xe8b84a], 260);
   scatter(group, plan.caravans, caravan(), furniture, true, [0xe9ddc4, 0xa9cbc6, 0xe7b8a6, 0xc9d3b0, 0xd9d9d4], 420);
@@ -424,20 +426,18 @@ function garage(p: CityPlan, B: Batcher) {
   B.get('lot', cx, cz).flat(g.x0, g.z1, g.x1, g.z1 + 17, CURB + 0.012, 1 / 9, C(0xf4f0ea));
 }
 
+/** Hierba de los parques: corros densos y calvas, más alta junto al borde, nunca sobre los paseos. */
 function grassTufts(p: CityPlan, group: THREE.Group) {
-  const g = Props.merged([0, 1].map((k) => new THREE.PlaneGeometry(0.75, 0.36).translate(0, 0.17, 0).rotateY((k * Math.PI) / 2)));
-  const n = g.attributes.normal; for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
-  const mat = patch(new THREE.MeshStandardMaterial({ map: Tex.grassBlades(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.9 }), 'foliage');
-  const rng = makeRng(8);
+  const forms = [Flora.tuft(0.75, 0.3, 1), Flora.tuft(0.5, 0.46, 2)], mat = patch(new THREE.MeshStandardMaterial({ map: Tex.grassBlades(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.9, vertexColors: true }), 'foliage'), rng = makeRng(8);
   for (const b of p.blocks) if (b.type === 'P') {
-    const paths = p.greens.filter((g) => g.path && g.q.some(([x, z]) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)), list: PropAt[] = [], n = Math.min(2600, area(b.lot) * 0.6);
+    const paths = p.greens.filter((g) => g.path && g.q.some(([x, z]) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)), lists: PropAt[][] = [[], []], n = Math.min(3600, area(b.lot) * 0.85);
     for (let k = 0; k < n; k++) {
-      const x = rng.range(b.x0 + 4, b.x1 - 4), z = rng.range(b.z0 + 4, b.z1 - 4);
-      if (signed(b.lot, x, z) > -0.9 || paths.some((g) => signed(g.q, x, z) < 0.35)) continue;
-      list.push({ x, z, r: rng.range(0, 3.1), s: rng.range(0.7, 1.35), y: CURB });
+      const x = rng.range(b.x0 + 4, b.x1 - 4), z = rng.range(b.z0 + 4, b.z1 - 4), e = signed(b.lot, x, z); if (e > -0.9) continue;
+      const patchy = 0.5 + 0.28 * Math.sin(x * 0.31 + Math.sin(z * 0.17) * 2) + 0.28 * Math.sin(z * 0.37 + Math.sin(x * 0.13) * 2.3), edge = clamp(1 + (e + 0.9) / 2.5, 0, 1); if (rng() > patchy * 0.9 + edge * 0.6 + 0.06) continue;
+      if (paths.some((g) => signed(g.q, x, z) < 0.3)) continue;
+      const tall = rng() < 0.12 + edge * 0.3 + patchy * 0.12; lists[tall ? 1 : 0].push({ x, z, r: rng.range(0, 6.2), s: rng.range(0.55, 1.15) * (0.75 + patchy * 0.4), y: CURB, w: rng.range(0.8, 1.3) });
     }
-    if (!list.length) continue;
-    const m = instances(list, g, mat); m.receiveShadow = true; m.layers.set(1); group.add(m); details.push({ m, far: 150, near: 0 });
+    lists.forEach((l, i) => { if (!l.length) return; const m = instances(l, forms[i], mat, [0xffffff, 0xe4f0c8, 0xf2e6b4, 0xd2e6c0]); m.receiveShadow = true; m.layers.set(1); group.add(m); details.push({ m, far: 150, near: 0 }); });
   }
 }
 
@@ -472,17 +472,41 @@ const sectors = (list: PropAt[], size: number) => { const by = new Map<string, P
 function scatter(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, tints?: number[], far = 0) {
   const small = far > 0 && far < 600; for (const l of sectors(list, small ? 48 : 200)) { const m = instances(l, g, mat, tints); m.castShadow = cast; m.receiveShadow = cast || small; group.add(m); if (far) { if (small) m.layers.set(1); details.push({ m, far, near: 0 }); } }
 }
-/** Vegetación: entera de cerca y, a partir de unos metros, una versión de pocas tarjetas. */
-const LOD_TREE = 105;
-function lod(group: THREE.Group, list: PropAt[], full: [THREE.BufferGeometry, THREE.Material][][], low: THREE.BufferGeometry | null, lowMat: THREE.Material) {
-  for (const all of sectors(list, 320)) {
-    let up: THREE.Mesh | undefined; if (low) { up = instances(all, low, lowMat, undefined, true); group.add(up); details.push({ m: up, far: 1400, near: 330 }); }
-    for (const l of sectors(all, 80)) {
-    for (const [v, parts] of full.entries()) for (const [g, mat] of parts) { const own = l.filter((_, i) => i % full.length === v); if (!own.length) continue; const m = instances(own, g, mat, undefined, true); m.castShadow = m.receiveShadow = true; group.add(m); details.push({ m, far: low ? LOD_TREE : 420, near: 0, up }); }
-    if (low) { const m = instances(l, low, lowMat, undefined, true); m.receiveShadow = true; group.add(m); details.push({ m, far: 1400, near: LOD_TREE, up }); }
+/** Una planta en sus tres detalles; `near` y `far` son opcionales. */
+interface Shape { near?: [THREE.BufferGeometry, THREE.Material][]; mid: [THREE.BufferGeometry, THREE.Material][]; far: THREE.BufferGeometry | null }
+/** Metros desde el borde del sector: detalle entero, malla media y, más allá, pocas tarjetas. */
+const LOD_NEAR = 4, LOD_TREE = 105;
+/** `kinds[especie][porte]`: la especie va por barrios de 160 m y el porte, por ejemplar. */
+function lod(group: THREE.Group, list: PropAt[], kinds: Shape[][], lowMat: THREE.Material) {
+  const kindAt = (a: PropAt) => { const h = hash(Math.floor(a.x / 160) + 3, Math.floor(a.z / 160) - 5); return kinds.length === 3 ? (h < 0.42 ? 0 : h < 0.8 ? 1 : 2) : Math.min(kinds.length - 1, Math.floor(h * kinds.length)); }, seedAt = (a: PropAt, n: number) => Math.floor(hash(a.z * 1.7, a.x + 11) * n) % n;
+  const put = (own: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, near: number, far: number, cast: boolean, up?: THREE.Mesh) => { const m = instances(own, g, mat, undefined, true); m.castShadow = cast; m.receiveShadow = true; group.add(m); details.push({ m, far, near, up }); return m; };
+  kinds.forEach((seeds, k) => {
+    const low = seeds[0].far;
+    for (const all of sectors(list.filter((a) => kindAt(a) === k), 320)) {
+      const up = low ? put(all, low, lowMat, 330, 1400, false) : undefined; if (up) up.receiveShadow = false;
+      for (const l of sectors(all, 80)) {
+        seeds.forEach((s, v) => { const own = l.filter((a) => seedAt(a, seeds.length) === v); if (!own.length) return; for (const [g, mat] of s.near ?? []) put(own, g, mat, 0, LOD_NEAR, true, up); for (const [g, mat] of s.mid) put(own, g, mat, s.near ? LOD_NEAR : 0, low ? LOD_TREE : 420, true, up); });
+        if (low) put(l, low, lowMat, LOD_TREE, 1400, false, up);
+      }
     }
-  }
+  });
 }
+/** Alcorques, matas al pie de los árboles del parque y hojas que rompen el borde de los setos. */
+function greenery(p: CityPlan, group: THREE.Group, leafMat: THREE.Material, earth: Tex.Pbr, stone: THREE.Material) {
+  const lawns = p.greens.filter((g) => !g.path), rng = makeRng(41), pits: PropAt[] = [], clumps: PropAt[][] = [[], []], tufts = new Map<number, PropAt[]>();
+  for (const t of p.trees) {
+    if (t.y !== CURB) continue; const b = p.blocks.find((q) => t.x > q.x0 - 2 && t.x < q.x1 + 2 && t.z > q.z0 - 2 && t.z < q.z1 + 2);
+    if (b?.type !== 'P' && !lawns.some((g) => signed(g.q, t.x, t.z) < 0.5)) { pits.push({ ...t, r: 0, s: 1 }); continue; }
+    if (b?.type === 'P') for (let i = 0, n = rng.int(0, 4); i < n; i++) { const a = rng.range(0, 6.28), d = rng.range(0.7, 2.6), x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d; if (signed(b.lot, x, z) > -1 || p.greens.some((g) => g.path && signed(g.q, x, z) < 0.5)) continue; clumps[rng.int(0, 1)].push({ x, z, y: CURB - 0.03, r: a * 3, s: rng.range(0.45, 1.05) }); }
+  }
+  // el marco sigue la alineación de la calle más cercana
+  for (const t of pits) { const b = p.blocks.find((q) => t.x > q.x0 - 2 && t.x < q.x1 + 2 && t.z > q.z0 - 2 && t.z < q.z1 + 2); if (!b) continue; let best = 1e9; b.kerb.forEach((q, i) => { const n = b.kerb[(i + 1) % b.kerb.length], l = Math.hypot(n[0] - q[0], n[1] - q[1]); if (l < 2) return; const u = clamp(((t.x - q[0]) * (n[0] - q[0]) + (t.z - q[1]) * (n[1] - q[1])) / (l * l), 0, 1), d = Math.hypot(q[0] + (n[0] - q[0]) * u - t.x, q[1] + (n[1] - q[1]) * u - t.z); if (d < best) { best = d; t.r = Math.atan2(-(n[1] - q[1]), n[0] - q[0]); } }); }
+  const pit = Flora.treePit(), soil = patch(pbrSoil(earth)); scatter(group, pits, pit.frame, stone, false, undefined, 90); scatter(group, pits, pit.soil, soil, false, undefined, 90);
+  scatter(group, clumps[0], Flora.shrub(81, 0.55, 0.6, 0.5, 22, 1), leafMat, true, undefined, 110); scatter(group, clumps[1], Flora.shrub(82, 0.5, 0.75, 0.5, 20, 2), leafMat, true, undefined, 110);
+  for (const h of p.hedges) { const w = h.x1 - h.x0, d = h.z1 - h.z0, along = w >= d, L = along ? w : d, n = Math.max(1, Math.round(L / 0.85)), deep = Math.round(Math.min(w, d) * 10) / 10; for (let i = 0; i < n; i++) { const t = ((i + 0.5) / n) * L, [x, z] = toWorld(h.f, along ? h.x0 + t : (h.x0 + h.x1) / 2, along ? (h.z0 + h.z1) / 2 : h.z0 + t); (tufts.get(deep) ?? tufts.set(deep, []).get(deep)!).push({ x, z, y: (h.f.y ?? 0) + 1.15, r: h.f.a + (along ? 0 : Math.PI / 2) + (i % 2) * Math.PI, s: 0.94 + hash(x, z) * 0.12 }); } }
+  for (const [deep, l] of tufts) scatter(group, l, Flora.hedgeTuft(91, deep), leafMat, false, undefined, 46);
+}
+const pbrSoil = (t: Tex.Pbr) => new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, color: 0x8a6f58, roughness: 1 });
 
 // ---------------------------------------------------------------- luz nocturna de cada ciudad en una textura
 
