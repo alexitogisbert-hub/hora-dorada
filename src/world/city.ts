@@ -20,6 +20,7 @@ import { landMeshes, photo, seaMesh } from './terrain';
 import * as Tex from './textures';
 import { facadeRelief, type ShopAt } from './windows';
 import { hasShowcase, panes, showcase } from './vitrina';
+import { malhas, podeAligerar, type Niveis } from './longe';
 import { meadow, pine, pineFar, wildMeshes } from './wildMesh';
 import { CELL_SIZE, CURB, SHOP_H, Style, type Building, type CityPlan, type PropAt, type Rect } from './plan';
 
@@ -132,7 +133,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const K = (list: PropAt[], g: THREE.BufferGeometry, far: number, tints?: number[]) => scatter(group, list, g, kit, true, tints, far);
   K(roofs.units, Kit.rooftopUnit(), 150, [0xffffff, 0xe8e2d4, 0xc9d0d4]); K(roofs.vents, Kit.roofVent(), 150); K(roofs.ducts, Kit.duct(), 150); K(roofs.dishes, Kit.dish(), 150); K(roofs.solar, Kit.solar(), 150);
   const pane = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, metalness: 0.35 })), paneLit = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, metalness: 0.35, emissive: 0xffc58a, emissiveIntensity: 0.9 }), 'night');
-  facadeRelief(plan, shopAt, (b) => stoneOf(b).getHex(), withBalcony, (list, g, mat, far, cast, size) => scatter(group, list.filter((a) => fora(a) || solto.lojas.some((l) => l.x === a.x && l.z === a.z)), g, mat === 'stone' ? mats.concrete : mat === 'vidrio' ? pane : mat === 'luz' ? paneLit : furniture, cast, undefined, far, size));
+  facadeRelief(plan, shopAt, (b) => stoneOf(b).getHex(), withBalcony, (list, g, mat, far, cast, size) => scatter(group, list.filter((a) => fora(a) || solto.lojas.some((l) => l.x === a.x && l.z === a.z)), g, mat === 'stone' ? mats.concrete : mat === 'vidrio' ? pane : mat === 'luz' ? paneLit : furniture, cast, undefined, far, size, moldura(g)));
   {
     const canvas = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }));
     for (const striped of [true, false]) { const g = awning(striped), own = awnings.filter((a) => (hash(Math.round(a.x * 3), Math.round(a.z * 3)) < 0.5) === striped); scatter(group, own, g.cloth, canvas, true, undefined, 250, 96); scatter(group, own.map((a) => ({ ...a, c: undefined })), g.rest, canvas, true, undefined, 250, 96); }
@@ -140,7 +141,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   { // vitrinas: una por negocio, con su género, y los cristales delante
     const inside = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }), 'vitrina'), glass = patch(new THREE.MeshStandardMaterial({ color: 0x0b0f12, roughness: 0.04, metalness: 0, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }), 'cristal');
     const at = (f: (a: ShopAt) => boolean) => shopAt.filter(f).map((a) => ({ x: a.x, z: a.z, y: 0, r: a.r, s: 1, w: a.w }));
-    for (let k = 0; k < SHOP_N * SHOP_N; k++) { const own = at((a) => a.k === k); if (own.length && hasShowcase(k)) scatter(group, own, showcase(k), inside, false, undefined, 46); }
+    for (let k = 0; k < SHOP_N * SHOP_N; k++) { const own = at((a) => a.k === k); if (own.length && hasShowcase(k)) scatter(group, own, showcase(k), inside, false, undefined, 46, undefined, true); }
     for (const d of [0, 1, 2] as const) scatter(group, at((a) => shopInfo(a.k).door === d && hasShowcase(a.k)), panes(d), glass, false, undefined, 46);
   }
   sobra(plan.alley.acs, fora);
@@ -183,6 +184,8 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const signals = trafficSignals(plan, group, metalMat, (l, g, m, longe) => postes(group, l, g, longe, m, true, 900));
   // una textura de luz por comarca; se sube a la tarjeta la primera vez que se pisa
   const night = plan.lit.map((r, i) => lightMap(plan, solto.luz, r, Math.min(2560, Math.round(Math.max(r.x1 - r.x0, r.z1 - r.z0) * (i < 9 ? 2.5 : 1.8))))), light = (x: number, z: number) => { const n = night[regionOf(x, z)]; if (U.uLightMap.value !== n.t) { U.uLightMap.value = n.t; U.uLmRect.value.copy(n.rect); } }; light(...HOME);
+  // de lejos, el relieve y el hormigón van con menos triángulos
+  if (await podeAligerar()) for (const d of details) if (!(d.m instanceof THREE.InstancedMesh)) d.niveis = malhas(d.m.name, d.m.geometry) ?? undefined;
   // las superficies que usan el reflejo no pueden dibujarse dentro de él
   for (const o of group.children) if (['paving', 'lot', 'ondas', 'manchas'].includes(o.name)) roadMeshes.push(o as THREE.Mesh);
 
@@ -510,22 +513,29 @@ function instances(list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material,
   return m;
 }
 /** Piezas que solo se dibujan entre dos distancias (`near` y `far`, en metros). */
-interface Detail { m: THREE.Mesh; far: number; near: number; /** Lote grande que la sustituye de lejos. */ up?: THREE.Mesh; /** Centro en el mundo, si la geometría no está ya en su sitio. */ at?: THREE.Vector3 }
+interface Detail { m: THREE.Mesh; far: number; near: number; /** Lote grande que la sustituye de lejos. */ up?: THREE.Mesh; /** Centro en el mundo, si la geometría no está ya en su sitio. */ at?: THREE.Vector3; /** La misma malla con menos triángulos según se aleja. */ niveis?: Niveis; /** Copias pegadas a una pared: las molduras solo dan sombra si les da la luz; los interiores de escaparate solo se ven desde delante. */ frente?: PropAt[] }
 const details: Detail[] = [];
 /** Metros a los que deja de dibujarse cada material: lo que ya no se distingue o se come la bruma. */
 const REACH: Record<string, number> = { 'concrete+': 210, 'rail+': 210, 'metal+': 210, rodada: 130, decal: 240, rail: 380, paint: 430, piscina: 480, path: 480, hedge: 520, warm: 600, metal: 650, 'reboco+': 230, guarda: 420, letra: 260, rede: 160, cobogo: 700, lona: 260, grass: 750, sign: 800, lot: 800, paving: 900, ondas: 900, manchas: 900, gravel: 900 };
-export function cullDetails(cam: THREE.Vector3, k: number) {
-  for (const { m, far, near, up, at } of details) { if ((m.userData.tapa = !!up && (up.visible || up.userData.tapa))) { m.visible = false; continue; } const s = m instanceof THREE.InstancedMesh ? m.boundingSphere! : m.geometry.boundingSphere!, d = (at ?? s.center).distanceTo(cam) - s.radius; m.visible = d < far * k && (!near || d >= near * k); if (m.userData.sombra) m.castShadow = d < m.userData.sombra; }
+/** ¿Alguna copia mira hacia ahí? `x`, `z` van desde la copia. */
+const mira = (l: PropAt[], x: number, z: number, punto: number, min: number) => l.some((a) => (x - a.x * punto) * Math.sin(a.r) + (z - a.z * punto) * Math.cos(a.r) > min);
+/** `luz`: hacia el sol o la luna. */
+export function cullDetails(cam: THREE.Vector3, k: number, luz: THREE.Vector3) {
+  for (const { m, far, near, up, at, niveis, frente } of details) { if ((m.userData.tapa = !!up && (up.visible || up.userData.tapa))) { m.visible = false; continue; } const s = m instanceof THREE.InstancedMesh ? m.boundingSphere! : m.geometry.boundingSphere!, d = (at ?? s.center).distanceTo(cam) - s.radius; m.visible = d < far * k && (!near || d >= near * k); if (m.userData.sombra) m.castShadow = d < m.userData.sombra && (!frente || mira(frente, luz.x, luz.z, 0, -0.05)); if (frente && m.visible && !m.userData.sombra) m.visible = mira(frente, cam.x, cam.z, 1, 0); if (niveis && m.visible) { const q = niveis[0].g.boundingBox!.distanceToPoint(cam); for (const n of niveis) if (q >= n.d) m.geometry = n.g; } }
 }
 /** Un lote mayor no debe llevar más lejos lo que contiene: pasado `far` desde su centro, mandan los lotes pequeños. */
 const aCentro = (m: THREE.Mesh, far: number, lado: number) => Math.max(LOD_TREE + 60, far + lado * 0.7 - (m as THREE.InstancedMesh).boundingSphere!.radius);
 const sectors = (list: PropAt[], size: number) => { const by = new Map<string, PropAt[]>(); for (const a of list) { const k = `${Math.floor(a.x / size)},${Math.floor(a.z / size)}`; by.has(k) ? by.get(k)!.push(a) : by.set(k, [a]); } return by.values(); };
 /** Triángulos a partir de los cuales una pieza va en lotes pequeños: en uno grande, las copias que quedan fuera de plano cuestan más que la orden que ahorran. */
-const PESADA = 200;
+const PESADA = 170;
+/** Relieve pegado a la fachada que compensa agrupar por orientación. */
+function moldura(g: THREE.BufferGeometry) { g.computeBoundingBox(); const b = g.boundingBox!; return b.max.z < 0.4 && b.min.z > -0.1 && (g.index ?? g.attributes.position).count > 500; }
 /** Reparte instancias por sectores para que se descarten fuera de cámara. */
-function scatter(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, tints?: number[], far = 0, size = far < 60 || (g.index ?? g.attributes.position).count > PESADA * 3 ? 48 : far >= 250 ? 192 : 96) {
+function scatter(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, tints?: number[], far = 0, size = far < 60 || (g.index ?? g.attributes.position).count > PESADA * 3 ? 48 : far >= 250 ? 192 : 96, frente = false) {
   g.computeBoundingSphere(); const small = far > 0 && far < 600, sombra = 30 + 20 * g.boundingSphere!.radius; // más allá, la sombra de una pieza de ese tamaño ya no se distingue
-  for (const l of sectors(list, small ? size : Math.max(size, 400))) { const m = instances(l, g, mat, tints); m.castShadow = cast; m.receiveShadow = cast || small; group.add(m); if (far) { if (small) { m.layers.set(1); if (cast) m.userData.sombra = sombra; } details.push({ m, far, near: 0 }); } }
+  // por orientación, para que un lote entero pueda quedar de espaldas
+  const caras = frente ? [0, 1, 2, 3].map((k) => list.filter((a) => (Math.round(a.r / (Math.PI / 2)) & 3) === k)) : [list];
+  for (const cara of caras) for (const l of sectors(cara, small ? size : Math.max(size, 400))) { const m = instances(l, g, mat, tints); m.castShadow = cast; m.receiveShadow = cast || small; group.add(m); if (far) { if (small) { m.layers.set(1); if (cast) m.userData.sombra = sombra; } details.push({ m, far, near: 0, frente: frente ? l : undefined }); } }
 }
 /** Farolas y semáforos: modelo entero de cerca y, más allá, un trazo sencillo en lotes de 200, 400 y 800 m. */
 function postes(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, longe: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, far: number) {

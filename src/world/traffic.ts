@@ -5,6 +5,7 @@ import { clamp, damp, makeRng, wrapAngle } from '../core/util';
 import { BUMP, DROOP, collideBodies, collideStatic, type Body, type Hit } from '../entities/carPhysics';
 import { buildTrafficModels, driverGeometry, patrolKit, plateAtlas, SPORT_WHEEL, type TrafficModel } from '../entities/carModel';
 import { U, patch } from '../render/materials';
+import { Encuadre } from '../render/recorte';
 import { isHilly, laneOf, type Edge, type Network, type Node, type Spot } from './network';
 import type { CityPlan } from './plan';
 import type { SignalFn } from './roads';
@@ -396,8 +397,8 @@ export class Traffic {
   leave(v: Vehicle) { v.mode = 'loose'; v.still = 0; v.lean = undefined; v.npc = false; }
 
   /** Rellena las instancias con lo que está cerca y delante de la cámara. */
-  sync(cam: THREE.Camera, night: number) {
-    cam.getWorldDirection(dirV);
+  sync(cam: THREE.Camera, night: number, sol: THREE.Vector3) {
+    cam.getWorldDirection(dirV); vista.mira(cam, sol); const halo = night > 0.05 ? 18 : 3.6; // de noche, hasta donde llega el charco de los faros
     const n = this.meshes.map(() => 0), hd = 0.35 + night * 6.5;
     let pools = 0, wheels = 0, drivers = 0, cops = 0; const far = this.meshes.map(() => 0);
     const fl = Math.hypot(dirV.x, dirV.z) || 1, fx = dirV.x / fl, fz = dirV.z / fl;
@@ -405,6 +406,7 @@ export class Traffic {
       const dx = v.x - cam.position.x, dz = v.z - cam.position.z, d2 = dx * dx + dz * dz;
       if (d2 > this.span * this.span) continue;
       if (d2 > 55 * 55 && (dx * fx + dz * fz) < Math.sqrt(d2) * 0.45) continue;
+      if (!vista.toca(v.x, v.y + 0.8, v.z, halo)) continue;
       const lod = v.type + (d2 > LOD * LOD ? this.models.length / 2 : 0), k = n[lod]; if (k >= MAX) continue;
       n[lod]++;
       if (v.lean) M.makeRotationFromEuler(eul.set(v.lean.pitch + (v.mode === 'player' || v.mode === 'cop' ? 0 : v.tilt ?? 0), v.heading, v.lean.roll, 'YXZ')); else M.makeRotationFromEuler(eul.set(v.tilt ?? 0, v.heading, 0, 'YXZ'));
@@ -444,6 +446,7 @@ export class Traffic {
   }
 }
 let roadY = 0;
+const vista = new Encuadre();
 const big: Obb = { x: 0, z: 0, heading: 0, halfL: 0, halfW: 0 };
 const ct: Contact = { nx: 0, nz: 0, depth: 0, px: 0, pz: 0 };
 const W = new THREE.Matrix4(), eul = new THREE.Euler(), tmpS = new THREE.Vector3();

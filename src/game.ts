@@ -668,7 +668,7 @@ export class Game {
     }
     this.trace?.update(playing ? dt : 0, this.person, this.walk, !this.inCar && !this.hero.down);
     this.markers.update(dt, who.x, who.z, this.inCar, this.state === 'garage');
-    this.traffic.sync(this.camera, night);
+    this.traffic.sync(this.camera, night, sky.lightDir);
     if (this.state !== 'pause') {
       this.near.length = 0; this.near.push(c); if (this.ride) this.near.push(o); this.traffic.around(who.x, who.z, 60, this.near as Vehicle[]);
       this.people.update(playing ? dt : 0, this.camera, this.near, this.inCar ? null : Object.assign(me, { x: this.walk.x, y: this.walk.y, z: this.walk.z, heading: this.walk.heading, down: this.hero.down || this.hero.dead }), night, wx.rain);
@@ -676,7 +676,7 @@ export class Game {
 
     // imagen: obturador, bruma, bloom y gradación según lo que ocurre
     const P = this.pipe;
-    cullDetails(this.camera.position, P.detail);
+    cullDetails(this.camera.position, P.detail, sky.lightDir);
     if (this.ride) { this.rideBox.position.set(c.x, c.y, c.z); this.rideBox.rotation.y = c.heading; P.follow(this.rideBox, RIDE_BOX[0], RIDE_BOX[1]); } else if (this.inCar) P.follow(m.root, CAR_BOX[0], CAR_BOX[1]); else P.follow(this.person.root, MAN_BOX[0], MAN_BOX[1]);
     // a pie, casi nítido aunque se gire la cámara; en coche el desenfoque llega con la velocidad
     const rush = this.inCar && playing ? smoothstep(11, 46, c.speed) : 0;
@@ -712,9 +712,9 @@ export class Game {
     const v = sky.sunDir, x = d.x + d.nx * 0.8, z = d.z + d.nz * 0.8, L = 160;
     this.sunFree = damp(this.sunFree, v.y > 0.02 && this.grid.sweep(x, 1.5, z, x + v.x * L, 1.5 + v.y * L, z + v.z * L, 0) >= 1 ? 1 : 0, 3, dt);
     indoor.daylight(sky.light, v, fog, sky.exposure, this.sunFree);
-    traffic.sync(out, night);
+    traffic.sync(out, night, sky.lightDir);
     const real = [night, wx.wet, wx.rain];
-    this.pipe.before = () => { if (!indoor.peek(this.camera)) return; [U.uNight.value, U.uWet.value, U.uRain.value] = real; cullDetails(out.position, this.pipe.detail); indoor.paint(this.scene, sky.exposure); U.uNight.value = U.uWet.value = U.uRain.value = 0; };
+    this.pipe.before = () => { if (!indoor.peek(this.camera)) return; [U.uNight.value, U.uWet.value, U.uRain.value] = real; cullDetails(out.position, this.pipe.detail, sky.lightDir); indoor.paint(this.scene, sky.exposure); U.uNight.value = U.uWet.value = U.uRain.value = 0; };
     U.uNight.value = U.uWet.value = U.uRain.value = 0;
     if (this.person.animate(playing ? dt : 0, this.walk, !(this.rig.footView === 1 && playing && !this.hero.down), this.rig.yaw, this.rig.pitch) && playing) this.audio.step(this.walk.speed > 4, false);
     this.indoor.update(dt); P.follow(this.person.root, MAN_BOX[0], MAN_BOX[1]); P.shutter = 0.07; P.smear = 0.012; P.haze = P.sunHaze = 0; P.spot = 0; P.bloomK.strength = 0.16; P.bloomK.threshold = 1.5; P.grade(INDOOR); P.flash = 0;

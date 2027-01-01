@@ -51,7 +51,7 @@ const LONAS = [0xd8432f, 0xf1c232, 0x1f7f8e, 0x2f8f5b, 0xe9772b, 0x2c5fa8, 0xf0e
 export function copias(R: Rio, o: Solta, put: Espalha, kit: { dish: THREE.BufferGeometry; solar: THREE.BufferGeometry; banco: THREE.BufferGeometry }) {
   const cor = (l: PropAt[], cores: number[]) => l.map((a, i) => ({ ...a, c: a.c ?? cores[(i * 5 + Math.floor(a.x)) % cores.length] })), sem = (l: PropAt[]) => l.map((a) => ({ ...a, c: undefined }));
   const b = Orla.barraca(), c = Orla.cadeira(), m = Orla.mesa(); put(cor(R.barracas, LONAS), b.lona, 'lona', 420, true, undefined, 400); put(sem(R.barracas), b.resto, 'lona', 420, true, undefined, 400); put(cor(R.cadeiras, LONAS), c.lona, 'lona', 200, true, undefined, 400); put(sem(R.cadeiras), c.resto, 'lona', 200, true, undefined, 400);
-  put(cor(R.mesas, [0xe5b52c, 0xc8392b]), m.lona, 'lona', 300, true, undefined, 400); put(sem(R.mesas), m.resto, 'lona', 300, true, undefined, 400); put(R.bancos, kit.banco, 'liso', 180, true, undefined, 400);
+  put(cor(R.mesas, [0xe5b52c, 0xc8392b]), m.lona, 'lona', 300, true, undefined, 48); put(sem(R.mesas), m.resto, 'lona', 300, true, undefined, 48); put(R.bancos, kit.banco, 'liso', 180, true, undefined, 400);
   put(o.acs, Orla.arCondicionado(), 'liso', 190, true, [0xffffff, 0xe9e2d2, 0xd6d8d6], 400); put(o.antenas, Orla.antena(), 'liso', 320, false, undefined, 400); put(o.pratos, kit.dish, 'kit', 260, true, undefined, 400); put(o.solar, kit.solar, 'kit', 260, true, undefined, 400);
   put(o.plantas, Flora.shrub(2301, 0.42, 1.05, 0.28, 20, 1, 0.3), 'folha', 210, true, undefined, 400); put(o.folhagem, Flora.shrub(2302, 0.62, 0.5, 0.16, 16, 2, 0.05), 'folha', 260, true, undefined, 400);
 }

@@ -82,12 +82,12 @@ export class Batch {
 
 const CHUNK = 200;
 /** Materiales con pocos triángulos por manzana: van en trozos mayores, que ahorran muchas órdenes de dibujo y casi no añaden geometría. */
-const LEVE = /^(f\d|shop|sign|gravel|paving|lot|grass|teja|warm|paint)$/, GRANDE = 1200;
+const LEVE = /^(f\d|shop|sign|gravel|paving|lot|grass|teja|warm)$/, GRANDE = 1200;
 const chunkKey = (x: number, z: number, t: number) => `${Math.floor(x / t)},${Math.floor(z / t)}`;
 
 export class Batcher {
   private map = new Map<string, Batch>();
-  /** `unico`: todo en una malla por material, sin trocear; para zonas pequeñas que se ven enteras. */
+  /** `unico`: todo en una malla por material, sin trocear; para zonas pequeñas que se ven enteras. El enfoscado, que pesa mucho más que el resto, va por tramos de 100 m. */
   constructor(private unico = false) {}
   /** Sistema local de lo que se está montando ahora. */
   frame: Frame | null = null;
@@ -96,7 +96,7 @@ export class Batcher {
   get(mat: string, x: number, z: number): Batch {
     const f = this.frame; if (f) [x, z] = [f.x + x * f.c + z * f.s, f.z - x * f.s + z * f.c];
     if (this.mute?.(x, z)) { const b = new Batch(); b.f = f; return b; }
-    const k = mat + '|' + (this.unico ? '' : chunkKey(x, z, LEVE.test(mat) ? GRANDE : mat === 'concrete' ? CHUNK * 1.5 : /^(metal|decal|rodada|path)$/.test(mat) ? CHUNK * 2 : CHUNK));
+    const k = mat + '|' + (this.unico ? (mat === 'reboco' ? chunkKey(x, z, CHUNK / 2) : '') : chunkKey(x, z, LEVE.test(mat) ? GRANDE : mat === 'concrete' ? CHUNK * 1.5 : /^(metal|decal|rodada|path|paint)$/.test(mat) ? CHUNK * 2 : CHUNK));
     let b = this.map.get(k);
     if (!b) this.map.set(k, (b = new Batch()));
     b.f = f; return b;

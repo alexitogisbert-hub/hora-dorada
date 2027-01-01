@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clamp01, lerp, smoothstep } from '../core/util';
 import { U } from '../render/materials';
+import { Encuadre, RecorteSombra } from '../render/recorte';
 
 interface Key { e: number; zen: number; zi: number; hor: number; hi: number; glow: number; gi: number; sun: number; si: number; env: number; exp: number; cloud: number; ci: number; shade: number; sh: number }
 /** Paleta por elevación solar en grados. */
@@ -72,6 +73,8 @@ export class Sky {
   readonly sunDir = new THREE.Vector3();
   readonly moonDir = new THREE.Vector3(-0.45, 0.62, -0.62).normalize();
   readonly light = new THREE.DirectionalLight(0xffffff, 1);
+  /** Hacia el sol o la luna, según quién alumbre. */
+  get lightDir() { return tmpD.subVectors(this.light.position, this.light.target.position).normalize(); }
   readonly dome: THREE.Mesh;
   elevation = 0;
   exposure = 1;
@@ -123,6 +126,9 @@ export class Sky {
     L.shadow.mapSize.set(2048, 2048);
     L.shadow.bias = -0.0004; L.shadow.normalBias = 0.045; L.shadow.radius = 2.2;
     L.shadow.camera.near = 1; L.shadow.camera.far = 620;
+    // three avisa aquí de la cámara que va a dibujar, también desde los escaparates
+    const vista = new Encuadre(); scene.onBeforeRender = (_r, _s, cam) => vista.mira(cam, this.lightDir);
+    Object.assign(L.shadow, { _frustum: new RecorteSombra(vista) });
     scene.add(L, L.target);
     scene.fog = this.fog;
     this.pmrem = new THREE.PMREMGenerator(renderer);
@@ -209,4 +215,5 @@ export class Sky {
   }
 }
 const tmp = new THREE.Color();
+const tmpD = new THREE.Vector3();
 const side = new THREE.Vector3(), up = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);

@@ -184,15 +184,16 @@ class Loft {
 }
 
 /** Rueda con eje en X y cara exterior hacia +X. */
-export function wheelGeometry(rad: number, width: number, spokes: number, rimHex: number, detailed: boolean) {
+/** `longe`: la que se ve desde más de 45 m, unos pocos píxeles; solo la cara de fuera. */
+export function wheelGeometry(rad: number, width: number, spokes: number, rimHex: number, detailed: boolean, longe = false) {
   const seg = detailed ? 36 : 10, hw = width / 2;
   const lathe = (pts: [number, number][], hex: number) => paint(new THREE.LatheGeometry(pts.map(([r, x]) => new THREE.Vector2(r, x)), seg).rotateZ(-Math.PI / 2), hex);
   const rr = rad * 0.72;
   const list = [
     // neumático: flanco abombado, hombro y canales de la banda de rodadura
     lathe(detailed ? [[rr, -hw * 0.9], [rad * 0.86, -hw * 1.04], [rad * 0.955, -hw * 0.94], [rad, -hw * 0.74], [rad, -hw * 0.38], [rad * 0.975, -hw * 0.36], [rad * 0.975, -hw * 0.28], [rad, -hw * 0.26], [rad, hw * 0.26], [rad * 0.975, hw * 0.28], [rad * 0.975, hw * 0.36], [rad, hw * 0.38], [rad, hw * 0.74], [rad * 0.955, hw * 0.94], [rad * 0.86, hw * 1.04], [rr + 0.012, hw * 0.93], [rr, hw * 0.96]]
-      : [[rr, -hw], [rad * 0.94, -hw], [rad, -hw * 0.72], [rad, hw * 0.72], [rad * 0.94, hw], [rr, hw * 0.96]], 0x0d0d0f),
-    lathe([[rr + 0.004, hw * 0.98], [rr - 0.016, hw * 0.92], [rr - 0.03, hw * 0.3], [rr - 0.03, -hw]], rimHex),
+      : longe ? [[rad * 0.97, -hw], [rad, hw * 0.72], [rr, hw * 0.96]] : [[rr, -hw], [rad * 0.94, -hw], [rad, -hw * 0.72], [rad, hw * 0.72], [rad * 0.94, hw], [rr, hw * 0.96]], 0x0d0d0f),
+    lathe(longe ? [[rr + 0.004, hw * 0.98], [rr - 0.03, hw * 0.3]] : [[rr + 0.004, hw * 0.98], [rr - 0.016, hw * 0.92], [rr - 0.03, hw * 0.3], [rr - 0.03, -hw]], rimHex),
     lathe([[rr - 0.02, -hw * 0.25], [0.001, -hw * 0.25]], 0x070708),
   ];
   if (detailed) {
@@ -204,6 +205,7 @@ export function wheelGeometry(rad: number, width: number, spokes: number, rimHex
   for (let i = 0; i < spokes; i++) {
     const a = (i / spokes) * Math.PI * 2;
     for (const d of detailed ? [-0.11, 0.11] : [0]) {
+      if (longe) { list.push(paint(new THREE.PlaneGeometry(0.07, rr * 0.98).rotateY(Math.PI / 2).translate(hw * 0.62 + 0.015, rr * 0.5, 0).rotateX(a), rimHex)); continue; }
       if (!detailed) { list.push(paint(new THREE.BoxGeometry(0.03, rr * 0.98, 0.07).translate(hw * 0.62, rr * 0.5, 0).rotateX(a), rimHex)); continue; }
       // radio biselado que se ensancha hacia el buje y sale hacia fuera en el labio
       const g = bevelBox(0.034, rr * 0.92, 0.036, 0.009, 0, rr * 0.5, 0), p = g.attributes.position;
@@ -211,7 +213,7 @@ export function wheelGeometry(rad: number, width: number, spokes: number, rimHex
       list.push(paint(g.rotateX(a + d), rimHex));
     }
   }
-  list.push(lathe([[0.05, hw * 0.55], [0.05, hw * 0.86], [0.001, hw * 0.88]], rimHex));
+  if (!longe) list.push(lathe([[0.05, hw * 0.55], [0.05, hw * 0.86], [0.001, hw * 0.88]], rimHex));
   return merged(list);
 }
 
@@ -425,7 +427,7 @@ export function buildTrafficModels(low = false): TrafficModel[] {
     const zAt = (dir: number, yy: number) => { ray.set(new THREE.Vector3(0, yy, dir * 5), new THREE.Vector3(0, 0, -dir)); return (ray.intersectObject(probe)[0]?.point.z ?? dir * s.L) + dir * 0.012; };
     const py = yb + 0.26, qy = ty - th * 0.6, plate = () => new THREE.PlaneGeometry(0.52, 0.112);
     const hubs = [s.wheelF, s.wheelR].flatMap((z) => [1, -1].map((x) => new THREE.Vector3(x * s.track, s.wheelRad, z)));
-    const wheels = merged(hubs.map((h) => { const w = wheelGeometry(s.wheelRad, 0.2, 6, 0x85898d, false); if (h.x < 0) w.rotateY(Math.PI); return w.translate(h.x, h.y, h.z); }));
+    const wheels = merged(hubs.map((h) => { const w = wheelGeometry(s.wheelRad, 0.2, 6, 0x85898d, false, low); if (h.x < 0) w.rotateY(Math.PI); return w.translate(h.x, h.y, h.z); }));
     return { plates: merged([plate().translate(0, py, zAt(1, py)), plate().rotateY(Math.PI).translate(0, qy, zAt(-1, qy))]), paint: merged([shell, ...gh.body]), trim: merged(trim), glass: merged(gh.glass), head: merged(head), tail: merged(tail), wheels, hubs, wheelRad: s.wheelRad, driver: new THREE.Vector3(sx, y + 0.18, seatZ - 0.12), halfL: s.L, halfW: 0.93, mass: [1300, 1100, 1700, 1900][t] };
   });
 }
