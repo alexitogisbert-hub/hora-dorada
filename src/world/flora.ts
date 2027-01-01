@@ -65,6 +65,8 @@ const KINDS: Record<string, Kind> = {
   laurel: { fork: 1.95, r: 0.25, lean: 0.1, n: [6, 4, 3], len: [1.75, 1.05, 0.5], open: 0.95, rise: 0.42, flat: 0, cell: GLOSSY, leaf: 0.92, per: 4, bloom: 0, tint: [0.92, 0.95, 0.9], bark: [1.02, 0.98, 0.94], roots: 7, patchy: 0.15 },
   // jacarandá: ramas largas y copa de parasol con flor lila
   jacaranda: { fork: 2.3, r: 0.155, lean: 0.34, n: [4, 4, 3], len: [2.5, 1.35, 0.62], open: 0.85, rise: 0.3, flat: 0.62, cell: FEATHER, leaf: 1.12, per: 4, bloom: 0.3, tint: [0.72, 0.8, 0.76], bark: [0.86, 0.78, 0.68], roots: 5, patchy: 0.1 },
+  // amendoeira-da-praia: pisos casi horizontales de hoja grande y brillante
+  amendoeira: { fork: 2.5, r: 0.2, lean: 0.16, n: [6, 4, 3], len: [2.3, 1.25, 0.55], open: 1.18, rise: 0.22, flat: 0.5, cell: GLOSSY, leaf: 1.08, per: 4, bloom: 0, tint: [1.08, 1.06, 0.78], bark: [0.92, 0.88, 0.82], roots: 5, patchy: 0.2 },
   // mangle: tronco corto sobre raíces en arco
   mangle: { fork: 1.9, r: 0.13, lean: 0.25, n: [5, 3, 3], len: [1.5, 1, 0.5], open: 0.95, rise: 0.35, flat: 0.25, cell: GLOSSY, leaf: 0.95, per: 3, bloom: 0, tint: [1.02, 1.02, 0.85], bark: [0.95, 0.84, 0.74], roots: 4, patchy: 0.1 },
 };
@@ -186,4 +188,21 @@ export function treePit(): { frame: THREE.BufferGeometry; soil: THREE.BufferGeom
   // tierra algo abombada hacia el tronco
   const soil = new THREE.PlaneGeometry(a * 2, a * 2, 6, 6).rotateX(-Math.PI / 2), p = soil.attributes.position; for (let i = 0; i < p.count; i++) { const d = Math.hypot(p.getX(i), p.getZ(i)); p.setY(i, 0.012 + 0.05 * Math.exp(-d * 3.2) + 0.008 * Math.sin(p.getX(i) * 9 + p.getZ(i) * 7)); } soil.computeVertexNormals(); const uv = soil.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.5, uv.getY(i) * 0.5);
   return { frame, soil };
+}
+
+/** Coquero de playa: tronco fino que nace torcido y busca la luz, hojas largas que caen y su racimo de cocos. */
+export function coqueiro(seed: number): Form {
+  const rng = makeRng(seed), H = rng.range(7.6, 10.4), la = rng.range(0, 6.28), lean = rng.range(0.9, 2.3), R = 0.125, n = 27;
+  const axis = (y: number) => { const t = clamp(y / H, 0, 1), q = lean * (1 - (1 - t) ** 1.9); return new V(Math.cos(la) * q, y, Math.sin(la) * q); }, top = axis(H);
+  const fr = Array.from({ length: n }, (_, i) => { const t = (i + rng.range(-0.6, 0.6)) / n; return { az: i * 2.39996 + rng.range(-0.25, 0.25), e: 1.3 - t * 1.75 + rng.range(-0.12, 0.12), l: rng.range(3.5, 4.5) * (0.74 + 0.32 * Math.sin(clamp(t, 0, 1) * 2.7)), b: rng.range(1.15, 1.85), dry: i > n - 3 }; }), cocos = Array.from({ length: 9 }, () => [rng.range(0, 6.28), rng.range(0.16, 0.34), rng.range(-0.55, -0.22), rng()]);
+  const make = (full: boolean): Plant => {
+    const w = new Soup(), l = new Soup(), step = full ? 0.34 : 1.7, pts: Vec[] = [], r: number[] = [], t0: number[] = [];
+    for (let y = -0.15, i = 0; y < H; y += step, i++) { const b = R * (1 + 1.15 * Math.exp(-Math.max(0, y) / 0.3) - 0.28 * (y / H)); pts.push(axis(y)); r.push(b * (full && i % 2 ? 0.95 : 1.03)); t0.push(full && i % 2 ? 0.78 : 1); }
+    pts.push(axis(H + 0.15)); r.push(R * 0.6); t0.push(0.8);
+    tube(w, pts, (i) => r[i], full ? 9 : 5, (i, a) => { const q = t0[i] * (0.92 + 0.1 * Math.sin(a * 2 + i * 1.7)) * clamp(0.6 + pts[i].y * 0.5, 0.6, 1); return [1.12 * q, 1.05 * q, 0.95 * q]; }, 1);
+    if (full) for (const [a, d, y, c] of cocos) { const p = top.clone().add(new V(Math.cos(a) * d, y, Math.sin(a) * d)), col: [number, number, number] = c < 0.55 ? [0.62, 1.05, 0.3] : [1.5, 1.02, 0.42]; tube(w, [0, 0.07, 0.14, 0.2].map((q) => p.clone().setY(p.y - 0.1 + q)), (i) => [0.05, 0.11, 0.1, 0.02][i], 6, () => col); }
+    fr.forEach((f, i) => { if (!full && i % 3 === 2) return; const g = 0.88 + 0.2 * Math.sin(i * 5.1); frond(l, top, f.az, f.e, f.l, f.b, full ? 0.56 : 0.74, full ? 7 : 4, f.dry ? DRY : [g * (0.66 + (i / n) ** 3 * 0.5), g * 0.92, g * 0.55], 0.28); });
+    return { wood: shade(w), leaves: l.build() };
+  };
+  return { near: make(true), mid: make(false), far: null };
 }

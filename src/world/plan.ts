@@ -15,6 +15,7 @@ import { HOME, HOSPITALS, LIMIT, REGIONS, TOWNS, type BlockKind } from './map';
 import { isOut, Network } from './network';
 import { buildOutskirts, type Outskirts } from './outskirts';
 import { suburbs, type Church, type Crane, type House } from './suburbs';
+import { rio, type Rio } from './rio/zona';
 import { buildBrasilia, buildTown, type Block } from './town';
 
 export type { Block };
@@ -118,6 +119,8 @@ export interface CityPlan {
   wild: Wild;
   /** Hospitales: dónde se vuelve en sí lejos de casa. La normal mira a la calzada. */
   hospitals: { name: string; x: number; z: number; nx: number; nz: number; h: number }[];
+  /** Primera línea de Copacabana, rehecha sobre el plano general. */
+  rio: Rio;
 }
 
 export function createPlan(): CityPlan {
@@ -133,7 +136,7 @@ export function createPlan(): CityPlan {
     parked: [], footSpots: [], driftZones: [],
     garages: [], doors: [], home: { x: 0, z: 0, nx: 0, nz: 1, shop: -1, h: 0 },
     alley: { doors: [], shutters: [], lamps: [], acs: [], dumpsters: [] }, street: { shelters: [], cabinets: [], planters: [], racks: [] },
-    limit: LIMIT, lit: REGIONS, wild: emptyWild(), hospitals: [],
+    limit: LIMIT, lit: REGIONS, wild: emptyWild(), hospitals: [], rio: null!,
   };
   for (const b of blocks) fillBlock(plan, b, rng);
   settle(plan);
@@ -146,6 +149,7 @@ export function createPlan(): CityPlan {
   plan.alley = furnishAlleys(plan);
   land.index(plan.walks);
   country(plan);
+  plan.rio = rio(plan); land.index(plan.walks);
   // fuera los puntos de recogida que caen dentro de una pared
   plan.footSpots = plan.footSpots.filter((s) => !plan.boxes.some((b) => b.y1 > s.y + 0.45 && b.y0 < s.y + 1.7 && within(b, s.x, s.z, 0.35)));
   return plan;

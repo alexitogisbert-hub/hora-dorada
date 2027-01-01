@@ -1,0 +1,83 @@
+/** La orla de Copacabana: calçadão de ondas, quioscos, puesto de salvamento, redes de vóley, sombrillas y cocoteros. */
+import * as THREE from 'three';
+import type { Batcher } from '../batch';
+import { toWorld, type Frame, type P } from '../geo';
+import { merged } from '../props';
+import { C, Corrida, Lado } from './fachadas';
+import { ONDA } from './texturas';
+import type { Rio } from './zona';
+
+const CURB = 0.15, BRANCO = C(0xf4f1ea);
+type Geo = THREE.BufferGeometry;
+const pinta = (g: Geo, h: number) => { const c = new THREE.Color(h), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+const cx = (h: number, w: number, a: number, d: number, x: number, y: number, z: number, rx = 0, ry = 0) => { const g = new THREE.BoxGeometry(w, a, d); if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); return pinta(g.translate(x, y, z), h); };
+const cil = (h: number, r0: number, r1: number, a: number, x: number, y: number, z: number, s = 8) => pinta(new THREE.CylinderGeometry(r0, r1, a, s).translate(x, y, z), h);
+
+/** El pavimento: la onda sigue los metros recorridos, así que dobla con la bahía sin cortarse. */
+export function calcadao(R: Rio, B: Batcher) {
+  // un dedo por debajo de la calzada buena: solo asoma donde no la había
+  R.remendo.forEach((q, i) => B.get('lot', q[0][0], q[0][1]).poly(q, -0.022 - (i % 2) * 0.002, 1 / 9, C(0xffffff)));
+  const faixa = (w: Rio['orla'][number]['w'], t0: number, t1: number, k: 0 | 1): P => { const [i, o] = k ? [w.b, w.c] : [w.a, w.d], t = (k ? t1 : t0) / 11; return [i[0] + (o[0] - i[0]) * t, i[1] + (o[1] - i[1]) * t]; };
+  for (const { w, s0, s1, areia } of R.orla) {
+    const q = (mat: string, t0: number, t1: number, y: number, uv: (s: number, t: number) => [number, number], c: THREE.Color) => { const a = faixa(w, t0, t0, 0), b = faixa(w, t0, t0, 1), cc = faixa(w, t1, t1, 1), d = faixa(w, t1, t1, 0); B.frame = null; B.get(mat, a[0], a[1]).quad([d[0], y, d[1]], [cc[0], y, cc[1]], [b[0], y, b[1]], [a[0], y, a[1]], [0, 1, 0], [...uv(s0, t1), ...uv(s1, t1), ...uv(s1, t0), ...uv(s0, t0)], c); };
+    q('ondas', 0.42, 10.62, CURB, (s, t) => [s / ONDA[0], t / ONDA[1]], C(0xffffff)); const lis = (s: number, t: number): [number, number] => [s / 2.4, t / 2.4];
+    q('pedra', 0, 0.42, CURB, lis, C(0xd8d3c8)); q('pedra', 10.62, 11, CURB, lis, C(0xd8d3c8));
+    if (areia) { const l = new Lado(B, w.d, w.c); l.caixa('reboco', 0, l.L, -0.35, CURB + 0.02, -0.06, 0.16, C(0xe6e1d5), true, false); }
+  }
+}
+
+/** Losa de canto redondo: la cubierta de los quioscos. */
+function laje(B: Batcher, f: Frame, rx: number, rz: number, y0: number, y1: number, mat: string, c: THREE.Color) {
+  const n = 28, q: P[] = Array.from({ length: n }, (_, i) => { const a = -(i / n) * Math.PI * 2, e = 0.55, s = Math.sin(a), k = Math.cos(a); return toWorld(f, Math.sign(k) * Math.abs(k) ** e * rx, Math.sign(s) * Math.abs(s) ** e * rz); });
+  new Corrida(B, [...q, q[0]]).faixa(mat, c, -0.3, 0, y0, y1, { topo: false, base: false, testas: false }); B.frame = null; B.get(mat, f.x, f.z).poly(q, y1, 0.3, c);
+  const m = B.get(mat, f.x, f.z), i = m.pos.length / 3; for (const [x, z] of q) { m.pos.push(x, y0, z); m.nor.push(0, -1, 0); m.uv.push(x * 0.3, z * 0.3); m.col.push(c.r * 0.9, c.g * 0.9, c.b * 0.9); } for (let k = 1; k < n - 1; k++) m.idx.push(i, i + k + 1, i + k);
+}
+
+function quiosque(B: Batcher, f: Frame, k: number) {
+  const y = CURB, W = new Lado(B, toWorld(f, -3.1, 1.5), toWorld(f, 3.1, 1.5)), T = new Lado(B, toWorld(f, 3.1, -1.5), toWorld(f, -3.1, -1.5)), E = new Lado(B, toWorld(f, 3.1, 1.5), toWorld(f, 3.1, -1.5)), O = new Lado(B, toWorld(f, -3.1, -1.5), toWorld(f, -3.1, 1.5)), MAD = C(0xb07b4c), INOX = C(0xc9cdcf);
+  laje(B, { ...f }, 5.6, 4.1, y, y + 0.13, 'madera', C(0xa88560));
+  for (const l of [W, T, E, O]) { l.muro('madera', 0, l.L, y + 0.13, y + 1.12, 0, MAD); l.caixa('pedra', -0.14, l.L + 0.14, y + 1.12, y + 1.2, -0.3, 0.3, C(0xefe9dd)); l.muro('reboco', 0, l.L, y + 2.6, y + 3.1, 0, BRANCO); l.vidro(0.1, l.L - 0.1, y + 1.2, y + 2.6, -0.05, 7, 1, 0.03 + k * 0.01); for (const u of [0.05, l.L - 0.05]) l.caixa('metal', u - 0.05, u + 0.05, y + 1.2, y + 2.6, -0.06, 0.04, INOX); }
+  for (const l of [W, T]) l.letra('letraluz', l.L / 2, y + 2.66, 0.02, 4.4, 0.38, k ? 18 : 17, C(0xffffff)); for (const l of [W, T]) l.muro('reboco', 0.02, l.L - 0.02, y + 2.6, y + 3.1, 0.008, C(k ? 0x1f7a5c : 0x2a6f95));
+  // pies inclinados y cubierta volada de dos hojas
+  for (const [x, z] of [[-4.5, 2.7], [4.5, 2.7], [-4.5, -2.7], [4.5, -2.7]]) { const g = new THREE.CylinderGeometry(0.07, 0.07, 3.1, 10), m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(z > 0 ? -0.1 : 0.1, 0, x > 0 ? 0.12 : -0.12)).setPosition(x, 1.65, z); B.frame = f; B.get('metal', 0, 0).add(g, m, C(0xf0eee8)); }
+  laje(B, f, 5.5, 3.9, y + 3.12, y + 3.34, 'reboco', BRANCO); laje(B, f, 3.9, 2.5, y + 3.34, y + 3.62, 'reboco', C(0xe9e4d8));
+  B.frame = f; B.get('warm', 0, 0).box(-2.6, 3.22, 1.9, 2.6, 3.26, 2.1, 1, BRANCO); B.frame = null;
+}
+
+/** Puesto de salvamento: torre blanca de hormigón con la cabina volada hacia el agua. */
+function posto(B: Batcher, f: Frame) {
+  const L = (x0: number, z0: number, x1: number, z1: number) => new Lado(B, toWorld(f, x0, z0), toWorld(f, x1, z1)), caixa = (x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, mat: string, c: THREE.Color) => { B.frame = f; B.get(mat, 0, 0).box(x0, y0, z0, x1, y1, z1, 0.33, c); };
+  caixa(-2.2, 2.2, -1.7, 1.5, -1.5, 2.9, 'reboco', BRANCO); caixa(-2.24, 2.24, -1.74, 1.54, -1.5, 1.1, 'pastilha', C(0x2f6f92)); caixa(-2.9, 2.9, -2.1, 2.7, 2.9, 3.15, 'reboco', BRANCO);
+  caixa(-1.9, 1.9, -1.6, 1.5, 3.15, 4.05, 'reboco', BRANCO); caixa(-2.6, 2.6, -2.2, 2.6, 5.35, 5.6, 'reboco', BRANCO); caixa(-0.9, 0.9, -1.7, -0.5, 5.6, 6.9, 'reboco', BRANCO);
+  for (const l of [L(-1.9, 1.5, 1.9, 1.5), L(1.9, -1.6, -1.9, -1.6), L(1.9, 1.5, 1.9, -1.6), L(-1.9, -1.6, -1.9, 1.5)]) { l.vidro(0, l.L, 4.05, 5.35, 0, 2, 1, 0.07); }
+  for (const l of [L(-2.9, 2.7, 2.9, 2.7), L(2.9, 2.7, 2.9, -2.1), L(-2.9, -2.1, -2.9, 2.7)]) { l.muro('rail', 0, l.L, 3.15, 4.1, -0.05, C(0xe9eef0)); }
+  const t = L(2.2, -1.7, -2.2, -1.7), m = L(-2.2, 1.5, 2.2, 1.5), v = L(0.9, -1.7, -0.9, -1.7); for (const l of [t, m]) { l.letra('letra', l.L / 2, 1.65, 0.03, 3.9, 0.95, 16, C(0xc8261e)); } v.letra('letra', 0.9, 6.0, 0.03, 1.75, 0.4, 19, C(0xc8261e)); t.vidro(0.4, 1.3, -0.4, 1.0, 0.06, 7, 0, 0.5); t.vidro(3.1, 4, -0.4, 1.0, 0.06, 7, 0, 0.6);
+  B.frame = f; const met = B.get('metal', 0, 0); met.add(new THREE.CylinderGeometry(0.035, 0.05, 4.2, 8), new THREE.Matrix4().makeTranslation(2.1, 7.6, 1.9), C(0xe6e8ea)); met.box(2.14, 9, 1.88, 3.3, 9.6, 1.91, 1, C(0xd8231f)); B.frame = null;
+}
+
+export function construcoes(R: Rio, B: Batcher) {
+  R.quiosques.forEach((f, k) => quiosque(B, f, k)); if (R.posto) posto(B, R.posto);
+  for (const f of R.redes) { B.frame = f; const m = B.get('metal', 0, 0); for (const x of [-4.6, 4.6]) m.add(new THREE.CylinderGeometry(0.05, 0.06, 3.2, 8), new THREE.Matrix4().makeTranslation(x, 1, 0), C(0x3b6ea5)); const r = B.get('rede', 0, 0); r.wall(-4.55, 0, 4.55, 0, 1.45, 2.43, 0, 0, 23, 2.5, BRANCO); const fita = B.get('reboco', 0, 0); fita.box(-4.55, 2.4, -0.02, 4.55, 2.47, 0.02, 1, C(0xf0d23c)); for (const [x0, x1, z0, z1] of [[-4, 4, -8, -7.95], [-4, 4, 7.95, 8], [-4, -3.95, -8, 8], [3.95, 4, -8, 8]]) fita.box(x0, -0.12, z0, x1, 0.035, z1, 1, C(0x2b64b0), false); B.frame = null; }
+}
+
+/** Mesa de quiosco con su sombrilla, cuatro sillas y dos cocos. Lona aparte, para teñirla. */
+export function mesa(): { resto: Geo; lona: Geo } {
+  const q: Geo[] = [cil(0xf1efe9, 0.42, 0.42, 0.04, 0, 0.74, 0, 16), cil(0xd8d6d0, 0.04, 0.04, 0.74, 0, 0.37, 0), cil(0xd8d6d0, 0.26, 0.3, 0.04, 0, 0.03, 0, 12), cil(0xe6e6e2, 0.025, 0.025, 2.5, 0, 1.25, 0, 6)];
+  for (let k = 0; k < 4; k++) { const a = (k / 4) * 6.283 + 0.5, x = Math.sin(a) * 0.82, z = Math.cos(a) * 0.82, g = [cx(0xf4f3ef, 0.44, 0.04, 0.44, 0, 0.44, 0), cx(0xf4f3ef, 0.44, 0.42, 0.035, 0, 0.68, 0.21, -0.14), ...[-0.19, 0.19].flatMap((i) => [-0.19, 0.19].map((j) => cx(0xe2e1dc, 0.035, 0.44, 0.035, i, 0.22, j)))]; for (const s of g) q.push(s.rotateY(a).translate(x, 0, z)); }
+  for (const [x, z] of [[0.15, 0.1], [-0.18, -0.12]]) q.push(pinta(new THREE.SphereGeometry(0.085, 8, 6).translate(x, 0.83, z), 0x5d8a35), cx(0xf5f5f0, 0.008, 0.16, 0.008, x + 0.02, 0.95, z, 0.2));
+  return { resto: merged(q), lona: guarda(1.35, 2.42, 0.42) };
+}
+/** Lona de sombrilla en gajos; los impares se dejan blancos. */
+function guarda(R: number, y: number, h: number, pares = false): Geo {
+  const n = 8, q: Geo[] = []; for (let i = 0; i < n; i++) { const a = (i / n) * 6.283, b = ((i + 1) / n) * 6.283, g = new THREE.BufferGeometry(), P = (t: number, r: number, yy: number) => [Math.cos(t) * r, yy, Math.sin(t) * r], A = P(a, R, y - h), D = P(b, R, y - h), M = P(a, R * 0.55, y - h * 0.34), N = P(b, R * 0.55, y - h * 0.34), T = [0, y, 0], F = P(a, R * 1.0, y - h - 0.13), H = P(b, R * 1.0, y - h - 0.13); g.setAttribute('position', new THREE.Float32BufferAttribute([...T, ...N, ...M, ...M, ...N, ...D, ...M, ...D, ...A, ...A, ...D, ...H, ...A, ...H, ...F], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(30).fill(0), 2)); g.computeVertexNormals(); if (!pares || i % 2 === 0) q.push(pinta(g, 0xffffff)); }
+  return merged(q);
+}
+export function barraca(): { resto: Geo; lona: Geo } { const inteira = guarda(1.15, 2.05, 0.4), clara = guarda(1.153, 2.053, 0.4, true); return { lona: inteira, resto: merged([pinta(clara, 0xf6f2e6), cil(0xe8e6e0, 0.022, 0.022, 2.3, 0, 0.9, 0, 6), pinta(new THREE.BoxGeometry(0.9, 0.012, 1.7).translate(0.9, 0.012, 0.3), 0xd9c9a4)]) }; }
+/** Silla de playa: tubo de aluminio y lona. */
+export function cadeira(): { resto: Geo; lona: Geo } {
+  const t = 0xcdd1d3, q: Geo[] = []; for (const s of [-0.26, 0.26]) q.push(cx(t, 0.025, 0.025, 0.62, s, 0.22, 0.05, 0.12), cx(t, 0.025, 0.72, 0.025, s, 0.5, -0.32, -0.42), cx(t, 0.025, 0.3, 0.025, s, 0.13, 0.3, 0.3), cx(t, 0.025, 0.3, 0.025, s, 0.12, -0.18, -0.5), cx(0xe7e4dc, 0.045, 0.025, 0.42, s, 0.45, -0.05));
+  return { resto: merged(q), lona: merged([cx(0xffffff, 0.5, 0.015, 0.5, 0, 0.225, 0.05, 0.12), cx(0xffffff, 0.5, 0.62, 0.015, 0, 0.52, -0.33, -0.42)]) };
+}
+/** Aire acondicionado de ventana en su ménsula: lo justo para leerse desde la calle. */
+export function arCondicionado(): Geo { return merged([cx(0xe2dfd6, 0.68, 0.46, 0.4, 0, 0.23, 0.2), cx(0x55585a, 0.34, 0.34, 0.01, -0.12, 0.23, 0.405), cx(0x8a8d8e, 0.16, 0.34, 0.01, 0.2, 0.23, 0.405), cx(0x8d8a82, 0.6, 0.03, 0.36, 0, -0.02, 0.18)]); }
+export function antena(): Geo { const q = [cil(0x9aa0a3, 0.022, 0.03, 3.6, 0, 1.8, 0, 5)]; for (let i = 0; i < 6; i++) q.push(cx(0xb2b7ba, 1.1 - i * 0.13, 0.014, 0.014, 0, 3.45, -0.55 + i * 0.22)); q.push(cx(0xb2b7ba, 0.016, 0.016, 1.4, 0, 3.45, 0)); return merged(q); }

@@ -81,7 +81,7 @@ export class Minimap {
     for (const w of p.walks) poly([w.a, w.b, w.c, w.d], '#4a4840');
     for (const b of p.blocks) poly(b.kerb, b.type === 'P' || b.isle ? '#2f5236' : b.type === 'L' ? '#5c4f74' : b.type === 'Z' ? '#57544b' : '#363a42');
     for (const g of p.greens) if (!g.path) poly(g.q, '#2f5236');
-    for (const b of p.buildings) R(b, '#24272e', b.f); for (const b of p.sheds) R(b, '#2c3036', b.f); for (const b of p.houses) { R(b.body, '#24272e', b.f); if (b.pool) R(b.pool, '#2d7c8c', b.f); }
+    for (const b of p.buildings) if (!p.rio.solar(...toWorld(b.f, (b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2))) R(b, '#24272e', b.f); for (const b of p.rio.predios) poly(b.q, '#24272e'); for (const b of p.sheds) R(b, '#2c3036', b.f); for (const b of p.houses) { R(b.body, '#24272e', b.f); if (b.pool) R(b.pool, '#2d7c8c', b.f); }
     for (const g of p.garages) R(g.building, '#1f4a66', g.f); return { c: base, ox, oz, px: PX };
   }
 

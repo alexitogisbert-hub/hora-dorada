@@ -70,7 +70,7 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogCol, fogFactor);
 #endif`;
 
-export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'land' | 'sea' | 'paint' | 'trim' | 'plate' | PersonKind | 'vitrina' | 'cristal';
+export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'land' | 'sea' | 'paint' | 'trim' | 'plate' | PersonKind | 'vitrina' | 'cristal' | 'janela' | 'predio' | 'calcada';
 
 const PARS = /* glsl */ `
 uniform sampler2D uLightMap; uniform vec4 uLmRect; uniform float uNight; uniform float uLit; uniform float uTime;
@@ -185,8 +185,13 @@ float joint = smoothstep(0.462, 0.492, max(sf.x, sf.y)) * sFar, jn = texture2D(u
 diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.085, 0.072, 0.055), vec3(0.04, 0.055, 0.022), smoothstep(0.52, 0.7, jn)), joint * smoothstep(0.3, 0.75, jn) * 0.75);`;
 
 /** Suelo: manchas de humedad y charcos que crecen con la lluvia. */
-const GROUND_SURFACE = (road: boolean) => /* glsl */ `
-${road ? ASPHALT : SLABS}
+/** Mosaico portugués: remiendos de otra partida de piedra y zonas pisadas más pulidas. */
+const MOSAICO = /* glsl */ `
+#include <map_fragment>
+vec2 rwp = vFogRay.xz + cameraPosition.xz; float sh2 = texture2D(uNoise, rwp * 0.11).r, sFar = 1.0 - smoothstep(30.0, 80.0, vFogDepth);
+float rem = smoothstep(0.66, 0.68, texture2D(uNoise, floor(rwp * 0.62) * 0.173).g); diffuseColor.rgb *= mix(1.0, 0.86, rem * sFar) * mix(vec3(0.94, 0.93, 0.9), vec3(1.04), sh2);`;
+const GROUND_SURFACE = (road: boolean, base = road ? ASPHALT : SLABS) => /* glsl */ `
+${base}
 float rn1 = texture2D(uNoise, rwp * 0.0071).r;
 float rn2 = texture2D(uNoise, rwp * 0.043).g;
 float rn3 = texture2D(uNoise, rwp * 0.21).b;
@@ -261,6 +266,61 @@ void main() {
 }`,
 });
 
+/**
+ * Ventana de un edificio nuevo: un solo cuadro que dibuja marcos, hojas, cortinas, persianas y la habitación de detrás.
+ * La malla lleva los datos en el color de vértice: r = azar de la ventana, g = ancho / 8, b = tipo + 8 × carpintería + alto / 8.
+ * Tipos: 0 corredera de dos hojas, 1 de cuatro, 2 ventanal con montante, 3 puerta de terraza, 4 persiana de enrollar, 5 basculante, 6 balcón acristalado, 7 cristal oscuro de hotel.
+ */
+const JANELA = /* glsl */ `
+float jT = floor(vColor.b + 0.002), jW = vColor.g * 8.0, jH = (vColor.b - jT) * 8.0, jS = vColor.r, jTom = floor(jT / 8.0), jK = jT - jTom * 8.0;
+vec2 jp = vUv * vec2(jW, jH), jf = max(fwidth(jp), vec2(1e-4));
+float jn = jK < 0.5 ? 2.0 : jK < 1.5 ? 4.0 : jK < 2.5 ? max(2.0, floor(jW / 1.05 + 0.5)) : jK < 3.5 ? max(2.0, floor(jW / 1.35 + 0.5)) : jK < 4.5 ? 2.0 : jK < 5.5 ? 1.0 : jK < 6.5 ? max(3.0, floor(jW / 0.72 + 0.5)) : max(1.0, floor(jW / 1.6 + 0.5));
+float jl = jW / jn, jhoja = floor(jp.x / jl), jh1 = h12(vec2(jS * 91.7, jS * 37.3)), jh2 = h12(vec2(jS * 53.1 + 3.0, 7.7)), jh3 = h12(vec2(jS * 17.9 + jhoja, 2.3));
+#define BAR(d, w, f) (clamp(((w) * 0.5 - abs(d)) / (f) + 0.5, 0.0, 1.0) * min(1.0, (w) / (f)))
+float jm = jK > 5.5 && jK < 6.5 ? 0.022 : 0.05;
+float jfr = max(max(BAR(jp.x, 0.12, jf.x), BAR(jp.x - jW, 0.12, jf.x)), max(BAR(jp.y, 0.13, jf.y), BAR(jp.y - jH, 0.12, jf.y)));
+jfr = max(jfr, BAR(jp.x - jl * floor(jp.x / jl + 0.5), jm, jf.x));
+if (jK > 0.5 && jK < 2.5 && jH > 1.2) jfr = max(jfr, BAR(jp.y - (jH - 0.48), 0.05, jf.y));
+if (jK > 4.5 && jK < 5.5) jfr = max(jfr, BAR(jp.y - 0.3 * floor(jp.y / 0.3 + 0.5), 0.035, jf.y));
+vec3 jc = jTom < 0.5 ? vec3(0.56, 0.58, 0.59) : jTom < 1.5 ? vec3(0.78, 0.77, 0.73) : jTom < 2.5 ? vec3(0.1, 0.075, 0.055) : vec3(0.2, 0.095, 0.045);
+vec3 jg = jK > 5.5 && jK < 6.5 ? vec3(0.07, 0.15, 0.135) : jK > 6.5 ? vec3(0.05, 0.065, 0.075) : vec3(0.075, 0.1, 0.115);
+// cortina, estor o veneciana: es lo que de día da vida a una fachada de pisos
+float jcur = 0.0; vec3 jpano = vec3(0.0); float jsx = vUv.x, jdobra = 0.84 + 0.16 * sin(jp.x * 46.0 + 3.0 * sin(jp.x * 7.0 + jS * 40.0)); jdobra = mix(jdobra, 0.84, clamp(jf.x * 14.0, 0.0, 1.0));
+if (jK < 4.5 || jK > 5.5) {
+  if (jh1 < 0.4) { float ab = 0.5 * jh2; jcur = 1.0 - smoothstep(0.0, 0.02, min(jsx, 1.0 - jsx) - (0.5 - ab * 0.9)); if (jh2 < 0.35) jcur = 1.0; jpano = mix(vec3(0.74, 0.72, 0.66), vec3(0.62, 0.52, 0.38), step(0.82, h12(vec2(jS * 77.0, 1.0)))) * jdobra; }
+  else if (jh1 < 0.58) { float baja = jH * (1.0 - jh2 * 0.85); jcur = smoothstep(baja - 0.02, baja, jp.y); float vz = 0.72 + 0.28 * smoothstep(-0.4, 0.5, sin(jp.y * 105.0)); jpano = vec3(0.7, 0.69, 0.65) * mix(vz, 0.84, clamp(jf.y * 30.0, 0.0, 1.0)); }
+}
+float jpers = 0.0;
+if (jK > 3.5 && jK < 4.5) { float baja = jH * (jh3 < 0.3 ? 0.06 : jh3 < 0.75 ? 0.35 + 0.5 * jh2 : 0.97); jpers = smoothstep(baja - 0.01, baja + 0.01, jp.y); float rip = sin(jp.y * 118.0); jfr *= 1.0 - jpers; jcur *= 1.0 - jpers; jpano = mix(jpano, (jTom > 2.5 ? vec3(0.24, 0.115, 0.05) : vec3(0.6, 0.58, 0.52)) * mix(0.72 + 0.28 * smoothstep(-0.6, 0.6, rip), 0.86, clamp(jf.y * 34.0, 0.0, 1.0)), jpers); }
+if (jK > 4.5 && jK < 5.5) { jcur = 0.75; jpano = vec3(0.34, 0.38, 0.38); }
+float jop = max(jfr, jpers), jvid = 1.0 - jop;
+diffuseColor.rgb = mix(mix(jg * (0.8 + 0.4 * jh3), jpano * 0.5, jcur * 0.9), mix(jpano, jc, step(jpers, jfr)), jop);
+// sombra del dintel y suciedad del alféizar
+diffuseColor.rgb *= mix(1.0, 0.62 + 0.38 * smoothstep(0.0, 0.3, jH - jp.y), 0.8);
+float jR = mix(0.055 + 0.05 * jh3, jpers > jfr ? 0.72 : 0.38, jop), jM = mix(mix(0.62, 0.1, jcur), jpers > jfr ? 0.0 : (jTom < 0.5 ? 0.75 : 0.1), jop);
+`;
+const JANELA_LUZ = /* glsl */ `
+{
+  float lit = smoothstep(0.0, 0.03, uLit * (jK > 6.5 ? 0.72 : 0.95) - h12(vec2(jS * 29.3, 11.1)));
+  vec3 wN2 = inverseTransformDirection(nonPerturbedNormal, viewMatrix), T = normalize(vec3(wN2.z, 0.0, -wN2.x)), V = normalize(vFogRay);
+  vec3 rd = vec3(dot(V, T) / max(jW, 2.6), V.y / 2.8, -dot(V, wN2) / 4.4) + vec3(1e-4), ro = vec3(vUv.x * jW / max(jW, 2.6), (jp.y + (jH < 2.0 ? 0.9 : 0.05)) / 2.8, 0.0), inv = 1.0 / rd, tt = max(-ro * inv, (1.0 - ro) * inv);
+  float t = min(tt.x, min(tt.y, tt.z)); vec3 hit = ro + rd * t, wall = jh2 < 0.4 ? vec3(0.9, 0.82, 0.68) : jh2 < 0.75 ? vec3(0.82, 0.86, 0.84) : vec3(0.72, 0.5, 0.36), room = wall * (0.5 + 0.4 * hit.y);
+  if (tt.y < tt.x && tt.y < tt.z) room = rd.y > 0.0 ? vec3(0.95) : wall * vec3(0.42, 0.32, 0.24);
+  else if (tt.z < tt.x) { float f = step(hit.y, 0.3 + 0.14 * jh1) * step(fract(hit.x * 1.6 + jh1), 0.66); room = mix(room, wall * 0.2, f); vec2 q = abs(hit.xy - vec2(0.3 + 0.4 * jh1, 0.6)); room = mix(room, vec3(0.18, 0.28, 0.3) + 0.3 * vec3(jh2, 0.2, jh1), step(q.x, 0.14) * step(q.y, 0.1)); }
+  room *= 1.15 - 0.55 * hit.z;
+  room = mix(room, jpano * 0.75, jcur * 0.85);
+  vec3 lamp = jK > 6.5 ? vec3(1.0, 0.74, 0.42) : mix(vec3(1.0, 0.7, 0.4), vec3(1.0, 0.92, 0.78), jh2); if (jh1 > 0.96) lamp = vec3(0.4, 0.55, 1.0);
+  totalEmissiveRadiance += jvid * room * lamp * (lit * (0.25 + 0.95 * uNight) * (0.3 + 0.8 * pow(h12(vec2(jS * 61.0, 5.0)), 1.4)) + 0.05 * (1.0 - lit) * (1.0 - uNight));
+}
+`;
+/** Muros nuevos: lluvia de años. Chorretones a lo largo de la fachada, zócalo salpicado y paños de distinta mano de pintura. */
+const PREDIO = /* glsl */ `
+#include <map_fragment>
+vec3 pW = vFogRay + cameraPosition, pN = inverseTransformDirection(normalize(vNormal), viewMatrix); float pu = dot(pW.xz, normalize(vec2(pN.z, -pN.x) + 1e-5)), pV = 1.0 - smoothstep(0.3, 0.7, abs(pN.y));
+float pe1 = texture2D(uNoise, vec2(pu * 0.21, pW.y * 0.011)).r, pe2 = texture2D(uNoise, vec2(pu * 0.9 + 0.3, pW.y * 0.03)).g, pb = texture2D(uNoise, vec2(pu, pW.y) * 0.037).b;
+float escorre = smoothstep(0.5, 0.8, pe1 * 0.6 + pe2 * 0.5) * pV;
+diffuseColor.rgb *= mix(vec3(1.0), vec3(0.72, 0.7, 0.66), escorre * 0.5) * (0.93 + 0.14 * pb) * mix(vec3(1.0), vec3(0.74, 0.7, 0.63), pV * (1.0 - smoothstep(0.2, 1.3, pW.y + (pe2 - 0.5))) * 0.55);`;
+
 /** Añade a un material la atmósfera común y el efecto pedido. Idempotente. */
 export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain'): T {
   if (mat.userData.patched) return mat;
@@ -270,7 +330,7 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U, mat.userData.uniforms ?? {});
     if (!std) return;
-    const ground = kind === 'road' || kind === 'ground';
+    const ground = kind === 'road' || kind === 'ground' || kind === 'calcada';
     let f = sh.fragmentShader;
     let v = sh.vertexShader;
     f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\n' + PARS);
@@ -282,13 +342,20 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
       emissive += INTERIOR;
       f = f.replace('#include <map_fragment>', RECESS('vec2(3.2, 3.3)', '8.0', 'smoothstep(0.35, 0.65, (o).r)', kind === 'office' ? '0.08' : '0.15')).replace('#include <roughnessmap_fragment>', JAMB_ROUGH).replace('#include <metalnessmap_fragment>', JAMB_METAL);
     }
+    if (kind === 'janela') {
+      f = f.replace('#include <color_fragment>', '').replace('#include <map_fragment>', JANELA).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = jR;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = jM;');
+      // ningún cristal está a plomo: cada hoja refleja un trozo distinto de cielo
+      f = f.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + (viewMatrix * vec4((jh3 - 0.5) * 0.07, (jh2 - 0.5) * 0.09, (jh1 - 0.5) * 0.07, 0.0)).xyz * jvid);');
+      emissive += JANELA_LUZ;
+    }
+    if (kind === 'predio') f = f.replace('#include <map_fragment>', PREDIO);
     if (kind === 'shop') {
       emissive = emissive + '\ntotalEmissiveRadiance *= 1.0 - 0.85 * jamb;';
       f = f.replace('#include <map_fragment>', `${OPEN_NEAR}\nif (shown && texture2D(roughnessMap, vMapUv).r > 0.5) discard;\n#include <map_fragment>`);
       f = f.replace('#include <map_fragment>', RECESS('vec2(8.0, 4.75)', '5.0', '(1.0 - smoothstep(0.2, 0.32, (o).g))', '0.16')).replace('#include <roughnessmap_fragment>', JAMB_ROUGH).replace('#include <metalnessmap_fragment>', JAMB_METAL);
     }
     if (ground) {
-      f = f.replace('#include <map_fragment>', GROUND_SURFACE(kind === 'road'));
+      f = f.replace('#include <map_fragment>', GROUND_SURFACE(kind === 'road', kind === 'calcada' ? MOSAICO : undefined));
       f = f.replace('#include <roughnessmap_fragment>', (kind === 'road' ? 'float roughnessFactor = clamp(rOrm.g * (0.78 + 0.4 * rn2), 0.3, 1.0);' : '#include <roughnessmap_fragment>\nroughnessFactor *= mix(1.0, 0.86 + 0.22 * sh2, sFar);') + '\nroughnessFactor = mix(mix(roughnessFactor, mix(0.55, 0.24, uWet), dampK), 0.05 + 0.07 * rn3, puddle);');
       f = f.replace('#include <normal_fragment_maps>', /* glsl */ `${kind === 'road' ? /* glsl */ `
         { // la calzada mira hacia arriba: el relieve se monta directamente en ejes del mundo

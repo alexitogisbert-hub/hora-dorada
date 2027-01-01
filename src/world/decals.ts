@@ -156,7 +156,7 @@ export function placeDecals(p: CityPlan, B: Batcher) {
     for (const d of [-1, 1]) { for (let s = a + rng.range(0, 8); s < b; s += rng.range(24, 34)) put(D.Drain, d * (e.w / 2 - 0.33), s, 0.5, 0.62, Math.PI / 2); for (const s of [a - 2.5, b + 2.5]) if (rng.chance(0.55)) put(D.Oil, d * rng.range(1.4, 2.4), s, 1.7, 2.3, rng.range(0, 6)); }
     if (rng.chance(0.3)) put(D.Skid, lane(), rng.chance(0.5) ? a + 5 : b - 5, 2.3, 9);
   }
-  for (const c of p.parked) if (rng.chance(0.5)) floor(D.Oil, c.x + rng.range(-0.3, 0.3), c.z + rng.range(-0.8, 0.8), 1.3, 1.6, rng.range(0, 6), p.land.ground(c.x, c.z) + Y);
+  for (const c of p.rio.carros) if (rng.chance(0.5)) floor(D.Oil, c.x + rng.range(-0.3, 0.3), c.z + rng.range(-0.8, 0.8), 1.3, 1.6, rng.range(0, 6), p.land.ground(c.x, c.z) + Y);
   for (const z of p.driftZones) { B.frame = z.f; for (let k = 0; k < 26; k++) floor(rng.pick([D.Skid, D.Skid, D.Crack, D.Patch, D.Oil]), rng.range(z.x0 + 5, z.x1 - 5), rng.range(z.z0 + 5, z.z1 - 5), rng.range(2, 3), rng.range(3, 9), rng.range(0, 6), CURB + 0.016); }
   B.frame = null;
   // aceras: hojarasca bajo los árboles y suciedad

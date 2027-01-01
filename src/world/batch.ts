@@ -85,11 +85,16 @@ export const chunkKey = (x: number, z: number) => `${Math.floor(x / CHUNK)},${Ma
 
 export class Batcher {
   private map = new Map<string, Batch>();
+  /** `unico`: todo en una malla por material, sin trocear; para zonas pequeñas que se ven enteras. */
+  constructor(private unico = false) {}
   /** Sistema local de lo que se está montando ahora. */
   frame: Frame | null = null;
+  /** Zona rehecha aparte: lo que caiga en ella mientras esté puesta se descarta. */
+  mute: ((x: number, z: number) => boolean) | null = null;
   get(mat: string, x: number, z: number): Batch {
     const f = this.frame; if (f) [x, z] = [f.x + x * f.c + z * f.s, f.z - x * f.s + z * f.c];
-    const k = mat + '|' + chunkKey(x, z);
+    if (this.mute?.(x, z)) { const b = new Batch(); b.f = f; return b; }
+    const k = mat + '|' + (this.unico ? '' : chunkKey(x, z));
     let b = this.map.get(k);
     if (!b) this.map.set(k, (b = new Batch()));
     b.f = f; return b;

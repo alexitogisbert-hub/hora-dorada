@@ -72,7 +72,7 @@ export function normalFromHeight(h: Float32Array, size: number, strength: number
 }
 
 /** Oclusión de cavidades: compara cada punto con la media de su entorno (0 = hundido, 1 = despejado). */
-function cavity(h: Float32Array, size: number, radius: number, strength: number): Float32Array {
+export function cavity(h: Float32Array, size: number, radius: number, strength: number): Float32Array {
   const m = size - 1, tmp = new Float32Array(h.length), out = new Float32Array(h.length), n = radius * 2 + 1;
   for (let pass = 0; pass < 2; pass++) {
     const src = pass ? tmp : h, dst = pass ? out : tmp, at = pass ? (a: number, b: number) => a * size + b : (a: number, b: number) => b * size + a;
@@ -86,13 +86,13 @@ function cavity(h: Float32Array, size: number, radius: number, strength: number)
   return out;
 }
 /** Escribe la oclusión en el canal R del mapa ORM. */
-function bakeAO(ctx: Ctx, size: number, ao: Float32Array) {
+export function bakeAO(ctx: Ctx, size: number, ao: Float32Array) {
   const img = ctx.getImageData(0, 0, size, size);
   for (let i = 0; i < ao.length; i++) img.data[i * 4] = ao[i] * 255;
   ctx.putImageData(img, 0, 0);
 }
 
-const readHeight = (ctx: Ctx, size: number, rows = size) => {
+export const readHeight = (ctx: Ctx, size: number, rows = size) => {
   const d = ctx.getImageData(0, 0, size, rows).data;
   const h = new Float32Array(size * rows);
   for (let i = 0; i < h.length; i++) h[i] = d[i * 4] / 255;
@@ -102,7 +102,7 @@ const readHeight = (ctx: Ctx, size: number, rows = size) => {
 export const normalOf = (ctx: Ctx, size: number, strength: number, rows = size) => normalFromHeight(readHeight(ctx, size, rows), size, strength, rows);
 
 /** Multiplica el color de un canvas por un campo de ruido. */
-function modulate(ctx: Ctx, size: number, fields: [Float32Array, number][]) {
+export function modulate(ctx: Ctx, size: number, fields: [Float32Array, number][]) {
   const img = ctx.getImageData(0, 0, size, size);
   const d = img.data;
   for (let i = 0; i < size * size; i++) {
@@ -166,7 +166,7 @@ export function paving(): Pbr {
   return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, N, 2.2), false), orm: toTexture(co, false) };
 }
 
-function noisySurface(N: number, base: [number, number, number], seed: number, freq: number, amt: number, bump: number, rough: number, speck = 0, occ = 1.7): Pbr {
+export function noisySurface(N: number, base: [number, number, number], seed: number, freq: number, amt: number, bump: number, rough: number, speck = 0, occ = 1.7): Pbr {
   const rng = makeRng(seed);
   const a = tileNoise(N, freq, 5, seed), f = tileNoise(N, N / 4, 1, seed + 9);
   const [c, ctx] = canvas(N), [co, octx] = canvas(N);

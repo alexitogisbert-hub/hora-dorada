@@ -14,7 +14,8 @@ import { caravan, churches, container, dockCranes, greens, houses, launch, paras
 import * as Props from './props';
 import * as Flora from './flora';
 import { markings, roadMeshes, roadSurface, trafficSignals, type SignalFn } from './roads';
-import { homeFront, SHOP_N, shopDoorAt, shopfronts, shopInfo } from './shopfronts';
+import { copias, levantar, materiais } from './rio/montagem';
+import { homeFront, SHOP_BASE, SHOP_N, shopDoorAt, shopfronts, shopInfo } from './shopfronts';
 import { landMeshes, photo, seaMesh } from './terrain';
 import * as Tex from './textures';
 import { facadeRelief, type ShopAt } from './windows';
@@ -85,6 +86,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
     madera: patch(new THREE.MeshStandardMaterial({ map: earth.map, normalMap: earth.normalMap, roughness: 0.85, vertexColors: true })),
     piscina: patch(new THREE.MeshStandardMaterial({ color: 0x2f9fb4, roughness: 0.06, metalness: 0.1 })),
     warm: patch(new THREE.MeshStandardMaterial({ color: 0x20160c, emissive: 0xffc58a, emissiveIntensity: 1.5 }), 'night'),
+    ...materiais(),
   };
 
   const leafMat = patch(new THREE.MeshStandardMaterial({ map: Tex.leafAtlas(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.75, vertexColors: true }), 'foliage');
@@ -95,17 +97,23 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   landMeshes(plan.land, group, grassP, sandP, rockP, leavesP, (m) => details.push({ m, far: 1700, near: 0 }));
   markings(plan, B);
   chooseHome(plan);
+  // Copacabana se dibuja aparte: lo que el generador común ponía ahí se descarta, pero sigue tirando sus dados para que nada más cambie
+  const R = plan.rio, fora = (a: { x: number; z: number }) => !R.solar(a.x, a.z); B.mute = R.solar;
   const roofs: Roofs = { units: [], vents: [], ducts: [], dishes: [], solar: [] };
   for (const b of plan.buildings) { B.frame = b.f; building(plan, b, B, rng, roofs); }
   B.frame = null;
   garages(plan, B);
   greens(plan, B, group); sheds(plan, B); dockCranes(plan, B);
   const late: (() => void)[] = [], flow = wildMeshes(plan, B, (list, g, m, far, cast = false, tints) => late.push(() => scatter(group, list, g, m, cast, tints, far)), (m, far) => { m.geometry.computeBoundingSphere(); group.add(m); details.push({ m, far, near: 0 }); }, rockP, leafMat, sea, kit);
-  const FB = new Batcher(); houses(plan, B, FB); churches(plan, B);
+  const FB = new Batcher(); FB.mute = R.solar; houses(plan, B, FB); churches(plan, B);
   placeDecals(plan, B);
+  B.mute = null; const sobra = <T>(l: T[], ok: (a: T) => boolean) => { const q = l.filter(ok); l.length = 0; l.push(...q); };
+  for (const l of [shopAt, awnings, neon, roofs.units, roofs.vents, roofs.ducts, roofs.dishes, roofs.solar, plan.alley.doors] as { x: number; z: number }[][]) sobra(l, fora); sobra(plan.doors, (d) => !R.solar(d.x - d.nx * 0.75, d.z - d.nz * 0.75));
+  await tick('Levantando Copacabana');
   await tick('Fundiendo geometría');
-  B.build(mats, group, {
-    paint: { cast: false, order: 1 }, decal: { cast: false, order: 0.5, layer: 1 }, rodada: { cast: false, receive: false, order: 0.3, layer: 1 }, paving: { cast: false }, grass: { cast: false }, path: { cast: false }, lot: { cast: false }, piscina: { cast: false }, 'concrete+': { layer: 1 }, 'rail+': { layer: 1 }, 'metal+': { layer: 1 },
+  const COPA = new Batcher(true), solto = levantar(R, COPA); shopAt.push(...solto.lojas); plan.doors.push(...solto.portas);
+  for (const q of [B, COPA]) q.build(mats, group, {
+    paint: { cast: false, order: 1 }, decal: { cast: false, order: 0.5, layer: 1 }, rodada: { cast: false, receive: false, order: 0.3, layer: 1 }, paving: { cast: false }, grass: { cast: false }, path: { cast: false }, lot: { cast: false }, piscina: { cast: false }, ondas: { cast: false }, manchas: { cast: false }, guarda: { cast: false, order: 2 }, janela: { cast: false }, letra: { cast: false }, letraluz: { cast: false }, 'reboco+': { layer: 1 }, 'concrete+': { layer: 1 }, 'rail+': { layer: 1 }, 'metal+': { layer: 1 },
   }, (m, key) => details.push({ m, far: REACH[key] ?? 1300, near: 0 }));
   // las fachadas se guardan con nombre f0..f5
   await tick('Encendiendo farolas');
@@ -124,7 +132,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const K = (list: PropAt[], g: THREE.BufferGeometry, far: number, tints?: number[]) => scatter(group, list, g, kit, true, tints, far);
   K(roofs.units, Kit.rooftopUnit(), 150, [0xffffff, 0xe8e2d4, 0xc9d0d4]); K(roofs.vents, Kit.roofVent(), 150); K(roofs.ducts, Kit.duct(), 150); K(roofs.dishes, Kit.dish(), 150); K(roofs.solar, Kit.solar(), 150);
   const pane = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, metalness: 0.35 })), paneLit = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, metalness: 0.35, emissive: 0xffc58a, emissiveIntensity: 0.9 }), 'night');
-  facadeRelief(plan, shopAt, (b) => stoneOf(b).getHex(), withBalcony, (list, g, mat, far, cast, size) => scatter(group, list, g, mat === 'stone' ? mats.concrete : mat === 'vidrio' ? pane : mat === 'luz' ? paneLit : furniture, cast, undefined, far, size));
+  facadeRelief(plan, shopAt, (b) => stoneOf(b).getHex(), withBalcony, (list, g, mat, far, cast, size) => scatter(group, list.filter((a) => fora(a) || solto.lojas.some((l) => l.x === a.x && l.z === a.z)), g, mat === 'stone' ? mats.concrete : mat === 'vidrio' ? pane : mat === 'luz' ? paneLit : furniture, cast, undefined, far, size));
   {
     const canvas = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }));
     for (const striped of [true, false]) { const g = awning(striped), own = awnings.filter((a) => (hash(Math.round(a.x * 3), Math.round(a.z * 3)) < 0.5) === striped); scatter(group, own, g.cloth, canvas, true, undefined, 250, 96); scatter(group, own.map((a) => ({ ...a, c: undefined })), g.rest, canvas, true, undefined, 250, 96); }
@@ -135,6 +143,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
     for (let k = 0; k < SHOP_N * SHOP_N; k++) { const own = at((a) => a.k === k); if (own.length && hasShowcase(k)) scatter(group, own, showcase(k), inside, false, undefined, 46); }
     for (const d of [0, 1, 2] as const) scatter(group, at((a) => shopInfo(a.k).door === d && hasShowcase(a.k)), panes(d), glass, false, undefined, 46);
   }
+  sobra(plan.alley.acs, fora);
   const { alley, street } = plan, lamp = Kit.wallLamp(), stop = Kit.busShelter();
   K(alley.doors, Kit.serviceDoor(), 75, [0x3d5a52, 0x6e2b24, 0x47525c, 0x7a6a45]); K(alley.shutters, Kit.shutter(), 75, [0x9aa1a5, 0x5b7280, 0x8a4a35, 0x586b4c]); K(alley.acs, Kit.wallAC(), 75, [0xffffff, 0xe6decb]);
   K(alley.dumpsters, Kit.dumpster(), 90, [0x2f6b46, 0x2c4f7c, 0x8a5a24, 0x4b5054]); K(alley.lamps, lamp.body, 75);
@@ -152,13 +161,15 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   // cada barrio tiene su especie, como en una ciudad de verdad; dentro, dos portes distintos
   // en la selva y la mata atlántica manda el verde oscuro; en el cerrado, flores de vez en cuando
   const wildKind = (a: PropAt) => { const b = biome(a.x, a.z), h = hash(Math.floor(a.x / 9) + 3, Math.floor(a.z / 9) - 5); return Math.max(b.rain, b.coast) > 0.4 ? (h < 0.34 ? 0 : 1) : h < 0.55 ? 0 : h < 0.86 ? 1 : 2; };
-  const streets = plan.trees.filter((a) => plan.land.inTown(a.x, a.z)), wild = plan.trees.filter((a) => !plan.land.inTown(a.x, a.z)), species = (['platano', 'laurel', 'jacaranda'] as const).map((k, i) => [0, 1].map((v) => form(Flora.tree(k, 300 + i * 10 + v), leafMat)));
+  const streets = plan.trees.filter((a) => plan.land.inTown(a.x, a.z) && !R.quadra(a.x, a.z)), wild = plan.trees.filter((a) => !plan.land.inTown(a.x, a.z)), species = (['platano', 'laurel', 'jacaranda'] as const).map((k, i) => [0, 1].map((v) => form(Flora.tree(k, 300 + i * 10 + v), leafMat)));
   lod(group, streets, species, leafMat); lod(group, wild, species, leafMat, wildKind);
   const pineMat = patch(new THREE.MeshStandardMaterial({ map: Tex.pineBranch(), alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.8, vertexColors: true }), 'foliage');
   lod(group, plan.wild.pines, [[0, 1, 2].map((v) => { const t = pine(400 + v); return { mid: [[t.wood, woodMat], [t.leaves, pineMat]], far: pineFar() } as Shape; })], pineMat);
   lod(group, plan.wild.mangroves, [[0, 1].map((v) => form(Flora.tree('mangle', 340 + v), leafMat))], leafMat);
   lod(group, plan.palms, (['datilera', 'washingtonia'] as const).map((k, i) => [0, 1].map((v) => form(Flora.palm(k, 500 + i * 10 + v), palmMat))), palmMat);
   greenery(plan, group, leafMat, earth, mats.concrete);
+  lod(group, R.arvores, [[0, 1].map((v) => form(Flora.tree('amendoeira', 360 + v), leafMat))], leafMat, () => 0, 200); lod(group, R.coqueiros, [[0, 1, 2].map((v) => form(Flora.coqueiro(540 + v), palmMat))], palmMat, () => 0, 200);
+  copias(R, solto, (l, g, m, far, cast = true, tints, size) => scatter(group, l, g, m === 'liso' ? furniture : m === 'kit' ? kit : m === 'folha' ? leafMat : mats.lona, cast, tints, far, size), { dish: Kit.dish(), solar: Kit.solar(), banco: Props.bench() });
   scatter(group, plan.containers, container(), kit, true, [0xa8432e, 0x2f5f8a, 0x3e6b4a, 0xc2a13c, 0x8a8f94, 0x7a3550], 520);
   scatter(group, plan.parasols, parasol(), kit, true, [0xf4f0e6, 0xd8563c, 0x3f83a8, 0xe8b84a], 260);
   scatter(group, plan.caravans, caravan(), furniture, true, [0xe9ddc4, 0xa9cbc6, 0xe7b8a6, 0xc9d3b0, 0xd9d9d4], 420);
@@ -171,9 +182,9 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
 
   const signals = trafficSignals(plan, group, metalMat, (l, g, m) => scatter(group, l, g, m, true));
   // una textura de luz por comarca; se sube a la tarjeta la primera vez que se pisa
-  const night = plan.lit.map((r, i) => lightMap(plan, r, Math.min(2560, Math.round(Math.max(r.x1 - r.x0, r.z1 - r.z0) * (i < 9 ? 2.5 : 1.8))))), light = (x: number, z: number) => { const n = night[regionOf(x, z)]; if (U.uLightMap.value !== n.t) { U.uLightMap.value = n.t; U.uLmRect.value.copy(n.rect); } }; light(...HOME);
+  const night = plan.lit.map((r, i) => lightMap(plan, solto.luz, r, Math.min(2560, Math.round(Math.max(r.x1 - r.x0, r.z1 - r.z0) * (i < 9 ? 2.5 : 1.8))))), light = (x: number, z: number) => { const n = night[regionOf(x, z)]; if (U.uLightMap.value !== n.t) { U.uLightMap.value = n.t; U.uLmRect.value.copy(n.rect); } }; light(...HOME);
   // las superficies que usan el reflejo no pueden dibujarse dentro de él
-  for (const o of group.children) if (o.name === 'paving' || o.name === 'lot') roadMeshes.push(o as THREE.Mesh);
+  for (const o of group.children) if (['paving', 'lot', 'ondas', 'manchas'].includes(o.name)) roadMeshes.push(o as THREE.Mesh);
 
   // La ciudad no se mueve: sin esto, three repasa las matrices de decenas de miles de mallas en cada fotograma.
   group.updateMatrixWorld(true); const fixed = new Set(group.children.filter((o) => (o as THREE.InstancedMesh).isInstancedMesh || !o.matrixAutoUpdate)), count = group.children.length, alive = group.children.filter((o) => !fixed.has(o));
@@ -240,7 +251,7 @@ function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeo
   const con = B.get('concrete', cx, cz), shop = B.get('shop', cx, cz), roof = B.get('gravel', cx, cz), metal = B.get('metal', cx, cz);
   const tint = tintOf(b), stone = stoneOf(b);
   // planta baja: se reparten los locales sin repetir hasta agotar la baraja
-  const deal = () => { if (!deck.length) { for (let i = 0; i < SHOP_N * SHOP_N; i++) deck.push(i); for (let i = deck.length - 1; i > 0; i--) { const j = rng.int(0, i); [deck[i], deck[j]] = [deck[j], deck[i]]; } } return deck.pop()!; };
+  const deal = () => { if (!deck.length) { for (let i = 0; i < SHOP_BASE; i++) deck.push(i); for (let i = deck.length - 1; i > 0; i--) { const j = rng.int(0, i); [deck[i], deck[j]] = [deck[j], deck[i]]; } } return deck.pop()!; };
   const F = b.f, out = (x: number, z: number): [number, number] => toWorld(F, x, z);
   facesOf(b).forEach(([ax, az, bx, bz], fi) => {
     const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 8));
@@ -502,7 +513,7 @@ function instances(list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material,
 interface Detail { m: THREE.Mesh; far: number; near: number; /** Lote grande que la sustituye de lejos. */ up?: THREE.Mesh }
 const details: Detail[] = [];
 /** Metros a los que deja de dibujarse cada material: lo que ya no se distingue o se come la bruma. */
-const REACH: Record<string, number> = { 'concrete+': 210, 'rail+': 210, 'metal+': 210, rodada: 130, decal: 240, rail: 380, paint: 430, piscina: 480, path: 480, hedge: 520, warm: 600, metal: 650, grass: 750, sign: 800, lot: 800, paving: 900, gravel: 900 };
+const REACH: Record<string, number> = { 'concrete+': 210, 'rail+': 210, 'metal+': 210, rodada: 130, decal: 240, rail: 380, paint: 430, piscina: 480, path: 480, hedge: 520, warm: 600, metal: 650, 'reboco+': 230, guarda: 420, letra: 260, rede: 160, cobogo: 700, lona: 260, grass: 750, sign: 800, lot: 800, paving: 900, ondas: 900, manchas: 900, gravel: 900 };
 export function cullDetails(cam: THREE.Vector3, k: number) {
   for (const { m, far, near, up } of details) { if (up?.visible) { m.visible = false; continue; } const s = m instanceof THREE.InstancedMesh ? m.boundingSphere! : m.geometry.boundingSphere!, d = s.center.distanceTo(cam) - s.radius; m.visible = d < far * k && (!near || d >= near * k); }
 }
@@ -516,14 +527,14 @@ interface Shape { near?: [THREE.BufferGeometry, THREE.Material][]; mid: [THREE.B
 /** Metros desde el borde del sector: detalle entero, malla media y, más allá, pocas tarjetas. */
 const LOD_NEAR = 4, LOD_TREE = 105;
 /** `kinds[especie][porte]`: la especie va por barrios de 160 m y el porte, por ejemplar. */
-function lod(group: THREE.Group, list: PropAt[], kinds: Shape[][], lowMat: THREE.Material, kindAt = (a: PropAt) => { const h = hash(Math.floor(a.x / 160) + 3, Math.floor(a.z / 160) - 5); return kinds.length === 3 ? (h < 0.42 ? 0 : h < 0.8 ? 1 : 2) : Math.min(kinds.length - 1, Math.floor(h * kinds.length)); }) {
+function lod(group: THREE.Group, list: PropAt[], kinds: Shape[][], lowMat: THREE.Material, kindAt = (a: PropAt) => { const h = hash(Math.floor(a.x / 160) + 3, Math.floor(a.z / 160) - 5); return kinds.length === 3 ? (h < 0.42 ? 0 : h < 0.8 ? 1 : 2) : Math.min(kinds.length - 1, Math.floor(h * kinds.length)); }, trozo = 80) {
   const seedAt = (a: PropAt, n: number) => Math.floor(hash(a.z * 1.7, a.x + 11) * n) % n;
   const put = (own: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, near: number, far: number, cast: boolean, up?: THREE.Mesh) => { const m = instances(own, g, mat, undefined, true); m.castShadow = cast; m.receiveShadow = true; group.add(m); details.push({ m, far, near, up }); return m; };
   kinds.forEach((seeds, k) => {
     const low = seeds[0].far;
     for (const all of sectors(list.filter((a) => kindAt(a) === k), 320)) {
       const up = low ? put(all, low, lowMat, 330, 1400, false) : undefined; if (up) up.receiveShadow = false;
-      for (const l of sectors(all, 80)) {
+      for (const l of sectors(all, trozo)) {
         seeds.forEach((s, v) => { const own = l.filter((a) => seedAt(a, seeds.length) === v); if (!own.length) return; for (const [g, mat] of s.near ?? []) put(own, g, mat, 0, LOD_NEAR, true, up); for (const [g, mat] of s.mid) put(own, g, mat, s.near ? LOD_NEAR : 0, low ? LOD_TREE : 420, true, up); });
         if (low) put(l, low, lowMat, LOD_TREE, 1400, false, up);
       }
@@ -549,7 +560,7 @@ const pbrSoil = (t: Tex.Pbr) => new THREE.MeshStandardMaterial({ map: t.map, nor
 
 // ---------------------------------------------------------------- luz nocturna de cada ciudad en una textura
 
-function lightMap(p: CityPlan, L: Rect, N: number): { t: THREE.Texture; rect: THREE.Vector4 } {
+function lightMap(p: CityPlan, extra: { x: number; z: number; r: number; c: RGB; k: number }[], L: Rect, N: number): { t: THREE.Texture; rect: THREE.Vector4 } {
   const m = 34;
   const x0 = L.x0 - m, z0 = L.z0 - m, W = L.x1 - L.x0 + 2 * m, D = L.z1 - L.z0 + 2 * m;
   const [c, x] = Tex.canvas(N);
@@ -568,10 +579,11 @@ function lightMap(p: CityPlan, L: Rect, N: number): { t: THREE.Texture; rect: TH
   for (const { ax, az, bx, bz, b } of walls(p, 'calle')) {
     if (!b.shop) continue;
     const len = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / len, nz = (bx - ax) / len;
-    for (let t = 4; t < len; t += 8) blob(ax + ((bx - ax) * t) / len + nx * 1.2, az + ((bz - az) * t) / len + nz * 1.2, 6, rng.chance(0.3) ? [190, 220, 255] : [255, 196, 130], 0.24);
+    const velho = p.rio.solar(ax - nx, az - nz) && p.rio.solar(bx - nx, bz - nz); for (let t = 4; t < len; t += 8) { const c: RGB = rng.chance(0.3) ? [190, 220, 255] : [255, 196, 130]; if (!velho) blob(ax + ((bx - ax) * t) / len + nx * 1.2, az + ((bz - az) * t) / len + nz * 1.2, 6, c, 0.24); }
   }
   for (const n of neon) { const q = new THREE.Color(Tex.SIGNS[n.k][1]); blob(n.x, n.z, 11, [q.r * 255, q.g * 255, q.b * 255], 0.55); }
   for (const h of p.houses) { const [wx, wz] = toWorld(h.f, (h.path.x0 + h.path.x1) / 2, h.body.z1 + 1.6); blob(wx, wz, 7, [255, 190, 120], 0.34); }
+  for (const l of extra) blob(l.x, l.z, l.r, l.c, l.k);
   for (const g of p.garages) for (const d of [-18, 0, 18]) blob(...toWorld(g.f, d, g.building.z1 + 4), 15, [70, 190, 255], 0.5);
   x.globalCompositeOperation = 'source-over';
   const t = Tex.toTexture(c, false, false);

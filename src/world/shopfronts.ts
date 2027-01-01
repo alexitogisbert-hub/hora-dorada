@@ -1,10 +1,12 @@
-/** Locales de planta baja: 25 negocios de barrio con su rótulo, su escaparate y su interior. Medidas en centímetros. */
+/** Locales de planta baja: negocios de barrio con su rótulo, su escaparate y su interior. Medidas en centímetros. */
 import * as THREE from 'three';
 import { makeRng } from '../core/util';
 import { canvas, toTexture } from './textures';
 
 /** Celdas por lado del atlas; cada una es un local de 8 × 4,75 m. */
-export const SHOP_N = 5;
+export const SHOP_N = 6;
+/** Locales de la primera entrega; los de Río van detrás y solo salen en Río. */
+export const SHOP_BASE = 25;
 type X = CanvasRenderingContext2D;
 type Goods = 'cafe' | 'bar' | 'libros' | 'farmacia' | 'fruta' | 'pan' | 'gafas' | 'herramientas' | 'ropa' | 'pelo' | 'flores' | 'bicis' | 'pisos' | 'aparatos' | 'comedor' | 'vino' | 'lavadoras' | 'zapatos' | 'moviles' | 'cerrado' | 'tapado';
 /** Rótulo pintado, cajón de luz o letras sueltas iluminadas. */
@@ -40,6 +42,18 @@ const SHOPS: Shop[] = [
   { name: 'Móviles Kiko', sub: 'reparación · fundas', font: F.recta, size: 46, sign: 'cajon', bg: '#1b1d22', ink: '#8fd3ea', frame: '#d1d4d7', goods: 'moviles', wall: '#dfe4ea', door: 2 },
   { name: 'Mercería Loli', font: F.brocha, size: 52, sign: 'pintado', bg: '#c9b7a0', ink: '#6b2438', frame: '#8a6f55', goods: 'libros', wall: '#d3c1a6', door: 0 },
   { name: 'El Rincón de Pepe', sub: 'cocina casera', font: F.brocha, size: 50, sign: 'pintado', bg: '#1d3b57', ink: '#f2e9d5', frame: '#1d3b57', goods: 'comedor', wall: '#c8a878', door: 2 },
+  // Río
+  { name: 'Boteco da Onda', sub: 'chope · petiscos', font: F.brocha, size: 52, sign: 'pintado', bg: '#f0c52c', ink: '#8c1c17', frame: '#6b1a16', goods: 'bar', wall: '#d9b67e', door: 1 },
+  { name: 'Drogaria Maresol', sub: 'aberta 24 horas', font: F.via, size: 42, sign: 'cajon', bg: '#c4202b', ink: '#ffffff', frame: '#e4e6e6', goods: 'farmacia', wall: '#e6ecea', door: 2 },
+  { name: 'Padaria Estrela do Mar', sub: 'pães · café · sucos', font: F.seria, size: 42, sign: 'letras', bg: '#274a3c', ink: '#f3dfae', frame: '#274a3c', goods: 'pan', wall: '#dcc08c', door: 0 },
+  { name: 'SUCOS IPÊ', sub: 'açaí · vitaminas', font: F.alta, size: 58, sign: 'cajon', bg: '#2f8f3f', ink: '#fff2b0', frame: '#f1f1ec', goods: 'fruta', wall: '#e5e7c8', door: 1 },
+  { name: 'maré alta', sub: 'moda praia', font: F.fina, size: 52, sign: 'letras', bg: '#e9dcc6', ink: '#0e6f78', frame: '#cdbb9c', goods: 'ropa', wall: '#f3ead9', door: 2 },
+  { name: 'Hortifruti Jurema', font: F.via, size: 42, sign: 'pintado', bg: '#f4efdf', ink: '#2c7a35', frame: '#4f7a36', goods: 'fruta', wall: '#d3d8b2', door: 0 },
+  { name: 'Churrascaria Querência', sub: 'rodízio', font: F.gorda, size: 38, sign: 'letras', bg: '#4a2a1a', ink: '#f2c56b', frame: '#33190f', goods: 'comedor', wall: '#b5855a', door: 1 },
+  { name: 'Livraria Ladeira', sub: 'livros · revistas', font: F.seria, size: 44, sign: 'pintado', bg: '#1e3f66', ink: '#f0e6cd', frame: '#1e3f66', goods: 'libros', wall: '#c2a67c', door: 0 },
+  { name: 'Sandálias Tucano', font: F.cinta, size: 56, sign: 'cajon', bg: '#f08a24', ink: '#ffffff', frame: '#e8e4da', goods: 'zapatos', wall: '#f0dfbd', door: 1 },
+  { name: 'Onda Certa', sub: 'bike · skate · surf', font: F.redonda, size: 42, sign: 'pintado', bg: '#0f6c86', ink: '#f6f1df', frame: '#123c49', goods: 'bicis', wall: '#c5d6d8', door: 0 },
+  { name: 'Ótica Boa Vista', font: F.fina, size: 48, sign: 'letras', bg: '#dfe5e6', ink: '#1d3a5f', frame: '#9aa2a6', goods: 'gafas', wall: '#edf0f0', door: 2 },
 ];
 const W = 800, H = 475, BAND = 92;
 
@@ -120,7 +134,7 @@ export function homeFront(): { map: THREE.Texture; emissiveMap: THREE.Texture; o
 }
 
 export function shopfronts(): { map: THREE.Texture; emissiveMap: THREE.Texture; orm: THREE.Texture } {
-  const cell = 640, S = cell * SHOP_N, OS = 2048, [c, x] = canvas(S), [ce, e] = canvas(S), [co, o] = canvas(OS), rng = makeRng(121);
+  const cell = 640, S = cell * SHOP_N, OS = 2460, [c, x] = canvas(S), [ce, e] = canvas(S), [co, o] = canvas(OS), rng = makeRng(121);
   e.fillStyle = '#000'; e.fillRect(0, 0, S, S); o.fillStyle = 'rgb(0,205,0)'; o.fillRect(0, 0, OS, OS);
   const at = (q: X, size: number, k: number) => { const u = size / SHOP_N; q.setTransform(u / W, 0, 0, u / H, (k % SHOP_N) * u, Math.floor(k / SHOP_N) * u); q.save(); q.beginPath(); q.rect(0, 0, W, H); q.clip(); };
   SHOPS.forEach((s, k) => {

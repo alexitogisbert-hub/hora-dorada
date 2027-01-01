@@ -1,0 +1,89 @@
+/** Materiales cariocas, dibujados por código: revoco claro, pastilha, piedra pulida, cobogó y las dos calçadas portuguesas. */
+import * as THREE from 'three';
+import { clamp, makeRng } from '../../core/util';
+import { bakeAO, canvas, cavity, noisySurface, normalFromHeight, tileNoise, toTexture, type Pbr } from '../textures';
+
+export const reboco = (): Pbr => noisySurface(512, [228, 226, 221], 611, 4, 0.05, 0.5, 205, 0.02, 0.3);
+
+/** Pastilha: teselas cerámicas de 5 cm, 16 × 16 por cara. Cada una con su tono y su brillo. */
+export function pastilha(): Pbr {
+  const N = 512, n = 16, s = N / n, rng = makeRng(612), [c, x] = canvas(N), [co, o] = canvas(N), h = new Float32Array(N * N).fill(0.35);
+  x.fillStyle = '#b9b5ab'; x.fillRect(0, 0, N, N); o.fillStyle = 'rgb(0,225,0)'; o.fillRect(0, 0, N, N);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const v = 226 + rng.range(-16, 14), w = rng.range(-3, 3), X = i * s + 1.6, Y = j * s + 1.6, a = s - 3.2, t = 0.72 + rng.range(-0.05, 0.05), kx = rng.range(-0.05, 0.05), ky = rng.range(-0.05, 0.05);
+    x.fillStyle = `rgb(${v + w},${v},${v - w})`; x.fillRect(X, Y, a, a); o.fillStyle = `rgb(0,${rng.range(70, 120) | 0},0)`; o.fillRect(X, Y, a, a);
+    for (let q = Math.ceil(Y); q < Y + a; q++) for (let p = Math.ceil(X); p < X + a; p++) { const e = Math.min(p - X, X + a - p, q - Y, Y + a - q); h[q * N + p] = t * clamp(0.7 + e * 0.12, 0, 1) + kx * (p - X) / a + ky * (q - Y) / a; }
+  }
+  bakeAO(o, N, cavity(h, N, 3, 1.2));
+  return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, N, 2), false), orm: toTexture(co, false) };
+}
+
+/** Granito pulido en placas de 1,2 × 0,6 m: grano fino, veta suave y junta hundida. */
+export function pedra(): Pbr {
+  const N = 1024, rng = makeRng(613), a = tileNoise(N, 6, 5, 613), f = tileNoise(N, 256, 1, 614), g = tileNoise(N, 128, 2, 615), [c, x] = canvas(N), [co, o] = canvas(N), im = x.createImageData(N, N), om = o.createImageData(N, N), h = new Float32Array(N * N);
+  const tom = Array.from({ length: 8 }, () => rng.range(0.86, 1.08));
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j * N + i, fila = Math.floor(j / 256), px = (i + (fila % 2) * 256) % N, placa = (fila * 2 + Math.floor(px / 512)) % 8, e = Math.min(px % 512, 512 - (px % 512), j % 256, 256 - (j % 256)), junta = e < 2.2;
+    const sp = f[k] > 0.72 ? 0.3 : f[k] < 0.27 ? -0.32 : 0, v = 205 * tom[placa] * (1 + sp + (g[k] - 0.5) * 0.35 + (a[k] - 0.5) * 0.3) * (junta ? 0.42 : 1);
+    im.data[k * 4] = v; im.data[k * 4 + 1] = v * 0.985; im.data[k * 4 + 2] = v * 0.97; im.data[k * 4 + 3] = 255;
+    h[k] = junta ? 0.2 : 0.6 + clamp(e / 8, 0, 1) * 0.05; om.data[k * 4] = junta ? 120 : 255; om.data[k * 4 + 1] = junta ? 220 : 52 + f[k] * 26 + a[k] * 24; om.data[k * 4 + 3] = 255;
+  }
+  x.putImageData(im, 0, 0); o.putImageData(om, 0, 0);
+  return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, N, 1.2), false), orm: toTexture(co, false) };
+}
+
+/** Cobogó: bloque calado de cemento, 4 × 4 piezas; los huecos se recortan. */
+export function cobogo(): { map: THREE.Texture; normalMap: THREE.Texture } {
+  const N = 512, s = N / 4, [c, x] = canvas(N), h = new Float32Array(N * N), im = x.createImageData(N, N), g = tileNoise(N, 64, 2, 616);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const u = ((i % s) / s - 0.5) * 2, v = ((j % s) / s - 0.5) * 2, r = Math.hypot(u, v), petala = Math.max(Math.hypot(Math.abs(u) - 0.5, v) - 0.34, 0) && Math.max(Math.hypot(u, Math.abs(v) - 0.5) - 0.34, 0), buraco = petala === 0 && Math.max(Math.abs(u), Math.abs(v)) < 0.88, k = j * N + i, t = 222 + (g[k] - 0.5) * 40 - (r > 1.1 ? 14 : 0);
+    im.data[k * 4] = t; im.data[k * 4 + 1] = t * 0.985; im.data[k * 4 + 2] = t * 0.955; im.data[k * 4 + 3] = buraco ? 0 : 255; h[k] = buraco ? 0 : 0.7;
+  }
+  x.putImageData(im, 0, 0); return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, N, 2), false) };
+}
+
+/**
+ * Calçada portuguesa: cubos de caliza y basalto de unos 6 cm, puestos a mano. `cor(u, v)` decide de qué piedra es cada uno
+ * según su centro (en metros), así que el dibujo tiene el borde dentado de las piedras y no el de un pincel.
+ */
+function calcada(w: number, l: number, W: number, H: number, seed: number, cor: (u: number, v: number) => [number, number, number]): Pbr {
+  const nx = Math.round(w / 0.062), ny = Math.round(l / 0.062), rng = makeRng(seed), N = nx * ny, cx = new Float32Array(N), cy = new Float32Array(N), pc: [number, number, number][] = [], ph = new Float32Array(N), pg = new Float32Array(N), [c, x] = canvas(W, H), [co, o] = canvas(W, H), im = x.createImageData(W, H), om = o.createImageData(W, H), h = new Float32Array(W * H);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const k = j * nx + i; cx[k] = i + 0.5 + (j % 2) * 0.28 + rng.range(-0.17, 0.17); cy[k] = j + 0.5 + rng.range(-0.15, 0.15);
+    const b = cor((cx[k] / nx) * w, (cy[k] / ny) * l), t = rng.range(0.84, 1.12), q = rng.range(-0.03, 0.03); pc.push([b[0] * t * (1 + q), b[1] * t, b[2] * t * (1 - q)]); ph[k] = rng.range(0.55, 0.8); pg[k] = rng.range(105, 175);
+  }
+  for (let y = 0; y < H; y++) for (let X = 0; X < W; X++) {
+    const u = ((X + 0.5) / W) * nx, v = ((y + 0.5) / H) * ny, iu = Math.floor(u), iv = Math.floor(v); let d0 = 9, d1 = 9, k0 = 0;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const jj = (iv + b + ny) % ny, ii = (iu + a + nx) % nx, k = jj * nx + ii, dx = Math.abs(cx[k] - ii + iu + a - u), dy = Math.abs(cy[k] - jj + iv + b - v), d = Math.max(dx, dy) * 0.72 + (dx + dy) * 0.28; if (d < d0) { d1 = d0; d0 = d; k0 = k; } else if (d < d1) d1 = d; }
+    const e = clamp((d1 - d0 - 0.03) / 0.13, 0, 1), p = pc[k0], i = (y * W + X) * 4, g = 0.34 + 0.66 * e;
+    im.data[i] = p[0] * g + 46 * (1 - e) * 0.5; im.data[i + 1] = p[1] * g + 42 * (1 - e) * 0.5; im.data[i + 2] = p[2] * g + 36 * (1 - e) * 0.5; im.data[i + 3] = 255;
+    h[y * W + X] = ph[k0] * (0.25 + 0.75 * Math.sqrt(e)); om.data[i] = 130 + 125 * e; om.data[i + 1] = e > 0.5 ? pg[k0] : 220; om.data[i + 3] = 255;
+  }
+  x.putImageData(im, 0, 0); o.putImageData(om, 0, 0);
+  return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, W, 2.4, H), false), orm: toTexture(co, false) };
+}
+const BRANCA: [number, number, number] = [214, 207, 192], PRETA: [number, number, number] = [44, 43, 46], VERMELHA: [number, number, number] = [132, 62, 48];
+
+/** Metros que ocupa la textura del paseo: a lo largo (una onda) y a lo ancho (un par de bandas). */
+export const ONDA = [5.6, 2.2] as const;
+/** «Mar largo»: bandas paralelas a la orilla que suben y bajan; gruesas en la cresta y finas en la ladera. */
+export const ondas = () => calcada(ONDA[0], ONDA[1], 2048, 1024, 617, (u, v) => { const y = v / ONDA[1] - 0.36 * Math.sin((u / ONDA[0]) * Math.PI * 2), f = y - Math.floor(y); return f < 0.49 ? PRETA : BRANCA; });
+
+/** Aceras de los edificios: manchas curvas negras y rojas sobre blanco, a la manera moderna de los sesenta. */
+export function manchas(): Pbr {
+  const T = Math.PI * 2, M = 9;
+  return calcada(M, M, 1024, 1024, 618, (u, v) => {
+    const a = (u / M) * T, b = (v / M) * T, f = Math.sin(a + 0.9 * Math.sin(b + 0.6)) + 0.85 * Math.sin(2 * b + 1.1 * Math.sin(a + 2)) + 0.5 * Math.sin(a - b + 1.3), g = Math.sin(a * 2 + 1.2 * Math.sin(b * 1 + 2.4)) + Math.sin(b + 1.1 * Math.sin(a * 1 + 4));
+    return f > 0.92 ? PRETA : g > 1.28 && f < 0.5 ? VERMELHA : BRANCA;
+  });
+}
+
+/** Rótulos: nombres de edificio, hotel, garaje, puesto de salvamento y quioscos. Una fila por texto. */
+export const NOMES = ['EDIFÍCIO MARAMBAIA', 'EDIFÍCIO YARA', 'EDIFÍCIO COSTA AZUL', 'EDIFÍCIO ITAÓCA', 'ED. PRAIA GRANDE', 'EDIFÍCIO GUARACI', 'ED. SANTA ROSA', 'VILA JUREMA', 'EDIFÍCIO PIRATINI', 'ED. BRISA MAR', 'EDIFÍCIO JANDAIA', 'EDIFÍCIO AURORA', 'HOTEL MARESIA', 'ED. ATALAIA', 'ED. ALVORADA', 'GARAGEM', 'POSTO 5', 'QUIOSQUE DA ONDA', 'ÁGUA DE COCO', 'GUARDA-VIDAS'];
+export function letreiros(): THREE.Texture {
+  const W = 1024, r = 64, H = r * NOMES.length, [c, x] = canvas(W, H); x.textBaseline = 'middle'; x.textAlign = 'center';
+  NOMES.forEach((t, i) => { const forte = i === 12 || i > 15, e = i === 16 ? 2.6 : i === 12 ? 1.9 : 1.15; x.font = forte ? '700 52px Oswald' : '600 42px "Josefin Sans"'; x.save(); x.translate(W / 2, (i + 0.5) * r + 3); x.scale(e, 1); x.fillStyle = '#fff'; x.fillText(t, 0, 0, (W * 0.95) / e); x.restore(); });
+  return toTexture(c, true, false);
+}
+/** Red de vóley. */
+export function rede(): THREE.Texture { const [c, x] = canvas(64); x.fillStyle = '#fff'; for (let i = 0; i < 64; i += 16) { x.fillRect(i, 0, 3, 64); x.fillRect(0, i, 64, 3); } return toTexture(c, true); }

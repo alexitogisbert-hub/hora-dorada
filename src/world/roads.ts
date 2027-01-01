@@ -52,7 +52,7 @@ export function roadSurface(p: CityPlan, B: Batcher, group: THREE.Group, asphalt
   for (const b of p.blocks) {
     const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, n = b.kerb.length, cb = B.get('concrete', cx, cz); if (b.type === 'D') { B.get('lot', cx, cz).poly(b.kerb, CURB, 1 / 9, C(0xe9e4da)); b.kerb.forEach((a, i) => { const q = b.kerb[(i + 1) % n]; cb.wall(a[0], a[1], q[0], q[1], -4, CURB, 0, 0, dist(a, q) / 3, 1.4, C(0x8f8b82)); }); continue; }
     const inner = b.kerb.map((v, i): P => { const a = b.kerb[(i + n - 1) % n], q = b.kerb[(i + 1) % n], l = dist(a, q) || 1; return [v[0] + ((q[1] - a[1]) / l) * 0.28, v[1] - ((q[0] - a[0]) / l) * 0.28]; });
-    B.get('paving', cx, cz).poly(inner, CURB, 1 / 5, WHITE); if (b.type === 'I') B.get('lot', cx, cz).poly(b.lot, CURB + 0.012, 1 / 9, C(0xd9d4ca));
+    const mosaico = p.rio.quadras.includes(b) || b === p.rio.ilha; B.get(mosaico ? 'manchas' : 'paving', cx, cz).poly(inner, CURB, mosaico ? 1 / 9 : 1 / 5, WHITE); if (b.type === 'I') B.get('lot', cx, cz).poly(b.lot, CURB + 0.012, 1 / 9, C(0xd9d4ca));
     b.kerb.forEach((a, i) => {
       const k = (i + 1) % n, q = b.kerb[k], ia = inner[i], iq = inner[k];
       cb.wall(a[0], a[1], q[0], q[1], -0.02, CURB, 0, 0, dist(a, q) / 2, 0.08, kerb);
@@ -62,7 +62,7 @@ export function roadSurface(p: CityPlan, B: Batcher, group: THREE.Group, asphalt
   // aceras del borde: a→b es el bordillo y d→c el lado de fuera
   for (const w of p.walks) {
     const { a, b, c, d } = w, mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2, k = B.get('concrete', mx, mz);
-    B.get('paving', mx, mz).poly([a, b, c, d], CURB, 1 / 5, WHITE); k.wall(b[0], b[1], a[0], a[1], -0.02, CURB, 0, 0, 2.5, 0.08, kerb);
+    if (!p.rio.orla.some((o) => o.w === w)) B.get('paving', mx, mz).poly([a, b, c, d], CURB, 1 / 5, WHITE); k.wall(b[0], b[1], a[0], a[1], -0.02, CURB, 0, 0, 2.5, 0.08, kerb);
     if (w.end0) k.wall(a[0], a[1], d[0], d[1], w.sea ? -4 : -0.4, CURB, 0, 0, 2, 0.2, kerb); if (w.end1) k.wall(c[0], c[1], b[0], b[1], w.sea ? -4 : -0.4, CURB, 0, 0, 2, 0.2, kerb);
     k.wall(d[0], d[1], c[0], c[1], w.sea ? -4 : -0.4, CURB, 0, 0, w.sea ? 1.7 : 2.5, w.sea ? 1.4 : 0.25, w.sea ? C(0x8f8b82) : kerb);
     if (w.sea) { // muro del malecón y barandilla
