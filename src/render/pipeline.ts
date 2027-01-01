@@ -266,7 +266,7 @@ export class Pipeline {
   apply() {
     const L = LEVELS[this.level], w = window.innerWidth, h = window.innerHeight, dpr = window.devicePixelRatio || 1;
     const px = L.px < 1 ? L.px : Math.min(dpr, L.px);
-    this.renderer.setPixelRatio(px);
+    this.renderer.setPixelRatio(px); U.uFine.value = this.level < 3 ? 1 : 0;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

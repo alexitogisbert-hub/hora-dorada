@@ -55,7 +55,7 @@ function shopFrame(door: 0 | 1 | 2): G {
 }
 
 export interface ShopAt { x: number; z: number; r: number; k: number; w: number }
-type Put = (list: PropAt[], g: G, mat: 'stone' | 'liso', far: number) => void;
+type Put = (list: PropAt[], g: G, mat: 'stone' | 'liso', far: number, cast: boolean) => void;
 /** Reparte las piezas por las fachadas que dan a la calle. `tint` es el color de la piedra de cada edificio. */
 export function facadeRelief(plan: CityPlan, shops: ShopAt[], tint: (b: Building) => number, put: Put) {
   const faces = (r: Rect): [number, number, number, number][] => [[r.x0, r.z1, r.x1, r.z1], [r.x1, r.z0, r.x0, r.z0], [r.x1, r.z1, r.x1, r.z0], [r.x0, r.z0, r.x0, r.z1]], CLOTH = [0x9c2b25, 0x23513f, 0xb9812d, 0xe2d9c6, 0x2a4a72], BLIND = [0xece7da, 0xdcd6c8, 0xa9a69b, 0x77877a, 0x93745a];
@@ -78,8 +78,8 @@ export function facadeRelief(plan: CityPlan, shops: ShopAt[], tint: (b: Building
         }
       });
     }
-    if (K.stone) put(base, K.stone, 'stone', 75); if (K.metal) put(base.map((a) => ({ ...a, c: undefined })), K.metal, 'liso', 60);
-    if (K.leaf) put(leaves, K.leaf, 'liso', 65); K.blinds.forEach((g, i) => put(blinds[i], g, 'liso', 60)); if (K.awning) put(cloth, K.awning, 'liso', 90);
+    if (K.stone) put(base, K.stone, 'stone', 75, true); if (K.metal) put(base.map((a) => ({ ...a, c: undefined })), K.metal, 'liso', 60, false);
+    if (K.leaf) put(leaves, K.leaf, 'liso', 65, true); K.blinds.forEach((g, i) => put(blinds[i], g, 'liso', 60, false)); if (K.awning) put(cloth, K.awning, 'liso', 90, true);
   }
-  for (const d of [0, 1, 2] as const) put(shops.filter((q) => shopInfo(q.k).door === d).map((q) => ({ x: q.x, z: q.z, y: 0, r: q.r, s: 1, w: q.w, c: new THREE.Color(shopInfo(q.k).frame).getHex() })), shopFrame(d), 'liso', 85);
+  for (const d of [0, 1, 2] as const) put(shops.filter((q) => shopInfo(q.k).door === d).map((q) => ({ x: q.x, z: q.z, y: 0, r: q.r, s: 1, w: q.w, c: new THREE.Color(shopInfo(q.k).frame).getHex() })), shopFrame(d), 'liso', 85, true);
 }

@@ -26,6 +26,8 @@ export const U = {
   uReflOn: { value: 0 },
   /** Altura del plano del espejo. */
   uReflY: { value: 0 },
+  /** Detalle fino de cerca: 0 en los dos niveles más bajos. */
+  uFine: { value: 1 },
   /** Suelo mojado y lluvia cayendo, 0..1. */
   uWet: { value: 0 },
   uRain: { value: 0 },
@@ -72,7 +74,7 @@ export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'groun
 
 const PARS = /* glsl */ `
 uniform sampler2D uLightMap; uniform vec4 uLmRect; uniform float uNight; uniform float uLit; uniform float uTime;
-uniform sampler2D uNoise; uniform float uWet; uniform float uRain;
+uniform sampler2D uNoise; uniform float uWet; uniform float uRain; uniform float uFine;
 float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 `;
 
@@ -146,7 +148,7 @@ const INTERIOR = /* glsl */ `
  */
 const RECESS = (size: string, cells: string, glass: string, depth: string) => /* glsl */ `
 #include <map_fragment>
-float jamb = 0.0, fNear = 1.0 - smoothstep(20.0, 45.0, vFogDepth);
+float jamb = 0.0, fNear = uFine * (1.0 - smoothstep(20.0, 45.0, vFogDepth));
 if (fNear > 0.0) {
   vec3 fN = inverseTransformDirection(normalize(vNormal), viewMatrix), fT = normalize(vec3(fN.z, 0.0, -fN.x)), fV = normalize(vFogRay);
   vec2 into = vec2(dot(fV, fT), fV.y) / max(0.16, -dot(fV, fN)) * ${depth} / (${size}) / ${cells};
@@ -164,9 +166,9 @@ const JAMB_METAL = '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - j
 /** Asfalto: dos copias de la textura giradas y mezcladas a manchas para que no se vea la cuadrícula, y el árido más fino solo de cerca. */
 const ASPHALT = /* glsl */ `
 vec2 rwp = vFogRay.xz + cameraPosition.xz, rA = vec2(rwp.x, -rwp.y) / 2.7, rB = mat2(0.788, 0.616, -0.616, 0.788) * vec2(rwp.x, -rwp.y) / 3.7 + 0.37;
-float rMix = smoothstep(0.42, 0.58, texture2D(uNoise, rwp * 0.031).b), rNear = 1.0 - smoothstep(2.5, 11.0, vFogDepth);
+float rMix = smoothstep(0.42, 0.58, texture2D(uNoise, rwp * 0.031).b), rNear = uFine * (1.0 - smoothstep(2.5, 11.0, vFogDepth));
 vec3 alb = mix(texture2D(map, rA).rgb, texture2D(map, rB).rgb, rMix), rOrm = mix(texture2D(roughnessMap, rA).rgb, texture2D(roughnessMap, rB).rgb, rMix);
-alb *= mix(1.0, clamp(texture2D(map, rA * 3.7 + 0.13).g / 0.06, 0.5, 1.7), 0.4 * rNear) * (0.55 + 0.45 * rOrm.r);
+alb *= 0.55 + 0.45 * rOrm.r; if (rNear > 0.0) alb *= mix(1.0, clamp(texture2D(map, rA * 3.7 + 0.13).g / 0.06, 0.5, 1.7), 0.4 * rNear);
 // edad del firme: zonas más lavadas y más cerradas, a escala de decenas de metros
 float age = texture2D(uNoise, rwp * 0.0043 + 0.21).g; alb *= mix(vec3(0.86, 0.87, 0.9), vec3(1.16, 1.13, 1.07), smoothstep(0.3, 0.7, age));
 diffuseColor.rgb *= alb;`;
@@ -287,8 +289,9 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
       f = f.replace('#include <roughnessmap_fragment>', (kind === 'road' ? 'float roughnessFactor = clamp(rOrm.g * (0.78 + 0.4 * rn2), 0.3, 1.0);' : '#include <roughnessmap_fragment>\nroughnessFactor *= mix(1.0, 0.86 + 0.22 * sh2, sFar);') + '\nroughnessFactor = mix(mix(roughnessFactor, mix(0.55, 0.24, uWet), dampK), 0.05 + 0.07 * rn3, puddle);');
       f = f.replace('#include <normal_fragment_maps>', /* glsl */ `${kind === 'road' ? /* glsl */ `
         { // la calzada mira hacia arriba: el relieve se monta directamente en ejes del mundo
-          vec2 nA = texture2D(normalMap, rA).xy * 2.0 - 1.0, nB = (texture2D(normalMap, rB).xy * 2.0 - 1.0) * mat2(0.788, 0.616, -0.616, 0.788), nC = texture2D(normalMap, rA * 3.7 + 0.13).xy * 2.0 - 1.0;
-          vec2 q = (mix(nA, nB, rMix) + nC * 0.55 * rNear) * normalScale;
+          vec2 nA = texture2D(normalMap, rA).xy * 2.0 - 1.0, nB = (texture2D(normalMap, rB).xy * 2.0 - 1.0) * mat2(0.788, 0.616, -0.616, 0.788), q = mix(nA, nB, rMix);
+          if (rNear > 0.0) q += (texture2D(normalMap, rA * 3.7 + 0.13).xy * 2.0 - 1.0) * 0.55 * rNear;
+          q *= normalScale;
           normal = normalize(normal + (viewMatrix * vec4(q.x, 0.0, -q.y, 0.0)).xyz);
         }` : '#include <normal_fragment_maps>'}
         normal = normalize(mix(normal, nonPerturbedNormal, max(puddle * 0.96, dampK * (0.35 + 0.3 * uWet))));
@@ -329,9 +332,10 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
         float bare = max(smoothstep(0.16, 0.42, vColor.g + mn * 0.9) * (0.85 - 0.6 * wL), smoothstep(0.14, 0.36, vColor.r + mn * 0.5) * 0.6) + 0.5 * smoothstep(0.66, 0.78, g2 * 0.55 + g3 * 0.45) * (1.0 - wL);
         vec3 so = mix(texture2D(uRock, rwp / 2.3).rgb, texture2D(uLeaves, rwp / 2.7).rgb, smoothstep(0.35, 0.65, g3)) * mix(vec3(0.86, 0.72, 0.55), vec3(1.08, 0.95, 0.78), g2) * (0.8 + 0.4 * g4);
         gc = mix(gc, so, clamp(bare, 0.0, 1.0) * (1.0 - 0.5 * away * (1.0 - wR)));
+        float rN = 0.0;
         if (wR > 0.01) { // roca proyectada desde tres lados, para que no se estire en las paredes, con estratos inclinados
           vec3 ro = mix(tri(uRock, lP / 6.0, lW), tri(uRock, lP / 37.0, lW), 0.3 + 0.3 * away);
-          float rN = 1.0 - smoothstep(6.0, 26.0, vFogDepth); if (rN > 0.0) ro *= mix(vec3(1.0), clamp(tri(uRock, lP / 1.7, lW) / 0.3, 0.45, 1.6), 0.6 * rN);
+          rN = uFine * (1.0 - smoothstep(6.0, 26.0, vFogDepth)); if (rN > 0.0) ro *= mix(vec3(1.0), clamp(tri(uRock, lP / 1.7, lW) / 0.3, 0.45, 1.6), 0.6 * rN);
           float st = ly + rwp.x * 0.09 - rwp.y * 0.05 + (g1 - 0.5) * 16.0 + (g2 - 0.5) * 3.5; vec2 ban = vec2(texture2D(uNoise, vec2(st * 0.021, 0.37)).r, texture2D(uNoise, vec2(st * 0.093, 0.71)).g);
           float steep = 1.0 - smoothstep(0.7, 0.92, lie);
           ro *= mix(vec3(1.0), mix(vec3(0.7, 0.68, 0.68), vec3(1.26, 1.17, 1.02), smoothstep(0.3, 0.7, ban.x)) * (0.8 + 0.4 * ban.y), 0.35 + 0.65 * steep);
@@ -352,7 +356,7 @@ normal = normalize(mix(normal, nonPerturbedNormal, max(max(away, wS * 0.6), wR))
 if (wR > 0.01) {
   vec3 pn = vec3(0.0); float nk = 1.0 - smoothstep(30.0, 110.0, vFogDepth), nf = 1.0 - smoothstep(350.0, 800.0, vFogDepth);
   #define ROCKN(p, k) { vec2 a = texture2D(uRockN, (p).zy).xy * 2.0 - 1.0, b = texture2D(uRockN, (p).xz).xy * 2.0 - 1.0, c = texture2D(uRockN, (p).xy).xy * 2.0 - 1.0; pn += (vec3(0.0, a.y, a.x) * lW.x + vec3(b.x, 0.0, b.y) * lW.y + vec3(c.x, c.y, 0.0) * lW.z) * (k); }
-  if (nk > 0.0) { ROCKN(lP / 6.0, nk) if (vFogDepth < 26.0) ROCKN(lP / 1.7, 0.6 * (1.0 - smoothstep(6.0, 26.0, vFogDepth))) }
+  if (nk > 0.0) { ROCKN(lP / 6.0, nk) if (rN > 0.0) ROCKN(lP / 1.7, 0.6 * rN) }
   if (nf > 0.0) ROCKN(lP / 37.0, 0.9 * nf)
   normal = normalize(normal + (viewMatrix * vec4(pn * wR * (1.0 - wS), 0.0)).xyz);
 }`);

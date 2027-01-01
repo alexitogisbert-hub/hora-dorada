@@ -120,7 +120,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   // piezas de superficie dura: una geometría por modelo, miles de copias
   const K = (list: PropAt[], g: THREE.BufferGeometry, far: number, tints?: number[]) => scatter(group, list, g, kit, true, tints, far);
   K(roofs.units, Kit.rooftopUnit(), 150, [0xffffff, 0xe8e2d4, 0xc9d0d4]); K(roofs.vents, Kit.roofVent(), 150); K(roofs.ducts, Kit.duct(), 150); K(roofs.dishes, Kit.dish(), 150); K(roofs.solar, Kit.solar(), 150);
-  facadeRelief(plan, shopAt, (b) => stoneOf(b).getHex(), (list, g, mat, far) => scatter(group, list, g, mat === 'stone' ? mats.concrete : furniture, true, undefined, far));
+  facadeRelief(plan, shopAt, (b) => stoneOf(b).getHex(), (list, g, mat, far, cast) => scatter(group, list, g, mat === 'stone' ? mats.concrete : furniture, cast, undefined, far));
   const { alley, street } = plan, lamp = Kit.wallLamp(), stop = Kit.busShelter();
   K(alley.doors, Kit.serviceDoor(), 75, [0x3d5a52, 0x6e2b24, 0x47525c, 0x7a6a45]); K(alley.shutters, Kit.shutter(), 75, [0x9aa1a5, 0x5b7280, 0x8a4a35, 0x586b4c]); K(alley.acs, Kit.wallAC(), 75, [0xffffff, 0xe6decb]);
   K(alley.dumpsters, Kit.dumpster(), 90, [0x2f6b46, 0x2c4f7c, 0x8a5a24, 0x4b5054]); K(alley.lamps, lamp.body, 75);
@@ -470,7 +470,7 @@ export function cullDetails(cam: THREE.Vector3, k: number) {
 const sectors = (list: PropAt[], size: number) => { const by = new Map<string, PropAt[]>(); for (const a of list) { const k = `${Math.floor(a.x / size)},${Math.floor(a.z / size)}`; by.has(k) ? by.get(k)!.push(a) : by.set(k, [a]); } return by.values(); };
 /** Reparte instancias por sectores para que se descarten fuera de cámara. */
 function scatter(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, tints?: number[], far = 0) {
-  const small = far > 0 && far < 600; for (const l of sectors(list, small ? 48 : 200)) { const m = instances(l, g, mat, tints); m.castShadow = cast; m.receiveShadow = cast; group.add(m); if (far) { if (small) m.layers.set(1); details.push({ m, far, near: 0 }); } }
+  const small = far > 0 && far < 600; for (const l of sectors(list, small ? 48 : 200)) { const m = instances(l, g, mat, tints); m.castShadow = cast; m.receiveShadow = cast || small; group.add(m); if (far) { if (small) m.layers.set(1); details.push({ m, far, near: 0 }); } }
 }
 /** Vegetación: entera de cerca y, a partir de unos metros, una versión de pocas tarjetas. */
 const LOD_TREE = 105;
