@@ -11,6 +11,9 @@ const RADIUS = 0.33, HEIGHT = 1.78, STEP = 0.42, PROBE = 0.2, GRAVITY = 13.5, JU
 /** Tomas de salto: fotogramas de flexión, despegue y contacto en `marks`. */
 const LEAPS = ['salto', 'zancada_d', 'zancada_i'];
 
+/** Paso normal de una persona y carrera, en m/s. Entre 2 y 2,5 el cuerpo ya pide trotar: por eso andar queda bien por debajo. */
+export const WALK = 1.5, RUN = 6.4;
+
 /** Movimiento sin gráficos (se prueba también en Node). */
 export class WalkBody {
   x = 0; y = 0; z = 0;
@@ -26,8 +29,8 @@ export class WalkBody {
   constructor(private grid: ColliderGrid, readonly ground: Ground, private limit: { x0: number; x1: number; z0: number; z1: number }, private confine: ((b: WalkBody) => void) | null = null) {}
 
   place(x: number, z: number, y = this.ground(x, z)) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = this.ax = this.az = this.gx = this.gz = 0; this.grounded = true; }
-  /** Tiempo de respuesta: frenar y dar la vuelta cuesta más cuanto más rápido se va. */
-  get half() { const v = this.speed, g = Math.hypot(this.gx, this.gz), back = v > 0.5 && g > 0.5 ? 0.5 - (this.vx * this.gx + this.vz * this.gz) / (2 * v * g) : g > v ? 0 : 0.35; return 0.1 + Math.min(v, 6.5) * (0.007 + back * 0.026); }
+  /** Tiempo de respuesta: echar a andar es más suave que arrancar a correr; frenar y dar la vuelta cuesta más cuanto más rápido se va. */
+  get half() { const v = this.speed, g = Math.hypot(this.gx, this.gz), back = v > 0.5 && g > 0.5 ? 0.5 - (this.vx * this.gx + this.vz * this.gz) / (2 * v * g) : g > v ? 0 : 0.35; const calm = g < 2 ? clamp(2.6 - v, 0, 1) * 0.07 : 0; return 0.1 + calm * (1 + back * 2) + Math.min(v, 6.5) * (0.007 + back * 0.026); }
   get speed() { return Math.hypot(this.vx, this.vz); }
 
   /** ¿Cabe de pie una persona en este punto? */
@@ -119,7 +122,7 @@ export class PlayerModel extends Figure {
   /** Empieza el gesto del salto. Devuelve los segundos que tarda en despegar. */
   jump(speed: number): number {
     const db = this.motion.db;
-    if (speed < 1.6) { const [, up] = db.take('salto')!.marks!, wait = 0.17; this.play('salto', { from: up / 30 - 0.3, speed: 0.3 / wait, manual: true, in: 0.055 }); return wait; }
+    if (speed < 2) { const [, up] = db.take('salto')!.marks!, wait = 0.17; this.play('salto', { from: up / 30 - 0.3, speed: 0.3 / wait, manual: true, in: 0.055 }); return wait; }
     // en carrera se despega con el pie que toca: se elige la toma y el fotograma más parecidos a la zancada en curso
     let best = 1e9, name = LEAPS[1], from = 0, up = 0;
     for (const n of LEAPS.slice(1)) { const c = db.take(n)!; for (let f = 3; f < c.marks![1] - 1; f++) { const k = db.alike(this.motion.frame, c.at + f) + (c.marks![1] - f) * 0.12; if (k < best) { best = k; name = n; from = f; up = c.marks![1]; } } }
@@ -144,7 +147,7 @@ export class PlayerModel extends Figure {
     } else {
       this.airT += dt; this.fallV = Math.max(0, -b.vy); const left = this.fallTime(b), total = this.airT + left;
       // un escalón alto o un bordillo a la carrera también se saltan con zancada
-      if (!leap && !s && this.airT > 0.07 && v > 1.5 && left > 0.08 && total < 0.95) { leap = this.play(this.motion.contact === 1 ? LEAPS[2] : LEAPS[1], { from: 0.55, manual: true, in: 0.14 }); this.base = 0.35; }
+      if (!leap && !s && this.airT > 0.07 && v > 2 && left > 0.08 && total < 0.95) { leap = this.play(this.motion.contact === 1 ? LEAPS[2] : LEAPS[1], { from: 0.55, manual: true, in: 0.14 }); this.base = 0.35; }
       else if (leap && !this.flying) this.base = 0;
       if (leap) {
         const [, up, down] = this.motion.db.take(leap.name)!.marks!, k = clamp(this.base + (1 - this.base) * (this.airT / total), 0, 1); leap.t = Math.max(leap.t, Math.min(leap.t + dt * 2.2, (up + (down - up) * k) / 30)); this.flying = true;
@@ -154,8 +157,8 @@ export class PlayerModel extends Figure {
     this.landT -= dt;
     this.still = v < 0.2 && b.grounded ? this.still + dt : 0; this.guard = Math.max(0, this.guard - dt); this.stagger = Math.max(0, this.stagger - dt);
 
-    // --- hacia dónde mira el cuerpo: un muelle, no un giro instantáneo
-    const y = quick(0.085 + Math.min(v, 6) * 0.007), e = Math.exp(-y * dt), j = wrapAngle(this.face0 - b.heading), k = this.face1 + j * y;
+    // --- hacia dónde mira el cuerpo: un muelle, no un giro instantáneo; andando se gira con más calma que corriendo
+    const y = quick(0.085 + Math.min(v, 6) * 0.007 + (Math.hypot(b.gx, b.gz) < 2 ? clamp(2.6 - v, 0, 1) * 0.14 : 0)), e = Math.exp(-y * dt), j = wrapAngle(this.face0 - b.heading), k = this.face1 + j * y;
     this.face0 = b.heading + e * (j + k * dt); this.face1 = e * (this.face1 - k * y * dt);
     const it = this.intent; it.x = b.x; it.z = b.z; it.vx = b.vx; it.vz = b.vz; it.ax = b.ax; it.az = b.az; it.gx = b.gx; it.gz = b.gz; it.yaw = this.face0; it.goal = b.heading; it.half = b.half;
     const h0 = this.motion.yaw; this.motion.step(dt, it, s ? 14 : 0);

@@ -13,7 +13,7 @@ import { buildPlayerCar, SPORT_WHEEL, type PlayerCarModel } from './entities/car
 import { CarPhysics, collideBodies, collideStatic, type CarInput, type Hit } from './entities/carPhysics';
 import { Effects } from './entities/effects';
 import { Hero } from './entities/hero';
-import { PlayerModel, WalkBody } from './entities/player';
+import { PlayerModel, RUN, WALK, WalkBody } from './entities/player';
 import { Combo } from './gameplay/combo';
 import { AREAS, HOME_COSTS, levelOf, maxHealth, mealHeal, regenTo } from './gameplay/home';
 import { Markers } from './gameplay/markers';
@@ -509,7 +509,7 @@ export class Game {
 
     let wx = 0, wz = 0, jump = false; const hero = this.hero, o = this.own;
     if (!this.inCar) {
-      const y = this.rig.yaw, l = Math.hypot(fwd, left) || 1, sp = (shift ? 6.4 : 2.7) * hero.pace;
+      const y = this.rig.yaw, l = Math.hypot(fwd, left) || 1, sp = (shift ? RUN : WALK) * hero.pace;
       wx = ((Math.sin(y) * fwd + Math.cos(y) * left) / l) * sp; wz = ((Math.cos(y) * fwd - Math.sin(y) * left) / l) * sp;
       if (this.board) { this.boarding(dt); wx = wz = 0; }
       else if (hero.able && !hero.punching) { if (this.rig.footView === 1) this.walk.heading = y; else if (wx || wz) this.walk.heading = Math.atan2(wx, wz); }

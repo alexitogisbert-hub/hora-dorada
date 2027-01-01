@@ -12,7 +12,10 @@ const AHEAD = [8, 16, 28];
 /** Características: 6 de trayectoria, 6 de orientación, 6 de pies, 6 de velocidad de pies, 3 de cadera. */
 const NF = 27, GROUPS: [number, number, number][] = [[0, 6, 1.1], [6, 12, 1.5], [12, 18, 0.8], [18, 24, 1], [24, 27, 1]];
 /** `marks`: en los saltos, fotogramas de flexión, despegue y contacto. */
-export interface Clip { name: string; at: number; n: number; loop: boolean; tag: string; marks?: number[] }
+export interface Clip { name: string; at: number; n: number; loop: boolean; tag: string; marks?: number[]; /** Trota o corre en algún momento: no sirve para andar. */ fast?: boolean }
+
+/** Por encima de esta velocidad, en m/s, una persona deja de andar y trota. */
+const PACE = 2.25;
 
 export class MotionDB {
   /** Altura de la cadera del cuerpo capturado (hombre o mujer), en metros. */
@@ -37,6 +40,7 @@ export class MotionDB {
     for (let b = 0; b < NB; b++) for (let i = 0; i < 3; i++) col(c++, 32767, (f, v) => { this.q[(f * NB + b) * 4 + i] = v; });
     for (let i = 0; i < N * NB; i++) { const o = i * 4, q = this.q; q[o + 3] = Math.sqrt(Math.max(0, 1 - q[o] ** 2 - q[o + 1] ** 2 - q[o + 2] ** 2)); }
     let at = 0; for (const [name, n, loop, tag, marks] of head.clips) { this.clipOf.fill(this.clips.length, at, at + n); this.clips.push({ name, at, n, loop: !!loop, tag, marks }); at += n; }
+    for (const c of this.clips) { c.fast = c.name.includes('run'); const v = (f: number) => Math.hypot(this.r[f * 3], this.r[f * 3 + 1]) * FPS; for (let f = c.at; f + 8 < c.at + c.n && !c.fast; f++) { let s = 0; for (let k = 0; k < 9; k++) s += v(f + k); c.fast = s / 9 > PACE; } }
     this.hip = this.clips[0].name.startsWith('f') ? 0.923 : 0.895; this.features(feet);
   }
 
@@ -81,10 +85,10 @@ export class MotionDB {
     }
     const H = this.h; for (let i = 0; i < 3; i++) hip[i] = H[e * 3 + i] * wa + H[f * 3 + i] * wb + H[g * 3 + i] * wc + H[h * 3 + i] * wd;
   }
-  search(q: Float32Array, best: number, from: number, taste: Float32Array | null, idle: boolean, rest: boolean) {
+  search(q: Float32Array, best: number, from: number, taste: Float32Array | null, idle: boolean, rest: boolean, calm = false) {
     let at = -1; const skip = from < 0 ? -1 : this.clipOf[from];
     for (let ci = 0; ci < this.clips.length; ci++) {
-      const c = this.clips[ci], p = (taste ? taste[ci] : 0) + (rest && c.tag !== 'quieto' ? 1.2 : 0); if (c.tag === 'accion' || (c.tag === 'giro' && !idle)) continue;
+      const c = this.clips[ci], p = (taste ? taste[ci] : 0) + (rest && c.tag !== 'quieto' ? 1.2 : 0); if (c.tag === 'accion' || (calm && c.fast) || (c.tag === 'giro' && !idle)) continue;
       for (let f = c.at; f < c.at + c.n; f++) { if (!this.entry[f] || (ci === skip && Math.abs(f - from) < 9)) continue; const s = this.cost(q, f, best - p) + p; if (s < best) { best = s; at = f; } }
     }
     return { at, best };
@@ -140,11 +144,11 @@ export class Motion {
     const { db } = this, speed = Math.hypot(it.vx, it.vz), aim = Math.hypot(it.gx, it.gz); this.jumped = false; this.still = speed < 0.45 && aim < 0.3;
     // --- búsqueda: de vez en cuando, al acabarse la toma o si cambia la intención
     this.due -= dt; this.last = it; this.stale += dt;
-    const end = db.next(this.frame) < 0, turn = Math.hypot(it.gx - this.wx, it.gz - this.wz) > 1.2; if (turn) this.due = 0; // cambio de intención: se busca ya
+    const end = db.next(this.frame) < 0, turn = Math.hypot(it.gx - this.wx, it.gz - this.wz) > (aim < PACE ? 0.8 : 1.2); if (turn) this.due = 0; // cambio de intención: se busca ya
     if (this.due <= 0 || end) {
       this.due = this.every; this.ask(it); this.fade(speed);
-      const rest = speed < 0.12 && aim < 0.3 && Math.abs(wrapAngle(it.goal - this.yaw)) < 0.35, clip = db.clipOf[this.frame];
-      const now = end ? 1e9 : db.cost(this.query, this.frame) + this.taste[clip] + (rest && db.clips[clip].tag !== 'quieto' ? 1.2 : 0), { at } = db.search(this.query, end ? 1e9 : now * 0.86 - 0.12, this.frame, this.taste, speed < 0.6 && aim < 0.3, rest);
+      const rest = speed < 0.12 && aim < 0.3 && Math.abs(wrapAngle(it.goal - this.yaw)) < 0.35, clip = db.clipOf[this.frame], calm = speed < PACE && aim < PACE && !(aim < 0.3 && db.clips[clip].fast); // al frenar de una carrera aún hacen falta sus tomas
+      const now = end ? 1e9 : db.cost(this.query, this.frame) + this.taste[clip] + (rest && db.clips[clip].tag !== 'quieto' ? 1.2 : 0) + (calm && db.clips[clip].fast ? 1.5 : 0), { at } = db.search(this.query, end ? 1e9 : now * 0.86 - 0.12, this.frame, this.taste, speed < 0.6 && aim < 0.3, rest, calm);
       this.wx = it.gx; this.wz = it.gz;
       if (at >= 0) { this.frame = at; this.t = 0; this.jumped = true; this.due = this.every * 2; }
     }
@@ -176,7 +180,7 @@ export class Motion {
     const it = this.last; if (!it) return;
     const { db, query: Q } = this, speed = Math.hypot(it.vx, it.vz), aim = Math.hypot(it.gx, it.gz); this.ask(it);
     for (let i = 0; i < 15; i++) Q[12 + i] = (pose[i] - db.mean[12 + i]) * db.scale[12 + i];
-    const { at } = db.search(Q, 1e9, -99, this.taste, speed < 0.6 && aim < 0.3, speed < 0.12 && aim < 0.3);
+    const { at } = db.search(Q, 1e9, -99, this.taste, speed < 0.6 && aim < 0.3, speed < 0.12 && aim < 0.3, speed < PACE && aim < PACE);
     if (at >= 0) { this.frame = at; this.t = 0; this.due = this.every; this.contact = db.contact[at]; this.sample(); }
   }
 
@@ -187,7 +191,7 @@ export class Motion {
   private ask(it: Intent) {
     const { db, query: Q } = this, s = Math.sin(this.yaw), c = Math.cos(this.yaw), y = quick(it.half), o = this.frame * NF;
     for (let i = 12; i < NF; i++) Q[i] = db.feat[o + i];
-    const jx = it.vx - it.gx, jz = it.vz - it.gz, kx = it.ax + jx * y, kz = it.az + jz * y, da = wrapAngle(it.goal - it.yaw), a0 = wrapAngle(it.yaw - this.yaw), ya = quick(0.13), y2 = y * y;
+    const jx = it.vx - it.gx, jz = it.vz - it.gz, kx = it.ax + jx * y, kz = it.az + jz * y, da = wrapAngle(it.goal - it.yaw), a0 = wrapAngle(it.yaw - this.yaw), ya = quick(Math.hypot(it.gx, it.gz) < PACE ? 0.24 : 0.13), y2 = y * y;
     for (let i = 0; i < 3; i++) {
       const t = AHEAD[i] / FPS, e = Math.exp(-y * t), px = e * (-kx / y2 + (-jx - kx * t) / y) + kx / y2 + jx / y + it.gx * t, pz = e * (-kz / y2 + (-jz - kz * t) / y) + kz / y2 + jz / y + it.gz * t;
       const a = a0 + da * (1 - Math.exp(-ya * t) * (1 + ya * t)), set = (k: number, v: number) => { Q[k] = (v - db.mean[k]) * db.scale[k]; };

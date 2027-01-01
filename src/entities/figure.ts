@@ -12,7 +12,7 @@ const RISE = { levantar_a: { x: -0.15, z: 0.65, head: -0.103 }, levantar_b: { x:
 const NB = BONES.length;
 /** Extras de un fotograma: mirada, suelo para los pies y si pisa. */
 export interface Extra { /** Piernas recogidas en el aire, 0..1. */ tuck?: number; /** Metros que se sostiene la cadera sobre la captura, con los pies donde estaban. */ lift?: number; /** Dedos: 0 relajados, 1 puño; sin definir, los pone la toma. */ fist?: number; look?: { yaw: number; pitch: number; lean: number }; floor?: (x: number, z: number) => number; grounded?: boolean; time?: number }
-interface Foot { thigh: THREE.Object3D; calf: THREE.Object3D; foot: THREE.Object3D; toe: THREE.Object3D; bit: number; on: boolean; pitch: number; lx: number; lz: number; ox: number; oz: number; dx: number; dz: number; gy: number; fresh: boolean; wx: number; wz: number; A: THREE.Vector3; T: THREE.Vector3; qA: THREE.Quaternion; hinge: THREE.Vector3 }
+interface Foot { thigh: THREE.Object3D; calf: THREE.Object3D; foot: THREE.Object3D; toe: THREE.Object3D; bit: number; on: boolean; pitch: number; lx: number; lz: number; ox: number; oz: number; dx: number; dz: number; gy: number; hop: number; fresh: boolean; wx: number; wz: number; A: THREE.Vector3; T: THREE.Vector3; qA: THREE.Quaternion; hinge: THREE.Vector3 }
 
 export class Figure {
   readonly root = new THREE.Group();
@@ -46,7 +46,7 @@ export class Figure {
     if (!this.face) this.soft = softFace(scene);
     this.main = BONES.map((n) => this.bones.get(n)!); this.hipK = this.main[0].position.y; this.read(this.mix);
     const v = () => new THREE.Vector3();
-    this.feet = ['L', 'R'].map((s, i) => ({ thigh: this.bones.get(`Bip01_${s}_Thigh`)!, calf: this.bones.get(`Bip01_${s}_Calf`)!, foot: this.bones.get(`Bip01_${s}_Foot`)!, toe: this.bones.get(`Bip01_${s}_Toe0`)!, bit: 1 << i, on: false, pitch: 0, lx: 0, lz: 0, ox: 0, oz: 0, dx: 0, dz: 0, gy: 0, fresh: true, wx: 0, wz: 0, A: v(), T: v(), qA: new THREE.Quaternion(), hinge: new THREE.Vector3(0, 0, 1) }));
+    this.feet = ['L', 'R'].map((s, i) => ({ thigh: this.bones.get(`Bip01_${s}_Thigh`)!, calf: this.bones.get(`Bip01_${s}_Calf`)!, foot: this.bones.get(`Bip01_${s}_Foot`)!, toe: this.bones.get(`Bip01_${s}_Toe0`)!, bit: 1 << i, on: false, pitch: 0, lx: 0, lz: 0, ox: 0, oz: 0, dx: 0, dz: 0, gy: 0, hop: 0, fresh: true, wx: 0, wz: 0, A: v(), T: v(), qA: new THREE.Quaternion(), hinge: new THREE.Vector3(0, 0, 1) }));
     // eje de la rodilla: el del hueso que más se parece al plano de la pierna en reposo
     scene.updateMatrixWorld(true);
     for (const f of this.feet) { f.thigh.matrixWorld.decompose(a, qt, W); b.setFromMatrixPosition(f.calf.matrixWorld); c.setFromMatrixPosition(f.foot.matrixWorld); n.crossVectors(ac.subVectors(c, a), ab.subVectors(b, a)).applyQuaternion(qt.invert()); const k = ['x', 'y', 'z'] as const, m = k.reduce((p, q) => (Math.abs(n[q]) > Math.abs(n[p]) ? q : p)); f.hinge.set(0, 0, 0)[m] = Math.sign(n[m]) || 1; }
@@ -172,11 +172,13 @@ export class Figure {
       if (long) { const go = ((f.A.x - px) * sh + (f.A.z - pz) * ch) * long, gx = go * sh, gz = go * ch; f.A.x += gx; f.A.z += gz; f.T.x += gx; f.T.z += gz; f.wx = gx; f.wz = gz; } else f.wx = f.wz = 0;
       const step = on && (m ? (m.contact & f.bit) !== 0 : f.T.y - base < 0.06);
       const dx0 = f.dx, dz0 = f.dz; let tx = 0, tz = 0;
-      if (step && !f.on && !f.fresh) { f.on = true; f.lx = f.T.x + f.dx; f.lz = f.T.z + f.dz; f.ox = f.oz = 0; }
+      if (step && !f.on && !f.fresh && Math.hypot(f.ox, f.oz) < 0.06) { f.on = true; f.lx = f.T.x + f.dx; f.lz = f.T.z + f.dz; f.ox = f.oz = 0; }
       else if (f.on && (!step || Math.hypot(f.lx - f.T.x, f.lz - f.T.z) > 0.24)) { f.on = false; f.ox = dx0; f.oz = dz0; }
       f.fresh = false;
       if (f.on) { tx = f.lx - f.T.x; tz = f.lz - f.T.z; }
       const e = Math.exp(-dt * 11); f.ox *= e; f.oz *= e; f.dx = tx + (f.on ? 0 : f.ox); f.dz = tz + (f.on ? 0 : f.oz);
+      // el pie que va por el aire no roza el suelo, y el que se suelta lejos de su sitio vuelve dando un pasito, no arrastrando
+      f.hop += ((f.on || !on ? 0 : clamp(Math.max((Math.hypot(f.ox, f.oz) - 0.02) * 0.45, m && !step ? 0.045 - (f.T.y - base) : 0), 0, 0.08)) - f.hop) * (1 - Math.exp(-dt * 24));
       // altura del suelo bajo el talón y la punta: el pie que avanza ya sube para el siguiente escalón
       const ga = floor(f.A.x + f.dx, f.A.z + f.dz), gt = floor(f.T.x + f.dx, f.T.z + f.dz), g = Math.max(ga, gt), d = on ? clamp(g - base, -0.42, 0.42) : 0; f.gy += (d - f.gy) * (1 - Math.exp(-dt * (d > f.gy ? 26 : 15)));
       // en cuesta, la suela sigue la pendiente; un bordillo no cuenta
@@ -193,7 +195,7 @@ export class Figure {
       if (f.pitch) { f.qA.premultiply(q1.setFromAxisAngle(n3.set(-ch, 0, sh), f.pitch * w)); }
       // en el aire las piernas se recogen, una más que la otra
       const up = tuck * (f.bit === 1 ? 0.17 : 0.1), fw = tuck * (f.bit === 1 ? 0.24 : 0.13);
-      V.set(f.A.x - f.wx * (1 - w) + f.dx * w + fw * sh, f.A.y + f.gy * w + up, f.A.z - f.wz * (1 - w) + f.dz * w + fw * ch); reach(f, V);
+      V.set(f.A.x - f.wx * (1 - w) + f.dx * w + fw * sh, f.A.y + (f.gy + f.hop) * w + up, f.A.z - f.wz * (1 - w) + f.dz * w + fw * ch); reach(f, V);
     }
   }
 
@@ -242,7 +244,7 @@ export class Figure {
     return { x, z, heading, time: (shot.to - shot.t) / speed };
   }
   /** Vuelve de golpe a estar de pie (al reaparecer). */
-  reset() { this.doll = null; this.shot = null; this.live = false; this.pending = 0; this.off.fill(0); this.vel.fill(0); this.sink = this.sinkV = 0; this.jx = this.jy = this.jz = this.vx = this.vy = this.vz = this.hx = this.hz = this.hvx = this.hvz = 0; for (const f of this.feet) { f.on = false; f.fresh = true; f.dx = f.dz = f.ox = f.oz = f.gy = 0; } this.pain = this.strain = 0; this.tilt.rotation.set(0, 0, 0); }
+  reset() { this.doll = null; this.shot = null; this.live = false; this.pending = 0; this.off.fill(0); this.vel.fill(0); this.sink = this.sinkV = 0; this.jx = this.jy = this.jz = this.vx = this.vy = this.vz = this.hx = this.hz = this.hvx = this.hvz = 0; for (const f of this.feet) { f.on = false; f.fresh = true; f.dx = f.dz = f.ox = f.oz = f.gy = f.hop = 0; } this.pain = this.strain = 0; this.tilt.rotation.set(0, 0, 0); }
 }
 export const clampYaw = (a: number) => clamp(a, -1.15, 1.15);
 /** Párpado en reposo: 0 es la mirada fija y abierta del modelo original. */
