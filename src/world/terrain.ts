@@ -14,7 +14,7 @@ export async function photo(name: string): Promise<Pbr> {
   const [map, normalMap, orm] = await Promise.all([get('c', true), get('n', false), get('r', false)]); return { map, normalMap, orm };
 }
 
-const TILE = 44; // celdas de la malla por loseta
+const TILE = 88; // celdas de la malla por loseta
 export function landMeshes(land: Land, group: THREE.Group, g: Pbr, sand: Pbr, rock: Pbr, leaves: Pbr, each: (m: THREE.Mesh) => void) {
   const mat = new THREE.MeshStandardMaterial({ map: g.map, normalMap: g.normalMap, roughness: 1, vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 14, normalScale: new THREE.Vector2(0.7, 0.7) });
   mat.userData.uniforms = { uSand: { value: sand.map }, uRock: { value: rock.map }, uRockN: { value: rock.normalMap }, uLeaves: { value: leaves.map } }; patch(mat, 'land');

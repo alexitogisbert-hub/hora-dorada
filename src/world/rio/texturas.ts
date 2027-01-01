@@ -79,10 +79,10 @@ export function manchas(): Pbr {
 }
 
 /** Rótulos: nombres de edificio, hotel, garaje, puesto de salvamento y quioscos. Una fila por texto. */
-export const NOMES = ['EDIFÍCIO MARAMBAIA', 'EDIFÍCIO YARA', 'EDIFÍCIO COSTA AZUL', 'EDIFÍCIO ITAÓCA', 'ED. PRAIA GRANDE', 'EDIFÍCIO GUARACI', 'ED. SANTA ROSA', 'VILA JUREMA', 'EDIFÍCIO PIRATINI', 'ED. BRISA MAR', 'EDIFÍCIO JANDAIA', 'EDIFÍCIO AURORA', 'HOTEL MARESIA', 'ED. ATALAIA', 'ED. ALVORADA', 'GARAGEM', 'POSTO 5', 'QUIOSQUE DA ONDA', 'ÁGUA DE COCO', 'GUARDA-VIDAS'];
+export const NOMES = ['EDIFÍCIO MARAMBAIA', 'EDIFÍCIO YARA', 'EDIFÍCIO COSTA AZUL', 'EDIFÍCIO ITAÓCA', 'ED. PRAIA GRANDE', 'EDIFÍCIO GUARACI', 'ED. SANTA ROSA', 'VILA JUREMA', 'EDIFÍCIO PIRATINI', 'ED. BRISA MAR', 'EDIFÍCIO JANDAIA', 'EDIFÍCIO AURORA', 'HOTEL ONDURAMA', 'ED. ATALAIA', 'ED. ALVORADA', 'GARAGEM', 'POSTO 5', 'QUIOSQUE DA ONDA', 'ÁGUA DE COCO', 'GUARDA-VIDAS', 'CARDÁPIO', 'CHOPE  R$ 9', 'CAIPIRINHA  R$ 18', 'COCO GELADO  R$ 8', 'MATE E BISCOITO  R$ 10'];
 export function letreiros(): THREE.Texture {
   const W = 1024, r = 64, H = r * NOMES.length, [c, x] = canvas(W, H); x.textBaseline = 'middle'; x.textAlign = 'center';
-  NOMES.forEach((t, i) => { const forte = i === 12 || i > 15, e = i === 16 ? 2.6 : i === 12 ? 1.9 : 1.15; x.font = forte ? '700 52px Oswald' : '600 42px "Josefin Sans"'; x.save(); x.translate(W / 2, (i + 0.5) * r + 3); x.scale(e, 1); x.fillStyle = '#fff'; x.fillText(t, 0, 0, (W * 0.95) / e); x.restore(); });
+  NOMES.forEach((t, i) => { const forte = i === 12 || (i > 15 && i < 21), e = i === 16 ? 2.6 : i === 12 ? 1.9 : 1.15; x.font = forte ? '700 52px Oswald' : '600 42px "Josefin Sans"'; x.save(); x.translate(W / 2, (i + 0.5) * r + 3); x.scale(e, 1); x.fillStyle = '#fff'; x.fillText(t, 0, 0, (W * 0.95) / e); x.restore(); });
   return toTexture(c, true, false);
 }
 /** Red de vóley. */

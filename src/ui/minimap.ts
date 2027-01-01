@@ -36,7 +36,7 @@ function trail(c: CanvasRenderingContext2D, q: P[], to: (x: number, z: number) =
 }
 /** Leyenda del mapa grande: color, signo y nombre. */
 const LEGEND: [string, string, string][] = [
-  [hex(KIND_COLOR.delivery), '€', 'Encargo en coche'], [hex(KIND_COLOR.package), 'P', 'Paquete a pie'], [hex(KIND_COLOR.drop), 'o', 'Entrega en curso'], [hex(KIND_COLOR.garage), WORKSHOP, 'Taller'],
+  [hex(KIND_COLOR.delivery), '$', 'Encargo en coche'], [hex(KIND_COLOR.package), 'P', 'Paquete a pie'], [hex(KIND_COLOR.drop), 'o', 'Entrega en curso'], [hex(KIND_COLOR.garage), WORKSHOP, 'Taller'],
   [DEST, 'pin', 'Tu destino'], [HOME, 'casa', 'Casa'], ['#ffffff', 'C', 'Tu coche'], [hex(KIND_COLOR.radar), 'R', 'Radar'], [hex(KIND_COLOR.drift), 'D', 'Zona de derrapes'],
 ];
 /** Rótulos que se ven siempre, las ciudades más grandes; los demás sitios aparecen al acercarse. */
@@ -110,7 +110,7 @@ export class Minimap {
     for (const p of m.points) {
       if (!p.active || p.kind === 'drop') continue;
       const d = Math.hypot(p.x - s.x, p.z - s.z);
-      if (p.kind === 'case') { if (d < (s.inCar ? 45 : 75)) icon(p.x, p.z, hex(KIND_COLOR.case), 10, false, p.y > 3 ? '^' : ''); } else icon(p.x, p.z, hex(KIND_COLOR[p.kind]), 13, p.kind === 'garage' ? false : d < 240, p.kind === 'garage' ? WORKSHOP : p.kind === 'package' ? (p.y > 3 ? '^' : 'P') : '€');
+      if (p.kind === 'case') { if (d < (s.inCar ? 45 : 75)) icon(p.x, p.z, hex(KIND_COLOR.case), 10, false, p.y > 3 ? '^' : ''); } else icon(p.x, p.z, hex(KIND_COLOR[p.kind]), 13, p.kind === 'garage' ? false : d < 240, p.kind === 'garage' ? WORKSHOP : p.kind === 'package' ? (p.y > 3 ? '^' : 'P') : '$');
     }
     if (m.job) icon(m.job.target.x, m.job.target.z, hex(KIND_COLOR.drop), 15, true, 'o');
     for (const d of s.shops) if (SHOPS[d.shop] && Math.abs(d.x - s.x) + Math.abs(d.z - s.z) < 110) { const l = SHOPS[d.shop].layout; icon(d.x, d.z, l === 'farmacia' ? '#4fd08a' : l === 'bar' || l === 'comida' ? '#f0c08a' : '#d9d6cd', l === 'farmacia' ? 9 : 6, false, l === 'farmacia' ? '+' : ''); }
@@ -146,7 +146,7 @@ export class Minimap {
       for (const z of m.zones) icon(...toWorld(z.f, (z.x0 + z.x1) / 2, (z.z0 + z.z1) / 2), hex(KIND_COLOR.drift), size - 1, 'D');
       for (const q of m.radars) icon(q.x, q.z, hex(KIND_COLOR.radar), size - 1, 'R');
       // los maletines no salen: hay que buscarlos
-      for (const q of m.points) if (q.active && q.kind !== 'drop' && q.kind !== 'case') icon(q.x, q.z, hex(KIND_COLOR[q.kind]), size, q.kind === 'garage' ? WORKSHOP : q.kind === 'package' ? 'P' : '€');
+      for (const q of m.points) if (q.active && q.kind !== 'drop' && q.kind !== 'case') icon(q.x, q.z, hex(KIND_COLOR[q.kind]), size, q.kind === 'garage' ? WORKSHOP : q.kind === 'package' ? 'P' : '$');
       icon(s.home.x, s.home.z, HOME, size + 1, 'casa'); if (s.car) icon(s.car.x, s.car.z, '#ffffff', size + 1, 'C');
       for (const q of s.police) icon(q.x, q.z, '#3f74ff', 7, ''); if (m.job) icon(m.job.target.x, m.job.target.z, hex(KIND_COLOR.drop), size + 3, 'o');
       // rótulos, sin que se pisen

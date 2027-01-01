@@ -4,14 +4,15 @@ import type { Layout } from '../gameplay/shops';
 import type { Furniture } from './furniture';
 import { print, ceiling, clad, clutter, outfit, sign, track, type Ceiling } from './fittings';
 import { Room, type Floor } from './room';
-import { shopInfo } from './shopfronts';
+import { falarPt, t as pt } from './rio/idioma';
+import { SHOP_BASE, shopInfo } from './shopfronts';
 
 const C = (s: string) => new THREE.Color(s).getHex();
 /** Dónde se coloca el dependiente, en coordenadas de la sala. */
 export interface ShopRoom { room: Room; clerk: { x: number; z: number; h: number } }
 
 export function shopRoom(k: number, layout: Layout, f: Furniture): ShopRoom {
-  const s = shopInfo(k), W = 7.6, D = layout === 'bar' ? 8.4 : 7, H = 3.35, door = [W / 2 - 0.86, 0, -W / 2 + 0.86][s.door], main = C(s.frame), wall = C(s.wall), dark = new THREE.Color(wall).multiplyScalar(0.9).getHex();
+  falarPt(k >= SHOP_BASE); const s = shopInfo(k), W = 7.6, D = layout === 'bar' ? 8.4 : 7, H = 3.35, door = [W / 2 - 0.86, 0, -W / 2 + 0.86][s.door], main = C(s.frame), wall = C(s.wall), dark = new THREE.Color(wall).multiplyScalar(0.9).getHex();
   const floor = ({ bar: k % 2 ? 'hidraulico' : 'damero', farmacia: 'terrazo', comida: 'hidraulico', libros: 'parque', ropa: 'cemento', zapatos: 'espiga', aparatos: 'terrazo', flores: 'cemento' } as Record<Layout, Floor>)[layout];
   const top = ({ bar: 'vigas', farmacia: 'placas', comida: k === 3 ? 'vigas' : 'placas', libros: 'liso', ropa: 'visto', zapatos: 'liso', aparatos: 'placas', flores: 'visto' } as Record<Layout, Ceiling>)[layout];
   const R = new Room(W, D, H, { wall: dark, floor, seed: k + 11, tile: layout === 'farmacia' ? 0xeef4f0 : wall });
@@ -132,13 +133,13 @@ function industrial(R: Room, f: Furniture, x: number, z: number, k: number) { R.
 /** Tarta en su plato bajo campana de cristal. */
 function dome(R: Room, f: Furniture, cake: 'tarta1' | 'tarta2', x: number, y: number) { R.cyl('pintura', 0xf4f1ea, 0.15, 0.09, 0.02, x, y, 0.04, 28); R.stamp(f.get(cake), x, y + 0.02, 0.04, 0, 0.95); R.geo('cristal', new THREE.SphereGeometry(0.14, 24, 10, 0, 7, 0, Math.PI / 2).translate(x, y + 0.02, 0.04)); }
 /** Cartelito de pizarra con el precio de la fruta. */
-const tag = (R: Room, n: number) => R.own('tag' + n, () => print(256, 160, (x) => { x.fillStyle = '#20241f'; x.fillRect(0, 0, 256, 160); x.fillStyle = '#f4efe0'; x.textAlign = 'center'; x.font = '400 78px Lobster'; x.fillText(['', '1,95', '2,40', '0,99', '3,20'][n], 128, 88); x.font = '400 30px Lobster'; x.fillText('euros / kilo', 128, 134); }));
+const tag = (R: Room, n: number) => R.own('tag' + n, () => print(256, 160, (x) => { x.fillStyle = '#20241f'; x.fillRect(0, 0, 256, 160); x.fillStyle = '#f4efe0'; x.textAlign = 'center'; x.font = '400 78px Lobster'; x.fillText(['', '1,95', '2,40', '0,99', '3,20'][n], 128, 88); x.font = '400 30px Lobster'; x.fillText(pt('euros / kilo'), 128, 134); }));
 /** Portada de libro. */
 const cover = (R: Room, n: number) => R.own('cover' + n, () => print(256, 376, (x) => { const h = n * 47; x.fillStyle = `hsl(${h},${n % 3 ? 48 : 14}%,${n % 2 ? 30 : 74}%)`; x.fillRect(0, 0, 256, 376); x.fillStyle = `hsl(${h + 40},60%,${n % 2 ? 66 : 40}%)`; if (n % 3 === 0) { x.beginPath(); x.arc(128, 230, 74, 0, 7); x.fill(); } else if (n % 3 === 1) for (let i = 0; i < 6; i++) x.fillRect(24, 170 + i * 28, 208 - i * 30, 12); else { x.beginPath(); x.moveTo(0, 376); x.lineTo(110, 170); x.lineTo(256, 376); x.fill(); } x.fillStyle = n % 2 ? '#f6efdc' : '#1c1a18'; x.textAlign = 'center'; x.font = '400 40px "Abril Fatface"'; x.fillText(['La marea', 'El faro', 'Atlas', 'Ceniza', 'Mapas', 'Trece lunas'][n % 6], 128, 80, 216); x.font = '400 19px Overpass'; x.fillText(['R. Alcina', 'M. Ferrer', 'J. Oliver'][n % 3], 128, 118); }));
 /** Pizarra con la carta. */
 function board(R: Room, name: string) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 640; const x = c.getContext('2d')!; x.fillStyle = '#1d2321'; x.fillRect(0, 0, 512, 640); x.fillStyle = 'rgba(255,255,255,.03)'; for (let i = 0; i < 60; i++) x.fillRect(Math.random() * 500, Math.random() * 630, 90, 8);
-  x.fillStyle = '#efe9da'; x.textAlign = 'center'; x.font = '400 54px Lobster'; x.fillText(name, 256, 84, 460); x.font = '400 34px Lobster'; ['Especial del día', 'Sopa de la casa', 'Pescado de lonja', 'Arroz al horno', 'Postre casero', 'Café incluido'].forEach((t, i) => x.fillText(t, 256, 170 + i * 72)); x.fillStyle = '#d9a441'; x.fillRect(150, 108, 212, 3);
+  x.fillStyle = '#efe9da'; x.textAlign = 'center'; x.font = '400 54px Lobster'; x.fillText(name, 256, 84, 460); x.font = '400 34px Lobster'; ['Especial del día', 'Sopa de la casa', 'Pescado de lonja', 'Arroz al horno', 'Postre casero', 'Café incluido'].forEach((l, i) => x.fillText(pt(l), 256, 170 + i * 72)); x.fillStyle = '#d9a441'; x.fillRect(150, 108, 212, 3);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; R.frame(0.9, 1.12, 0, 1.45, 0.02, 0, t);
 }
 /** Televisor encendido; `i` cambia la imagen. */

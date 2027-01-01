@@ -117,11 +117,11 @@ export function dockCranes(p: CityPlan, B: Batcher) {
   B.frame = null;
 }
 
-export function greens(p: CityPlan, B: Batcher, group: THREE.Group) {
+export function greens(p: CityPlan, B: Batcher, group: THREE.Group, each: (m: THREE.Mesh) => void) {
   p.greens.forEach((g, i) => { const x = g.q[0][0], z = g.q[0][1]; B.get(g.path ? 'path' : 'grass', x, z).poly(g.q, CURB + (g.path ? 0.02 + (i % 5) * 0.002 : 0.01), 1 / 4, WHITE); });
   const stone = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })), water = patch(new THREE.MeshStandardMaterial({ color: 0x1c3a42, roughness: 0.05, metalness: 0.2 })), made = new Map<number, ReturnType<typeof Props.fountain>>();
   const ob = Props.merged([new THREE.CylinderGeometry(0.42, 0.78, 8.6, 4).rotateY(Math.PI / 4).translate(0, 5.2, 0), new THREE.ConeGeometry(0.42, 0.8, 4).rotateY(Math.PI / 4).translate(0, 9.9, 0), Props.boxAt(1.9, 1.2, 1.9, 0, 0.5, 0)].map((q) => Kit.tint(q, 0xc9c4b8)));
-  const put = (g: THREE.BufferGeometry, m: THREE.Material, x: number, z: number) => { const q = new THREE.Mesh(g, m); q.position.set(x, CURB, z); q.castShadow = q.receiveShadow = true; group.add(q); };
+  const put = (g: THREE.BufferGeometry, m: THREE.Material, x: number, z: number) => { const q = new THREE.Mesh(g, m); q.position.set(x, CURB, z); q.castShadow = q.receiveShadow = true; group.add(q); g.computeBoundingSphere(); each(q); };
   for (const f of p.fountains) { let q = made.get(f.r); if (!q) made.set(f.r, (q = Props.fountain(f.r))); put(q.stone, stone, f.x, f.z); put(q.water, water, f.x, f.z); if (f.obelisk) put(ob, stone, f.x, f.z); }
   for (const h of p.hedges) { B.frame = h.f; B.get('hedge', (h.x0 + h.x1) / 2, (h.z0 + h.z1) / 2).box(h.x0, h.f.y ? -1.6 : -0.1, h.z0, h.x1, 1.15, h.z1, 0.9, WHITE, false); }
   B.frame = null;

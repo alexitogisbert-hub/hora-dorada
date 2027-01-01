@@ -138,10 +138,10 @@ export class Hud {
   /** Fundido a negro y vuelta. */
   fade(on: boolean) { this.black.style.opacity = on ? '1' : '0'; }
 
-  shop(o: { title: string; note: string; money: number; items: { id: string; name: string; desc: string; price: number; state: 'libre' | 'puesto' | 'caro' }[]; back: string }, cb: { buy(id: string): void; close(): void }) {
+  shop(o: { title: string; note: string; money: number; items: { id: string; name: string; desc: string; price: number; state: 'libre' | 'puesto' | 'caro' }[]; back: string; pt?: boolean }, cb: { buy(id: string): void; close(): void }) {
     const top = this.overlay?.querySelector('.panel')?.scrollTop ?? 0;
     const e = this.open(el('screen', `<div class="panel"><h2>${o.title}</h2><div class="cash">${formatMoney(o.money)}</div><p class="note">${o.note}</p><div class="list">${o.items.map((i) =>
-      `<div class="up"><b>${i.name}</b><small>${i.desc}</small><button class="btn" data-id="${i.id}" ${i.state === 'libre' ? '' : 'disabled'}>${i.state === 'puesto' ? 'Lo tienes' : i.price ? formatMoney(i.price) : 'Gratis'}</button></div>`).join('')}</div>
+      `<div class="up"><b>${i.name}</b><small>${i.desc}</small><button class="btn" data-id="${i.id}" ${i.state === 'libre' ? '' : 'disabled'}>${i.state === 'puesto' ? (o.pt ? 'Já é seu' : 'Lo tienes') : i.price ? formatMoney(i.price) : o.pt ? 'Grátis' : 'Gratis'}</button></div>`).join('')}</div>
       <p style="margin:26px 0 0"><button class="btn alt go">${o.back}</button></p></div>`));
     e.querySelector('.panel')!.scrollTop = top;
     e.onclick = (ev) => { const b = (ev.target as HTMLElement).closest('button'); if (!b) return; if (b.dataset.id) cb.buy(b.dataset.id); else cb.close(); };

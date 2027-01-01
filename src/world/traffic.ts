@@ -99,8 +99,9 @@ export class Traffic {
     };
     const plate = patch(new THREE.MeshStandardMaterial({ map: plateAtlas(), roughness: 0.45 }), 'plate');
     for (const m of this.models) {
-      const set = { paint: mk(m.paint, paint, true), trim: mk(m.trim, trim, false), glass: mk(m.glass, glass, false), head: mk(m.head, glow(), false), tail: mk(m.tail, glow(), false), wheels: mk(m.wheels, trim, true), plates: mk(m.plates, plate, false) };
-      set.trim.receiveShadow = true; set.glass.renderOrder = 1;
+      const set = { paint: mk(m.paint, paint, true), trim: mk(m.trim, trim, false), glass: mk(m.glass, glass, false), head: mk(m.head, glow(), false), tail: mk(m.tail, glow(), false), wheels: mk(m.wheels, trim, false), plates: mk(m.plates, plate, false) };
+      set.trim.receiveShadow = set.wheels.receiveShadow = true; // estas ruedas son las de lejos: su sombra ya la da la carrocería
+      set.glass.renderOrder = 1;
       for (const q of [set.paint, set.head, set.tail, set.plates]) q.setColorAt(0, new THREE.Color(1, 1, 1));
       this.meshes.push(set);
     }

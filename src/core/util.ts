@@ -41,4 +41,4 @@ export function makeRng(seed: number): Rng {
   return f;
 }
 
-export const formatMoney = (n: number) => Math.round(n).toLocaleString('es-ES', { useGrouping: 'always' } as never) + ' €';
+export const formatMoney = (n: number) => (Math.round(n) < 0 ? '-' : '') + 'R$\u00a0' + Math.abs(Math.round(n)).toLocaleString('es-ES', { useGrouping: 'always' } as never);

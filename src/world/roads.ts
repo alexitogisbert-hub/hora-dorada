@@ -21,7 +21,7 @@ function along(p: CityPlan, e: Edge, s0: number, s1: number, o0: number, o1: num
 export function roadSurface(p: CityPlan, B: Batcher, group: THREE.Group, asphalt: Pbr, earth: Pbr, each: (m: THREE.Mesh) => void) {
   const road = patch(new THREE.MeshStandardMaterial({ map: asphalt.map, normalMap: asphalt.normalMap, roughnessMap: asphalt.orm, roughness: 1, normalScale: new THREE.Vector2(0.9, 0.9) }), 'road');
   // los cascos se cortan en losas para que la interpolación de la niebla sea precisa y se descarten fuera de cámara
-  const T = 96, tiles = new Map<string, { q: P[]; y: number[] | null }[]>(), put = (q: P[], y: number[] | null = null, dirt = false) => { const cx = q.reduce((s, v) => s + v[0], 0) / q.length, cz = q.reduce((s, v) => s + v[1], 0) / q.length, k = `${Math.floor(cx / T / 2)},${Math.floor(cz / T / 2)}${dirt ? 't' : ''}`; tiles.has(k) ? tiles.get(k)!.push({ q, y }) : tiles.set(k, [{ q, y }]); };
+  const T = 96, tiles = new Map<string, { q: P[]; y: number[] | null }[]>(), put = (q: P[], y: number[] | null = null, dirt = false) => { const cx = q.reduce((s, v) => s + v[0], 0) / q.length, cz = q.reduce((s, v) => s + v[1], 0) / q.length, k = `${Math.floor(cx / T / 5)},${Math.floor(cz / T / 5)}${dirt ? 't' : ''}`; tiles.has(k) ? tiles.get(k)!.push({ q, y }) : tiles.set(k, [{ q, y }]); };
   for (const O of p.towns) {
     const x0 = Math.min(...O.map((v) => v[0])), x1 = Math.max(...O.map((v) => v[0])), z0 = Math.min(...O.map((v) => v[1])), z1 = Math.max(...O.map((v) => v[1]));
     for (let x = x0; x < x1; x += T) for (let z = z0; z < z1; z += T) { let q = clip(O, -1, 0, -x); q = clip(q, 1, 0, x + T); q = clip(q, 0, -1, -z); q = clip(q, 0, 1, z + T); if (q.length > 2 && Math.abs(area(q)) > 0.5) put(q); }
@@ -141,14 +141,14 @@ export function markings(p: CityPlan, B: Batcher) {
 
 /** Un semáforo por llegada. `phase(cruce, tramo)`: 0 rojo, 1 ámbar, 2 verde. */
 export type SignalFn = (node: number, edge: number) => 0 | 1 | 2;
-export function trafficSignals(p: CityPlan, group: THREE.Group, metal: THREE.Material, scatter: (list: PropAt[], g: THREE.BufferGeometry, m: THREE.Material) => void): (f: SignalFn, x: number, z: number) => void {
-  const { pole, heads } = Props.trafficLight(), list: PropAt[] = [], who: { n: number; e: number }[] = [];
+export function trafficSignals(p: CityPlan, group: THREE.Group, metal: THREE.Material, scatter: (list: PropAt[], g: THREE.BufferGeometry, m: THREE.Material, longe: THREE.BufferGeometry) => void): (f: SignalFn, x: number, z: number) => void {
+  const { pole, heads, longe } = Props.trafficLight(), list: PropAt[] = [], who: { n: number; e: number }[] = [];
   for (const n of p.net.nodes) if (n.lights) for (const id of n.es) {
     const e = p.net.edges[id], end = e.b === n.id; if (e.oneway && !end) continue; const s = end ? e.len - e.sb - 5.6 : e.sa + 5.6; p.net.at(e, s, 0, S); const d = end ? 1 : -1, dx = S.hx * d, dz = S.hz * d, o = e.w / 2 + 0.7;
     list.push({ x: S.x - dz * o, z: S.z + dx * o, r: Math.atan2(-dx, -dz), s: 1, y: CURB }); who.push({ n: n.id, e: id });
     const a = list[list.length - 1]; p.boxes.push({ x0: a.x - 0.14, x1: a.x + 0.14, z0: a.z - 0.14, z1: a.z + 0.14, y0: 0, y1: 6, kind: 'pole' });
   }
-  scatter(list, pole, metal);
+  scatter(list, pole, metal, longe);
   // las lentes se agrupan en un puñado de copias que siguen al jugador
   const MAX = 140, per = heads.length * 3, m = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 14), new THREE.MeshBasicMaterial({ toneMapped: false }), MAX * per), e = new THREE.Object3D(), root = new THREE.Object3D(); root.add(e); m.frustumCulled = false; m.count = 0; group.add(m);
   const mats = list.flatMap((a) => { root.position.set(a.x, a.y, a.z); root.rotation.y = a.r; return heads.flatMap(([x, y, z, r]) => [0, 1, 2].map((k) => { e.position.set(x, y + (1 - k) * r * 2.75, z); e.scale.setScalar(r); root.updateMatrixWorld(true); return e.matrixWorld.clone(); })); });

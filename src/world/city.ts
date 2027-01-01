@@ -103,7 +103,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   for (const b of plan.buildings) { B.frame = b.f; building(plan, b, B, rng, roofs); }
   B.frame = null;
   garages(plan, B);
-  greens(plan, B, group); sheds(plan, B); dockCranes(plan, B);
+  greens(plan, B, group, (m) => details.push({ m, far: 600, near: 0, at: m.position })); sheds(plan, B); dockCranes(plan, B);
   const late: (() => void)[] = [], flow = wildMeshes(plan, B, (list, g, m, far, cast = false, tints) => late.push(() => scatter(group, list, g, m, cast, tints, far)), (m, far) => { m.geometry.computeBoundingSphere(); group.add(m); details.push({ m, far, near: 0 }); }, rockP, leafMat, sea, kit);
   const FB = new Batcher(); FB.mute = R.solar; houses(plan, B, FB); churches(plan, B);
   placeDecals(plan, B);
@@ -149,20 +149,20 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   K(alley.dumpsters, Kit.dumpster(), 90, [0x2f6b46, 0x2c4f7c, 0x8a5a24, 0x4b5054]); K(alley.lamps, lamp.body, 75);
   K(street.cabinets, Kit.cabinet(), 90, [0xffffff, 0xd8d2c0]); K(street.planters, Kit.planter(), 110); K(street.racks, Kit.bikeRack(), 80); K(street.shelters, stop.frame, 200);
   const ad = Tex.adPanel();
-  scatter(group, street.shelters, stop.ad, patch(new THREE.MeshStandardMaterial({ map: ad, emissiveMap: ad, emissive: 0xffffff, emissiveIntensity: 2.2, roughness: 0.2 }), 'night'), false);
-  scatter(group, street.shelters, stop.glass, patch(new THREE.MeshStandardMaterial({ color: 0x9fb4bb, transparent: true, opacity: 0.22, roughness: 0.04, metalness: 0.2, depthWrite: false })), false);
+  scatter(group, street.shelters, stop.ad, patch(new THREE.MeshStandardMaterial({ map: ad, emissiveMap: ad, emissive: 0xffffff, emissiveIntensity: 2.2, roughness: 0.2 }), 'night'), false, undefined, 600, 1200);
+  scatter(group, street.shelters, stop.glass, patch(new THREE.MeshStandardMaterial({ color: 0x9fb4bb, transparent: true, opacity: 0.22, roughness: 0.04, metalness: 0.2, depthWrite: false })), false, undefined, 600, 1200);
   scatter(group, street.planters, Flora.shrub(77, 0.72, 0.62, 0.3, 26, 1, 0.55), leafMat, true, undefined, 120);
-  scatter(group, alley.lamps, lamp.head, lampGlow, false);
-  scatter(group, plan.lamps, lp.pole, metalMat, true, undefined, 650);
-  scatter(group, plan.lamps, lp.head, lampGlow, false, undefined, 900);
+  { lamp.head.computeBoundingBox(); const q = lamp.head.boundingBox!, c = q.getCenter(new THREE.Vector3()), d = q.getSize(new THREE.Vector3()).multiplyScalar(0.84); postes(group, alley.lamps, lamp.head, new THREE.BoxGeometry(d.x, d.y, d.z).translate(c.x, c.y, c.z), lampGlow, false, 700); }
+  postes(group, plan.lamps, lp.pole, lp.longe, metalMat, true, 650);
+  scatter(group, plan.lamps, lp.head, lampGlow, false, undefined, 900, 1200);
   const barkT = Tex.bark(), woodMat = patch(new THREE.MeshStandardMaterial({ map: barkT.map, normalMap: barkT.normalMap, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95, vertexColors: true }));
   const palmMat = patch(new THREE.MeshStandardMaterial({ map: Tex.palmFrond(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.6, vertexColors: true }), 'foliage');
   const form = (f: Flora.Form, leaf: THREE.Material): Shape => ({ near: [[f.near.wood, woodMat], [f.near.leaves, leaf]], mid: [[f.mid.wood, woodMat], [f.mid.leaves, leaf]], far: f.far });
   // cada barrio tiene su especie, como en una ciudad de verdad; dentro, dos portes distintos
   // en la selva y la mata atlántica manda el verde oscuro; en el cerrado, flores de vez en cuando
   const wildKind = (a: PropAt) => { const b = biome(a.x, a.z), h = hash(Math.floor(a.x / 9) + 3, Math.floor(a.z / 9) - 5); return Math.max(b.rain, b.coast) > 0.4 ? (h < 0.34 ? 0 : 1) : h < 0.55 ? 0 : h < 0.86 ? 1 : 2; };
-  const streets = plan.trees.filter((a) => plan.land.inTown(a.x, a.z) && !R.quadra(a.x, a.z)), wild = plan.trees.filter((a) => !plan.land.inTown(a.x, a.z)), species = (['platano', 'laurel', 'jacaranda'] as const).map((k, i) => [0, 1].map((v) => form(Flora.tree(k, 300 + i * 10 + v), leafMat)));
-  lod(group, streets, species, leafMat); lod(group, wild, species, leafMat, wildKind);
+  const streets = plan.trees.filter((a) => plan.land.inTown(a.x, a.z) && !R.quadra(a.x, a.z)), ruas = new Set(streets), wild = plan.trees.filter((a) => !plan.land.inTown(a.x, a.z)), species = (['platano', 'laurel', 'jacaranda'] as const).map((k, i) => [0, 1].map((v) => form(Flora.tree(k, 300 + i * 10 + v), leafMat)));
+  lod(group, [...streets, ...wild], species, leafMat, (a) => (ruas.has(a) ? porBairro(a, 3) : wildKind(a)));
   const pineMat = patch(new THREE.MeshStandardMaterial({ map: Tex.pineBranch(), alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.8, vertexColors: true }), 'foliage');
   lod(group, plan.wild.pines, [[0, 1, 2].map((v) => { const t = pine(400 + v); return { mid: [[t.wood, woodMat], [t.leaves, pineMat]], far: pineFar() } as Shape; })], pineMat);
   lod(group, plan.wild.mangroves, [[0, 1].map((v) => form(Flora.tree('mangle', 340 + v), leafMat))], leafMat);
@@ -180,7 +180,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   scatter(group, plan.bollards, Props.bollard(), furniture, true, undefined, 130);
   grassTufts(plan, group);
 
-  const signals = trafficSignals(plan, group, metalMat, (l, g, m) => scatter(group, l, g, m, true));
+  const signals = trafficSignals(plan, group, metalMat, (l, g, m, longe) => postes(group, l, g, longe, m, true, 900));
   // una textura de luz por comarca; se sube a la tarjeta la primera vez que se pisa
   const night = plan.lit.map((r, i) => lightMap(plan, solto.luz, r, Math.min(2560, Math.round(Math.max(r.x1 - r.x0, r.z1 - r.z0) * (i < 9 ? 2.5 : 1.8))))), light = (x: number, z: number) => { const n = night[regionOf(x, z)]; if (U.uLightMap.value !== n.t) { U.uLightMap.value = n.t; U.uLmRect.value.copy(n.rect); } }; light(...HOME);
   // las superficies que usan el reflejo no pueden dibujarse dentro de él
@@ -510,34 +510,47 @@ function instances(list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material,
   return m;
 }
 /** Piezas que solo se dibujan entre dos distancias (`near` y `far`, en metros). */
-interface Detail { m: THREE.Mesh; far: number; near: number; /** Lote grande que la sustituye de lejos. */ up?: THREE.Mesh }
+interface Detail { m: THREE.Mesh; far: number; near: number; /** Lote grande que la sustituye de lejos. */ up?: THREE.Mesh; /** Centro en el mundo, si la geometría no está ya en su sitio. */ at?: THREE.Vector3 }
 const details: Detail[] = [];
 /** Metros a los que deja de dibujarse cada material: lo que ya no se distingue o se come la bruma. */
 const REACH: Record<string, number> = { 'concrete+': 210, 'rail+': 210, 'metal+': 210, rodada: 130, decal: 240, rail: 380, paint: 430, piscina: 480, path: 480, hedge: 520, warm: 600, metal: 650, 'reboco+': 230, guarda: 420, letra: 260, rede: 160, cobogo: 700, lona: 260, grass: 750, sign: 800, lot: 800, paving: 900, ondas: 900, manchas: 900, gravel: 900 };
 export function cullDetails(cam: THREE.Vector3, k: number) {
-  for (const { m, far, near, up } of details) { if (up?.visible) { m.visible = false; continue; } const s = m instanceof THREE.InstancedMesh ? m.boundingSphere! : m.geometry.boundingSphere!, d = s.center.distanceTo(cam) - s.radius; m.visible = d < far * k && (!near || d >= near * k); }
+  for (const { m, far, near, up, at } of details) { if ((m.userData.tapa = !!up && (up.visible || up.userData.tapa))) { m.visible = false; continue; } const s = m instanceof THREE.InstancedMesh ? m.boundingSphere! : m.geometry.boundingSphere!, d = (at ?? s.center).distanceTo(cam) - s.radius; m.visible = d < far * k && (!near || d >= near * k); if (m.userData.sombra) m.castShadow = d < m.userData.sombra; }
 }
+/** Un lote mayor no debe llevar más lejos lo que contiene: pasado `far` desde su centro, mandan los lotes pequeños. */
+const aCentro = (m: THREE.Mesh, far: number, lado: number) => Math.max(LOD_TREE + 60, far + lado * 0.7 - (m as THREE.InstancedMesh).boundingSphere!.radius);
 const sectors = (list: PropAt[], size: number) => { const by = new Map<string, PropAt[]>(); for (const a of list) { const k = `${Math.floor(a.x / size)},${Math.floor(a.z / size)}`; by.has(k) ? by.get(k)!.push(a) : by.set(k, [a]); } return by.values(); };
+/** Triángulos a partir de los cuales una pieza va en lotes pequeños: en uno grande, las copias que quedan fuera de plano cuestan más que la orden que ahorran. */
+const PESADA = 200;
 /** Reparte instancias por sectores para que se descarten fuera de cámara. */
-function scatter(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, tints?: number[], far = 0, size = 48) {
-  const small = far > 0 && far < 600; for (const l of sectors(list, small ? size : 200)) { const m = instances(l, g, mat, tints); m.castShadow = cast; m.receiveShadow = cast || small; group.add(m); if (far) { if (small) m.layers.set(1); details.push({ m, far, near: 0 }); } }
+function scatter(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, tints?: number[], far = 0, size = far < 60 || (g.index ?? g.attributes.position).count > PESADA * 3 ? 48 : far >= 250 ? 192 : 96) {
+  g.computeBoundingSphere(); const small = far > 0 && far < 600, sombra = 30 + 20 * g.boundingSphere!.radius; // más allá, la sombra de una pieza de ese tamaño ya no se distingue
+  for (const l of sectors(list, small ? size : Math.max(size, 400))) { const m = instances(l, g, mat, tints); m.castShadow = cast; m.receiveShadow = cast || small; group.add(m); if (far) { if (small) { m.layers.set(1); if (cast) m.userData.sombra = sombra; } details.push({ m, far, near: 0 }); } }
+}
+/** Farolas y semáforos: modelo entero de cerca y, más allá, un trazo sencillo en lotes de 200, 400 y 800 m. */
+function postes(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, longe: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, far: number) {
+  const put = (l: PropAt[], q: THREE.BufferGeometry, near: number, to: number, sombra: boolean, up?: THREE.Mesh) => { const m = instances(l, q, mat); m.castShadow = sombra; m.receiveShadow = sombra; group.add(m); details.push({ m, far: near ? aCentro(m, to, 200) : to, near, up }); return m; };
+  for (const todo of sectors(list, 800)) { const topo = put(todo, longe, LOD_TREE, far, false); for (const all of sectors(todo, 400)) { const up = put(all, longe, LOD_TREE, far, false, topo); for (const l of sectors(all, 200)) { put(l, g, 0, LOD_TREE, cast, up); put(l, longe, LOD_TREE, far, false, up); } } }
 }
 /** Una planta en sus tres detalles; `near` y `far` son opcionales. */
 interface Shape { near?: [THREE.BufferGeometry, THREE.Material][]; mid: [THREE.BufferGeometry, THREE.Material][]; far: THREE.BufferGeometry | null }
 /** Metros desde el borde del sector: detalle entero, malla media y, más allá, pocas tarjetas. */
 const LOD_NEAR = 4, LOD_TREE = 105;
+const porBairro = (a: PropAt, n: number) => { const h = hash(Math.floor(a.x / 160) + 3, Math.floor(a.z / 160) - 5); return n === 3 ? (h < 0.42 ? 0 : h < 0.8 ? 1 : 2) : Math.min(n - 1, Math.floor(h * n)); };
 /** `kinds[especie][porte]`: la especie va por barrios de 160 m y el porte, por ejemplar. */
-function lod(group: THREE.Group, list: PropAt[], kinds: Shape[][], lowMat: THREE.Material, kindAt = (a: PropAt) => { const h = hash(Math.floor(a.x / 160) + 3, Math.floor(a.z / 160) - 5); return kinds.length === 3 ? (h < 0.42 ? 0 : h < 0.8 ? 1 : 2) : Math.min(kinds.length - 1, Math.floor(h * kinds.length)); }, trozo = 80) {
+function lod(group: THREE.Group, list: PropAt[], kinds: Shape[][], lowMat: THREE.Material, kindAt = (a: PropAt) => porBairro(a, kinds.length), trozo = 80) {
   const seedAt = (a: PropAt, n: number) => Math.floor(hash(a.z * 1.7, a.x + 11) * n) % n;
-  const put = (own: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, near: number, far: number, cast: boolean, up?: THREE.Mesh) => { const m = instances(own, g, mat, undefined, true); m.castShadow = cast; m.receiveShadow = true; group.add(m); details.push({ m, far, near, up }); return m; };
+  const put = (own: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, near: number, far: number, cast: boolean, up?: THREE.Mesh) => { const m = instances(own, g, mat, undefined, true); m.castShadow = cast; m.receiveShadow = true; group.add(m); details.push({ m, far: near === LOD_TREE ? aCentro(m, far, trozo) : far, near, up }); return m; };
   kinds.forEach((seeds, k) => {
     const low = seeds[0].far;
-    for (const all of sectors(list.filter((a) => kindAt(a) === k), 320)) {
-      const up = low ? put(all, low, lowMat, 330, 1400, false) : undefined; if (up) up.receiveShadow = false;
-      for (const l of sectors(all, trozo)) {
+    for (const grande of sectors(list.filter((a) => kindAt(a) === k), 640)) {
+      // las copas lejanas son las mismas tarjetas en lotes cada vez mayores: 80, 160, 320 y 640 m
+      const topo = low ? put(grande, low, lowMat, LOD_TREE, 1400, false) : undefined;
+      for (const all of sectors(grande, 320)) { const todo = low ? put(all, low, lowMat, LOD_TREE, 1400, false, topo) : undefined;
+      for (const meio of trozo < 160 ? sectors(all, 160) : [all]) { const up = low && meio !== all ? put(meio, low, lowMat, LOD_TREE, 1400, false, todo) : todo; for (const l of sectors(meio, trozo)) {
         seeds.forEach((s, v) => { const own = l.filter((a) => seedAt(a, seeds.length) === v); if (!own.length) return; for (const [g, mat] of s.near ?? []) put(own, g, mat, 0, LOD_NEAR, true, up); for (const [g, mat] of s.mid) put(own, g, mat, s.near ? LOD_NEAR : 0, low ? LOD_TREE : 420, true, up); });
         if (low) put(l, low, lowMat, LOD_TREE, 1400, false, up);
-      }
+      } } }
     }
   });
 }

@@ -48,12 +48,12 @@ const SHOPS: Shop[] = [
   { name: 'Padaria Estrela do Mar', sub: 'pães · café · sucos', font: F.seria, size: 42, sign: 'letras', bg: '#274a3c', ink: '#f3dfae', frame: '#274a3c', goods: 'pan', wall: '#dcc08c', door: 0 },
   { name: 'SUCOS IPÊ', sub: 'açaí · vitaminas', font: F.alta, size: 58, sign: 'cajon', bg: '#2f8f3f', ink: '#fff2b0', frame: '#f1f1ec', goods: 'fruta', wall: '#e5e7c8', door: 1 },
   { name: 'maré alta', sub: 'moda praia', font: F.fina, size: 52, sign: 'letras', bg: '#e9dcc6', ink: '#0e6f78', frame: '#cdbb9c', goods: 'ropa', wall: '#f3ead9', door: 2 },
-  { name: 'Hortifruti Jurema', font: F.via, size: 42, sign: 'pintado', bg: '#f4efdf', ink: '#2c7a35', frame: '#4f7a36', goods: 'fruta', wall: '#d3d8b2', door: 0 },
-  { name: 'Churrascaria Querência', sub: 'rodízio', font: F.gorda, size: 38, sign: 'letras', bg: '#4a2a1a', ink: '#f2c56b', frame: '#33190f', goods: 'comedor', wall: '#b5855a', door: 1 },
+  { name: 'Quitanda Jurema', font: F.via, size: 42, sign: 'pintado', bg: '#f4efdf', ink: '#2c7a35', frame: '#4f7a36', goods: 'fruta', wall: '#d3d8b2', door: 0 },
+  { name: 'Churrascaria Brasamar', sub: 'rodízio', font: F.gorda, size: 38, sign: 'letras', bg: '#4a2a1a', ink: '#f2c56b', frame: '#33190f', goods: 'comedor', wall: '#b5855a', door: 1 },
   { name: 'Livraria Ladeira', sub: 'livros · revistas', font: F.seria, size: 44, sign: 'pintado', bg: '#1e3f66', ink: '#f0e6cd', frame: '#1e3f66', goods: 'libros', wall: '#c2a67c', door: 0 },
   { name: 'Sandálias Tucano', font: F.cinta, size: 56, sign: 'cajon', bg: '#f08a24', ink: '#ffffff', frame: '#e8e4da', goods: 'zapatos', wall: '#f0dfbd', door: 1 },
   { name: 'Onda Certa', sub: 'bike · skate · surf', font: F.redonda, size: 42, sign: 'pintado', bg: '#0f6c86', ink: '#f6f1df', frame: '#123c49', goods: 'bicis', wall: '#c5d6d8', door: 0 },
-  { name: 'Ótica Boa Vista', font: F.fina, size: 48, sign: 'letras', bg: '#dfe5e6', ink: '#1d3a5f', frame: '#9aa2a6', goods: 'gafas', wall: '#edf0f0', door: 2 },
+  { name: 'Ótica Clarimar', font: F.fina, size: 48, sign: 'letras', bg: '#dfe5e6', ink: '#1d3a5f', frame: '#9aa2a6', goods: 'gafas', wall: '#edf0f0', door: 2 },
 ];
 const W = 800, H = 475, BAND = 92;
 

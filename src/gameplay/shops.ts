@@ -4,7 +4,7 @@ import type { SaveData } from '../core/save';
 export type Extra = 'tele' | 'plantas' | 'libros' | 'radio' | 'camara' | 'flores';
 export interface Item { id: string; name: string; desc: string; price: number; heal?: number; extra?: Extra; jacket?: number; trousers?: number; shoes?: boolean }
 export type Layout = 'bar' | 'farmacia' | 'comida' | 'libros' | 'ropa' | 'zapatos' | 'aparatos' | 'flores';
-export interface Shop { layout: Layout; note: string; items: Item[] }
+export interface Shop { layout: Layout; note: string; /** Panel en portugués. */ pt?: boolean; items: Item[] }
 
 /** Ropa: color y fuerza del tinte sobre la prenda original. */
 export const JACKETS: { name: string; hex: number }[] = [{ name: 'Vaquera azul', hex: -1 }, { name: 'Vaquera negra', hex: 0x16171a }, { name: 'Granate', hex: 0x5a1218 }, { name: 'Verde oliva', hex: 0x3f4426 }, { name: 'Camel', hex: 0x8a5a2c }, { name: 'Gris claro', hex: 0x8d9092 }];
@@ -12,6 +12,9 @@ export const TROUSERS: { name: string; hex: number }[] = [{ name: 'Vaquero lavad
 const JACKET_COST = 90, TROUSERS_COST = 70;
 
 const food = (...l: [string, number, number][]): Item[] => l.map(([name, price, heal]) => ({ id: name, name, desc: `Recupera ${heal} de salud`, price, heal }));
+/** Negocios de Río: carta y género en portugués. */
+const comida = (...l: [string, number, number][]): Item[] => l.map(([name, price, heal]) => ({ id: name, name, desc: `Recupera ${heal} de saúde`, price, heal }));
+const CALCAS = ['Jeans claro', 'Jeans escuro', 'Preta', 'Cáqui', 'Cinza'];
 /** El número es el del local en el atlas de escaparates. */
 export const SHOPS: Record<number, Shop> = {
   0: { layout: 'bar', note: 'Cocina abierta todo el día.', items: food(['Tapa de tortilla', 4, 18], ['Bocadillo de lomo', 7, 36], ['Menú del día', 13, 80]) },
@@ -29,14 +32,14 @@ export const SHOPS: Record<number, Shop> = {
   21: { layout: 'bar', note: 'Cocina hasta medianoche.', items: food(['Rollitos', 4, 18], ['Arroz tres delicias', 7, 40], ['Menú para dos', 16, 100]) },
   23: { layout: 'ropa', note: 'Pantalones a medida.', items: TROUSERS.map((j, i) => ({ id: 't' + i, name: j.name, desc: i ? 'Pantalón' : 'El que llevabas', price: i ? TROUSERS_COST : 0, trousers: i })) },
   24: { layout: 'bar', note: 'Cocina casera.', items: food(['Lentejas', 8, 46], ['Ración de paella', 12, 75]) },
-  25: { layout: 'bar', note: 'Chope gelado e petisco na hora.', items: food(['Bolinho de bacalhau', 4, 18], ['Pastel de camarão', 6, 32], ['Prato feito', 12, 80]) },
-  26: { layout: 'farmacia', note: 'Aberta 24 horas.', items: food(['Curativos', 6, 30], ['Kit de primeiros socorros', 22, 200]) },
-  27: { layout: 'comida', note: 'Pão quentinho a toda hora.', items: food(['Pão de queijo', 2, 10], ['Coxinha', 4, 22], ['Misto quente com suco', 8, 46]) },
-  28: { layout: 'comida', note: 'Sucos feitos na hora.', items: food(['Suco de maracujá', 3, 16], ['Açaí na tigela', 7, 40]) },
-  29: { layout: 'ropa', note: 'Moda praia.', items: TROUSERS.map((j, i) => ({ id: 't' + i, name: j.name, desc: i ? 'Pantalón' : 'El que llevabas', price: i ? TROUSERS_COST : 0, trousers: i })) },
-  30: { layout: 'comida', note: 'Fruta da estação.', items: food(['Banana', 1, 6], ['Água de coco', 3, 18], ['Salada de frutas', 6, 32]) },
-  31: { layout: 'bar', note: 'Rodízio completo.', items: food(['Picanha no prato', 11, 65], ['Rodízio', 18, 120]) },
-  33: { layout: 'zapatos', note: 'Calçado para andar muito.', items: [{ id: 'shoes', name: 'Zapatillas de correr', desc: 'Corres un 8 % más rápido, para siempre', price: 220, shoes: true }] },
+  25: { layout: 'bar', note: 'Chope gelado e petiscos feitos na hora.', pt: true, items: comida(['Bolinho de bacalhau', 4, 18], ['Pastel de camarão', 6, 32], ['Prato feito', 12, 80]) },
+  26: { layout: 'farmacia', note: 'Aberta 24 horas.', pt: true, items: comida(['Curativos', 6, 30], ['Kit de primeiros socorros', 22, 200]) },
+  27: { layout: 'comida', note: 'Pão quentinho a toda hora.', pt: true, items: comida(['Pão de queijo', 2, 10], ['Coxinha', 4, 22], ['Misto quente com suco', 8, 46]) },
+  28: { layout: 'comida', note: 'Sucos feitos na hora.', pt: true, items: comida(['Suco de maracujá', 3, 16], ['Açaí na tigela', 7, 40]) },
+  29: { layout: 'ropa', note: 'Roupa leve para o calor. Pode trocar aqui mesmo.', pt: true, items: TROUSERS.map((_, i) => ({ id: 't' + i, name: CALCAS[i], desc: i ? 'Calça' : 'A que você já usava', price: i ? TROUSERS_COST : 0, trousers: i })) },
+  30: { layout: 'comida', note: 'Frutas da estação.', pt: true, items: comida(['Banana', 1, 6], ['Água de coco', 3, 18], ['Salada de frutas', 6, 32]) },
+  31: { layout: 'bar', note: 'Carnes na brasa o dia todo.', pt: true, items: comida(['Picanha na chapa', 11, 65], ['Rodízio de carnes', 18, 120]) },
+  33: { layout: 'zapatos', note: 'Calçados para andar muito.', pt: true, items: [{ id: 'shoes', name: 'Tênis de corrida', desc: 'Você corre 8% mais rápido, para sempre', price: 220, shoes: true }] },
 };
 /** Ya lo tienes o ya lo llevas puesto. */
 export const owned = (s: SaveData, i: Item) => (i.extra ? s.extras.includes(i.extra) : i.shoes ? s.shoes > 0 : i.jacket !== undefined ? s.jacket === i.jacket : i.trousers !== undefined ? s.trousers === i.trousers : false);

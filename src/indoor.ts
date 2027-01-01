@@ -6,6 +6,7 @@ import type { SaveData } from './core/save';
 import { Figure } from './entities/figure';
 import { WalkBody } from './entities/player';
 import { SHOPS } from './gameplay/shops';
+import { falarPt } from './world/rio/idioma';
 import type { Pipeline } from './render/pipeline';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { Furniture } from './world/furniture';
@@ -78,7 +79,7 @@ export class Indoor {
   }
   private build(k: number, save: SaveData): Inside {
     const x = X, z = (k + 1) * 40; let room: Room, clerk: Figure | null = null, head = Math.PI;
-    if (k === HOME) room = homeRoom(save, this.furniture);
+    if (k === HOME) falarPt(false), (room = homeRoom(save, this.furniture));
     else {
       const s = shopRoom(k, SHOPS[k].layout, this.furniture); room = s.room; head = s.clerk.h;
       const rig = this.models.people[CLERKS[k] ?? 0], o = clone(rig.scene); o.scale.setScalar(0.01); clerk = new Figure(o, new Map([...rig.clips].filter(([n]) => n === 'quieto' || n === 'mirar')));

@@ -155,7 +155,7 @@ export class Game {
         hud.announce(j.onFoot ? 'Paquete recogido' : 'Encargo nuevo', j.onFoot ? `Vuelve al coche y llévalo a ${j.target.name}. Paga: ${formatMoney(j.pay)}` : `Entrega en ${j.target.name}. Paga: ${formatMoney(j.pay)}`, 'var(--ink)', 3);
       },
       jobDone: (_j, pay, bonus) => { audio.success(); this.earn(pay + bonus); hud.announce('Entregado', `${formatMoney(pay)} más ${formatMoney(bonus)} por rapidez`, 'var(--ink)', 3); this.path = null; writeSave(save); },
-      jobFail: () => { audio.fail(); hud.announce('Fuera de tiempo', 'Hay más encargos marcados con € en el mapa', 'var(--red)', 3); this.path = null; },
+      jobFail: () => { audio.fail(); hud.announce('Fuera de tiempo', 'Hay más encargos marcados con $ en el mapa', 'var(--red)', 3); this.path = null; },
       radar: (r, _i, kmh, target, ok, record, money) => {
         this.markers.radarFlash(r.x, r.z); audio.camera(); this.pipe.flash = 0;
         if (ok) { this.earn(money); this.combo.add(kmh * 1.5, 'Radar'); audio.success(); }
@@ -202,7 +202,7 @@ export class Game {
     this.input.enabled = true; this.input.clear(); this.input.lock();
     if (this.state !== 'pause') this.rig.cut();
     this.state = 'play'; this.mapOpen = false;
-    if (first) this.hud.announce('Rio de Janeiro', 'Conduce hasta una marca € del mapa para coger un encargo', 'var(--ink)', 5);
+    if (first) this.hud.announce('Rio de Janeiro', 'Conduce hasta una marca $ del mapa para coger un encargo', 'var(--ink)', 5);
   }
   /** Detiene la partida para enseñar una pantalla encima. */
   private hold() {
@@ -283,7 +283,7 @@ export class Game {
   private panel() { this.state = 'shop'; this.hud.show(false); this.input.enabled = false; this.input.clear(); this.input.unlock(); }
   openShop() {
     const k = this.indoor.shop, shop = SHOPS[k], s = this.save; this.panel();
-    const draw = () => this.hud.shop({ title: shopInfo(k).name, note: shop.note, money: s.money, back: 'Volver', items: shop.items.map((i) => ({ id: i.id, name: i.name, desc: i.desc, price: i.price, state: owned(s, i) ? 'puesto' : s.money < i.price || (i.heal && this.hero.health >= this.hero.max) ? 'caro' : 'libre' })) }, {
+    const draw = () => this.hud.shop({ title: shopInfo(k).name, note: shop.note, money: s.money, back: shop.pt ? 'Voltar' : 'Volver', pt: shop.pt, items: shop.items.map((i) => ({ id: i.id, name: i.name, desc: i.desc, price: i.price, state: owned(s, i) ? 'puesto' : s.money < i.price || (i.heal && this.hero.health >= this.hero.max) ? 'caro' : 'libre' })) }, {
       buy: (id) => {
         const i = shop.items.find((q) => q.id === id)!; if (!this.spend(i.price)) return;
         if (i.heal) { this.hero.heal(i.heal); this.audio.eat(); }

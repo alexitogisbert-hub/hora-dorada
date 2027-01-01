@@ -6,13 +6,16 @@ import type { Box } from '../core/collision';
 import { clamp, makeRng, type Rng } from '../core/util';
 import { bevelBox, tint } from './kit';
 import { merged } from './props';
+import { emPt, t } from './rio/idioma';
 import * as Tex from './textures';
 
 type G = THREE.BufferGeometry;
 export type MatName = 'pared' | 'suelo' | 'madera' | 'pintura' | 'metal' | 'tela' | 'piedra' | 'azulejo' | 'cristal' | 'luz' | 'negro' | 'envase' | 'vidrio' | 'fresco' | 'lomo' | 'precio';
 export type Floor = 'cemento' | 'laminado' | 'parque' | 'espiga' | 'baldosa' | 'damero' | 'hidraulico' | 'terrazo';
 
-let packTex: THREE.Texture | undefined, spineTex: THREE.Texture | undefined, priceTex: THREE.Texture | undefined;
+/** Envases en español y en portugués. */
+const packTex: THREE.Texture[] = [];
+let spineTex: THREE.Texture | undefined, priceTex: THREE.Texture | undefined;
 const maps = new Map<string, Tex.Pbr>();
 export const cached = (k: string, f: () => Tex.Pbr) => { let m = maps.get(k); if (!m) maps.set(k, (m = f())); return m; };
 /** Materiales fotoescaneados (Poly Haven, CC0): clave del material → archivo y metros que abarca. */
@@ -86,9 +89,9 @@ function packs(): THREE.Texture {
   for (let k = 0; k < 32; k++) {
     x.save(); x.beginPath(); x.rect((k % 8) * W, Math.floor(k / 8) * H, W, H); x.clip(); x.translate((k % 8) * W, Math.floor(k / 8) * H);
     if (k < 10) { const h = [205, 160, 28, 40, 280, 190, 22, 130, 352, 212][k], col = `hsl(${h},62%,42%)`; x.fillStyle = '#f7f8f6'; x.fillRect(0, 0, W, H); x.fillStyle = col; if (k % 3 === 0) { x.fillRect(0, H * 0.6, W, H); x.beginPath(); x.ellipse(W / 2, H * 0.62, W * 0.75, 60, 0, 0, 7); x.fill(); } else if (k % 3 === 1) x.fillRect(0, 0, W, H * 0.36); else { x.fillRect(0, 0, 44, H); x.fillRect(0, H - 70, W, 70); } x.fillStyle = `hsla(${h + 30},70%,60%,.8)`; x.beginPath(); x.arc(W * 0.7, H * 0.74, 38, 0, 7); x.fill();
-      x.fillStyle = k % 3 === 1 ? '#fff' : `hsl(${h},60%,24%)`; x.font = '800 50px Overpass'; x.fillText(MEDS[k], k % 3 === 2 ? 58 : 20, k % 3 === 1 ? 116 : 190, 184); x.fillStyle = '#5b6468'; x.font = '600 21px Overpass'; x.fillText(['20 comprimidos', '500 mg', 'jarabe 200 ml', 'crema SPF 50'][k % 4], k % 3 === 2 ? 58 : 22, 240, 180); for (let i = 0; i < 3; i++) x.fillRect(k % 3 === 2 ? 58 : 22, 262 + i * 13, 120 - i * 22, 4); }
+      x.fillStyle = k % 3 === 1 ? '#fff' : `hsl(${h},60%,24%)`; x.font = '800 50px Overpass'; x.fillText(t(MEDS[k]), k % 3 === 2 ? 58 : 20, k % 3 === 1 ? 116 : 190, 184); x.fillStyle = '#5b6468'; x.font = '600 21px Overpass'; x.fillText(t(['20 comprimidos', '500 mg', 'jarabe 200 ml', 'crema SPF 50'][k % 4]), k % 3 === 2 ? 58 : 22, 240, 180); for (let i = 0; i < 3; i++) x.fillRect(k % 3 === 2 ? 58 : 22, 262 + i * 13, 120 - i * 22, 4); }
     else if (k < 22) { const q = k - 10, h = [34, 8, 22, 350, 48, 96, 78, 200, 42, 4, 30, 205][q], g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, `hsl(${h},${q % 4 === 3 ? 25 : 68}%,${q % 3 ? 44 : 80}%)`); g.addColorStop(1, `hsl(${h},66%,${q % 3 ? 28 : 62}%)`); x.fillStyle = g; x.fillRect(0, 0, W, H);
-      for (let i = 0; i < 22; i++) { x.fillStyle = `hsla(${h + r.range(-24, 24)},72%,${r.range(38, 78)}%,.85)`; x.beginPath(); x.ellipse(r.range(20, W - 20), r.range(H * 0.62, H * 0.92), r.range(16, 34), r.range(10, 22), r.range(0, 3), 0, 7); x.fill(); } x.fillStyle = 'rgba(253,248,234,.95)'; x.beginPath(); x.ellipse(W / 2, H * 0.32, 112, 76, 0, 0, 7); x.fill(); x.fillStyle = `hsl(${h},70%,24%)`; x.textAlign = 'center'; x.font = '400 50px Lobster'; x.fillText(FOOD[q], W / 2, H * 0.34, 196); x.font = '600 20px Overpass'; x.fillText(['500 g', '1 kg', '250 g'][q % 3], W / 2, H * 0.42); x.textAlign = 'left'; }
+      for (let i = 0; i < 22; i++) { x.fillStyle = `hsla(${h + r.range(-24, 24)},72%,${r.range(38, 78)}%,.85)`; x.beginPath(); x.ellipse(r.range(20, W - 20), r.range(H * 0.62, H * 0.92), r.range(16, 34), r.range(10, 22), r.range(0, 3), 0, 7); x.fill(); } x.fillStyle = 'rgba(253,248,234,.95)'; x.beginPath(); x.ellipse(W / 2, H * 0.32, 112, 76, 0, 0, 7); x.fill(); x.fillStyle = `hsl(${h},70%,24%)`; x.textAlign = 'center'; x.font = '400 50px Lobster'; x.fillText(t(FOOD[q]), W / 2, H * 0.34, 196); x.font = '600 20px Overpass'; x.fillText(['500 g', '1 kg', '250 g'][q % 3], W / 2, H * 0.42); x.textAlign = 'left'; }
     else { const v = r.int(222, 250), n = (q: number) => `rgb(${q},${q},${q})`; x.fillStyle = n(v); x.fillRect(0, 0, W, H); x.fillStyle = n(r.pick([120, 60, 170])); if (k % 4 === 0) x.fillRect(0, H * 0.34, W, H * 0.24); else if (k % 4 === 1) { x.beginPath(); x.arc(W / 2, H * 0.4, 74, 0, 7); x.fill(); } else if (k % 4 === 2) x.fillRect(24, H * 0.24, W - 48, 10); x.fillStyle = n(40); x.font = '700 42px "Josefin Sans"'; x.fillText(['norte', 'LUMO', 'kadre', 'Ona', 'VELT'][k % 5], 28, H * 0.2, 200); for (let i = 0; i < 4; i++) x.fillRect(28, H * 0.86 + i * 13, r.range(60, 180), 5); for (let i = 0; i < 16; i++) x.fillRect(180 + i * 3.4, H * 0.72, r.range(1, 2.8), 40); }
     const e = x.createLinearGradient(0, 0, W, 0); e.addColorStop(0, 'rgba(0,0,0,.3)'); e.addColorStop(0.03, 'rgba(255,255,255,.12)'); e.addColorStop(0.06, 'rgba(0,0,0,0)'); e.addColorStop(0.95, 'rgba(0,0,0,0)'); e.addColorStop(1, 'rgba(0,0,0,.3)'); x.fillStyle = e; x.fillRect(0, 0, W, H); x.fillStyle = 'rgba(0,0,0,.2)'; x.fillRect(0, H - 5, W, 5); x.fillRect(0, 0, W, 3); x.restore();
   }
@@ -142,7 +145,7 @@ export class Room {
       pintura: std(null, 1, { vertexColors: true, roughness: 0.52 }), metal: std(null, 1, { vertexColors: true, roughness: 0.32, metalness: 0.9 }), tela: std(cached('tela', fabric), 0.16, { vertexColors: true }), piedra: std(cached('marmol', marble), 1.4, { vertexColors: true }),
       azulejo: std(cached('azulejo', () => tiles(512, 5, () => [236, 234, 228], 40)), 0.55, { color: o.tile ?? 0xffffff }), cristal: new THREE.MeshStandardMaterial({ color: 0xa8c4c4, transparent: true, opacity: 0.16, roughness: 0.04, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide }),
       luz: new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 4.6, 3), toneMapped: false }), negro: std(null, 1, { color: 0x0a0b0c, roughness: 0.12, metalness: 0.2 }),
-      envase: std(null, 1, { map: (packTex ??= packs()), vertexColors: true, roughness: 0.42 }),
+      envase: std(null, 1, { map: (packTex[+emPt()] ??= packs()), vertexColors: true, roughness: 0.42 }),
       vidrio: std(null, 1, { vertexColors: true, roughness: 0.06, metalness: 0.15, envMapIntensity: 1.8 }), fresco: std(null, 1, { vertexColors: true, roughness: 0.4 }), lomo: std(null, 1, { map: (spineTex ??= spines()), vertexColors: true, roughness: 0.6 }), precio: std(null, 1, { map: (priceTex ??= prices()), roughness: 0.45 }),
     };
   }

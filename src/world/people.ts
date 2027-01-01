@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { within, type Box, type ColliderGrid, type Ground } from '../core/collision';
-import { dress, type Rig } from '../core/models';
+import { dress, LONGE, type Rig } from '../core/models';
 import { clamp, damp, makeRng, wrapAngle } from '../core/util';
 import { Figure } from '../entities/figure';
 import { type Intent, Motion } from '../entities/motion';
@@ -40,7 +40,13 @@ export class Walker {
   constructor(rig: Rig, seed: number, readonly cop = false, look = 0) {
     const o = clone(rig.scene); dress(o, rig.wear, look); o.scale.setScalar(0.01 * (0.97 + (seed % 7) * 0.01));
     this.fig = new Figure(o, rig.clips, rig.motion); this.root = this.fig.root; this.motion = new Motion(rig.motion, seed + 1, 0.2); this.motion.rest(seed * 47); this.curious = seed % 3 !== 0;
+    this.root.updateMatrixWorld(true); this.root.traverse((q) => { const m = q as THREE.SkinnedMesh; if (m.isSkinnedMesh) { m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 4 / m.matrixWorld.getMaxScaleOnAxis()); m.userData.sombra = m.castShadow; this.skins.push(m); this.cerca.push(m.geometry); } });
   }
+  private skins: THREE.SkinnedMesh[] = []; private cerca: THREE.BufferGeometry[] = []; private lejos = false; private sombra = 2;
+  /** Más allá de 30 m basta la malla ligera; vuelve a la buena a 27 para que no parpadee. La sombra de la cabeza deja de distinguirse a 36 y la del cuerpo, a 52. */
+  detail(d: number) { const s = d < 36 ? 2 : d < 52 ? 1 : 0; if (this.sombra !== s) { this.sombra = s; for (const m of this.skins) m.castShadow = m.userData.sombra && (s > 1 || (s > 0 && (m.material as THREE.Material).name !== 'head')); } const l = d > (this.lejos ? 27 : 30); if (l === this.lejos) return; this.lejos = l; this.skins.forEach((m, i) => { m.geometry = (l && LONGE.get(this.cerca[i])) || this.cerca[i]; }); }
+  /** Cámara y sol descartan a quien no les toca. Mientras rueda por el suelo no: el cuerpo se aleja de su raíz. */
+  cull() { const c = !this.fig.doll; if (this.skins[0]?.frustumCulled !== c) for (const m of this.skins) m.frustumCulled = c; }
   get down() { return this.doing === 'caido' || this.doing === 'levantarse'; }
   /** Cambia de rapidez poco a poco (m/s²). */
   go(speed: number, acc: number, dt: number) { return (this.v += clamp(speed - this.v, -acc * 1.5 * dt, acc * dt)); }
@@ -131,7 +137,7 @@ export class People {
     // de noche y con lluvia hay menos gente
     const quota = Math.round(COUNT * (1 - 0.35 * night) * (1 - 0.5 * rain));
     this.list.forEach((w, i) => {
-      const d = w.on ? Math.hypot(w.x - c.x, w.z - c.z) : 1e9;
+      w.cull(); const d = w.on ? Math.hypot(w.x - c.x, w.z - c.z) : 1e9; if (w.on) w.detail(d);
       if (w.cop) { if (!w.on) { w.root.visible = false; return; } } // de los agentes se encarga `Police`
       else if (w.on && d > (w.down ? 60 : 34) && (this.frame + i * 7) % 90 === 0 && this.hidden(c, w.x, w.z)) w.on = false;
       if (!w.cop && w.on && (d > FAR || (i >= quota && d > 40))) w.on = false;

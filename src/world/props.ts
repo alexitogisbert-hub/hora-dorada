@@ -24,7 +24,9 @@ export function lampPost() {
     boxAt(0.3, 0.1, 0.72, 0, LAMP_H + 0.12, LAMP_ARM + 0.15),
   ]);
   const head = boxAt(0.22, 0.03, 0.6, 0, LAMP_H + 0.055, LAMP_ARM + 0.15);
-  return { pole, head };
+  // de lejos mide menos de un píxel de grueso: basta el trazo
+  const longe = merged([new THREE.TubeGeometry(curve, 4, 0.07, 3), boxAt(0.3, 0.1, 0.72, 0, LAMP_H + 0.12, LAMP_ARM + 0.15)]);
+  return { pole, head, longe };
 }
 
 export function trafficLight() {
@@ -36,7 +38,8 @@ export function trafficLight() {
     boxAt(0.62, 1.32, 0.03, -arm, 5.75, -0.12),
   ]);
   const heads: [number, number, number, number][] = [[-arm, 5.75, 0.14, 0.115], [0, 3.1, 0.3, 0.095]];
-  return { pole, heads };
+  const longe = merged([new THREE.CylinderGeometry(0.08, 0.11, 6.2, 4, 1, true).translate(0, 3.1, 0), new THREE.CylinderGeometry(0.05, 0.06, arm, 3, 1, true).rotateZ(Math.PI / 2).translate(-arm / 2, 6, 0), boxAt(0.62, 1.32, 0.26, -arm, 5.75, 0), boxAt(0.3, 0.9, 0.22, 0, 3.1, 0.18)]);
+  return { pole, heads, longe };
 }
 
 const tinted = (g: THREE.BufferGeometry, hex: number) => {

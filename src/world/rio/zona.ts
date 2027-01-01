@@ -39,6 +39,8 @@ export interface Rio {
   /** Aceras del paseo, encadenadas de sur a norte, con los metros recorridos hasta cada una. */
   orla: { w: Passo; s0: number; s1: number; areia: boolean }[];
   arvores: PropAt[]; coqueiros: PropAt[]; bancos: PropAt[]; barracas: PropAt[]; cadeiras: PropAt[]; mesas: PropAt[];
+  /** Farolas que caen en el calçadão. */
+  postes: PropAt[];
   quiosques: Frame[]; posto: Frame | null; redes: Frame[];
   /** Calzada que faltaba detrás del tramo cosido. */
   remendo: P[][];
@@ -163,7 +165,7 @@ export function rio(p: CityPlan): Rio {
   // ---- mobiliario del paseo, contado en metros desde el extremo sur
   const em = (m: number, d: number): { x: number; z: number; a: number } | null => { const o = orla.find((q) => m >= q.s0 && m < q.s1); if (!o) return null; const t = (m - o.s0) / (o.s1 - o.s0), k = d / 11, { a, b, c, d: e } = o.w, i: P = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], f: P = [e[0] + (c[0] - e[0]) * t, e[1] + (c[1] - e[1]) * t]; return { x: i[0] + (f[0] - i[0]) * k, z: i[1] + (f[1] - i[1]) * k, a: Math.atan2(f[0] - i[0], f[1] - i[1]) }; };
   const [velhas, palmas] = tira(p.palms, calcadao); p.palms = palmas; p.benches = tira(p.benches, calcadao)[1];
-  const R: Rio = { predios, quadras, ilha: p.blocks[145], orla, arvores, coqueiros: [], bancos: [], barracas: [], cadeiras: [], mesas: [], quiosques: [], posto: null, redes: [], remendo: novo.map(({ a, b, c, d }) => { const ux = a[0] - d[0], uz = a[1] - d[1], l = Math.hypot(ux, uz), k = 17 / l, e = 0.3; return [b, a, [a[0] + ux * k + (a[0] - b[0]) * e, a[1] + uz * k + (a[1] - b[1]) * e], [b[0] + (b[0] - c[0]) * (17 / dist(b, c)) + (b[0] - a[0]) * e, b[1] + (b[1] - c[1]) * (17 / dist(b, c)) + (b[1] - a[1]) * e]] as P[]; }), carros, solar, quadra, calcadao };
+  const R: Rio = { predios, quadras, ilha: p.blocks[145], orla, arvores, coqueiros: [], bancos: [], barracas: [], cadeiras: [], mesas: [], postes: [], quiosques: [], posto: null, redes: [], remendo: novo.map(({ a, b, c, d }) => { const ux = a[0] - d[0], uz = a[1] - d[1], l = Math.hypot(ux, uz), k = 17 / l, e = 0.3; return [b, a, [a[0] + ux * k + (a[0] - b[0]) * e, a[1] + uz * k + (a[1] - b[1]) * e], [b[0] + (b[0] - c[0]) * (17 / dist(b, c)) + (b[0] - a[0]) * e, b[1] + (b[1] - c[1]) * (17 / dist(b, c)) + (b[1] - a[1]) * e]] as P[]; }), carros, solar, quadra, calcadao };
   const Lt = s, coco = (x: number, z: number, y: number, k = 1) => R.coqueiros.push({ x, z, y, r: rng.range(0, 6.28), s: k * rng.range(0.86, 1.16) });
   for (const v of velhas) coco(v.x, v.z, CURB);
   // dónde va cada cosa: los quioscos frente a la playa abierta, el posto entre los dos
@@ -190,5 +192,6 @@ export function rio(p: CityPlan): Rio {
   }
   for (let i = 0, n = 0; i < 300 && n < 9; i++) { const q = em(rng.range(m0, m1), 11); if (!q) continue; const d = rng.range(2.5, 7), x = q.x + Math.sin(q.a) * d, z = q.z + Math.cos(q.a) * d; if (!seco(x, z, 0) && Math.abs(L.height(x, z)) > 0.5) continue; if (!livreAreia(x, z, 2.5) || R.coqueiros.some((c) => Math.hypot(c.x - x, c.z - z) < 5)) continue; coco(x, z, L.height(x, z) - 0.05, 1.05); poste(x, z, 0.2, 6); n++; }
   p.footSpots = p.footSpots.filter((q) => !(solar(q.x, q.z) && q.kind !== 'paseo')).map((q) => (calcadao(q.x, q.z) && p.boxes.some((b) => b.y1 < 9 && dist(centro(b), [q.x, q.z]) < 1) ? { ...q, x: q.x + 1.2 } : q));
+  R.postes = p.lamps.filter((q) => calcadao(q.x, q.z));
   return R;
 }

@@ -1,7 +1,7 @@
 /** La orla de Copacabana: calçadão de ondas, quioscos, puesto de salvamento, redes de vóley, sombrillas y cocoteros. */
 import * as THREE from 'three';
 import type { Batcher } from '../batch';
-import { toWorld, type Frame, type P } from '../geo';
+import { frame, toWorld, type Frame, type P } from '../geo';
 import { merged } from '../props';
 import { C, Corrida, Lado } from './fachadas';
 import { ONDA } from './texturas';
@@ -57,7 +57,30 @@ function posto(B: Batcher, f: Frame) {
 
 export function construcoes(R: Rio, B: Batcher) {
   R.quiosques.forEach((f, k) => quiosque(B, f, k)); if (R.posto) posto(B, R.posto);
+  detalhes(R, B);
   for (const f of R.redes) { B.frame = f; const m = B.get('metal', 0, 0); for (const x of [-4.6, 4.6]) m.add(new THREE.CylinderGeometry(0.05, 0.06, 3.2, 8), new THREE.Matrix4().makeTranslation(x, 1, 0), C(0x3b6ea5)); const r = B.get('rede', 0, 0); r.wall(-4.55, 0, 4.55, 0, 1.45, 2.43, 0, 0, 23, 2.5, BRANCO); const fita = B.get('reboco', 0, 0); fita.box(-4.55, 2.4, -0.02, 4.55, 2.47, 0.02, 1, C(0xf0d23c)); for (const [x0, x1, z0, z1] of [[-4, 4, -8, -7.95], [-4, 4, 7.95, 8], [-4, -3.95, -8, 8], [3.95, 4, -8, 8]]) fita.box(x0, -0.12, z0, x1, 0.035, z1, 1, C(0x2b64b0), false); B.frame = null; }
+}
+
+/** Vida menuda del paseo. Todo cuelga de algo que ya estaba o no levanta un palmo: no hay colisiones nuevas. */
+function detalhes(R: Rio, B: Batcher) {
+  const M = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, s = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(s, s, s));
+  // papeleras naranjas abrazadas a las farolas
+  for (const a of R.postes) { B.frame = { ...frame(a.x, a.z, a.r), y: CURB }; const m = B.get('reboco+', 0, 0), l = C(0xe06a1c); m.add(new THREE.CylinderGeometry(0.19, 0.15, 0.52, 12), M(0, 0.98, -0.27), l); m.add(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 12), M(0, 1.26, -0.27), C(0xb9500f)); B.get('metal+', 0, 0).box(-0.03, 0.8, -0.14, 0.03, 1.2, -0.06, 1, C(0x3a3d40)); }
+  R.quiosques.forEach((f, k) => {
+    // pizarra con la carta en los dos costados
+    for (const [a, b] of [[toWorld(f, 3.1, 1.5), toWorld(f, 3.1, -1.5)], [toWorld(f, -3.1, -1.5), toWorld(f, -3.1, 1.5)]] as [P, P][]) { const l = new Lado(B, a, b), u = l.L / 2; l.caixa('madera', u - 0.95, u + 0.95, CURB + 1.24, CURB + 2.52, -0.03, 0.05, C(0x8a5c36)); l.muro('reboco', u - 0.88, u + 0.88, CURB + 1.3, CURB + 2.46, 0.056, C(0x1d2a26)); [20, 21, 22, 23, 24].forEach((i, n) => l.letra('letra', u, CURB + 2.2 - n * 0.215, 0.062, n ? 1.66 : 1.5, n ? 0.17 : 0.2, i, C(n ? 0xf3ecd8 : 0xf2c14a))); }
+    B.frame = f; const v = B.get('reboco+', 0, 0), coco = new THREE.SphereGeometry(0.1, 8, 6);
+    for (let i = 0; i < 14; i++) v.add(coco, M(-2.5 + (i % 5) * 0.2 + (i > 9 ? 0.1 : 0) + k * 3.4, CURB + 1.3 + (i > 9 ? 0.16 : 0), 1.52 + (i > 9 ? 0 : Math.floor(i / 5) * 0.19 - 0.1)), C([0x5f8f38, 0x6f9a3c, 0x4f7d31][i % 3]));
+    // guirnalda de bombillas bajo el vuelo de la cubierta
+    const w = B.get('warm', 0, 0); for (let i = 0; i < 30; i++) { const a = (i / 30) * 6.283, s = Math.sin(a), c = Math.cos(a), x = Math.sign(c) * Math.abs(c) ** 0.55 * 5.1, z = Math.sign(s) * Math.abs(s) ** 0.55 * 3.55, y = 3.06 - (i % 3 ? 0.07 : 0); w.box(x - 0.035, y, z - 0.035, x + 0.035, y + 0.08, z + 0.035, 1, BRANCO); }
+  });
+  if (R.posto) { // ducha y tablas, pegadas a los costados del puesto
+    B.frame = R.posto; const m = B.get('metal+', 0, 0), v = B.get('reboco+', 0, 0), A = C(0xc9cfd2); m.add(new THREE.CylinderGeometry(0.045, 0.045, 2.3, 8), M(2.42, 1.15, 0.5), A); m.box(2.36, 2.24, 0.1, 2.48, 2.3, 0.9, 1, A); for (const z of [0.15, 0.85]) m.add(new THREE.CylinderGeometry(0.1, 0.05, 0.07, 10), M(2.42, 2.2, z), A); v.box(2.24, 0, -0.1, 2.62, 0.06, 1.1, 1, C(0xd9d5ca));
+    const t = new THREE.SphereGeometry(1, 14, 10).scale(0.03, 1.08, 0.26); [0xf2c230, 0xf4f1ea, 0x1f8a9a].forEach((c, i) => v.add(t, M(-2.42, 1.02, -1 + i * 0.68, 0, 0, -0.12), C(c)));
+  }
+  // cangas y balones en la arena, junto a las sombrillas
+  R.barracas.forEach((a, i) => { if (i % 3) return; const r = a.r + 2.1, x = a.x + Math.sin(r) * 2.1, z = a.z + Math.cos(r) * 2.1, [c1, c2] = [[0x1f8f86, 0xf3e6c4], [0xd8452f, 0xf6efe0], [0x2f5fa8, 0xf2c94c], [0xc8447a, 0xf7ead2]][(i / 3) % 4]; B.frame = { ...frame(x, z, r), y: a.y }; const v = B.get('reboco+', 0, 0); for (let k = 0; k < 7; k++) v.box(-0.5 + k / 7, -0.06, -0.85, -0.5 + (k + 1) / 7, 0.03, 0.85, 1, C(k % 2 ? c2 : c1), false); if (i % 9 === 0) v.add(new THREE.SphereGeometry(0.11, 10, 8), M(1.1, 0.11, 0.5), C(0xf5f4ef)); });
+  B.frame = null;
 }
 
 /** Mesa de quiosco con su sombrilla, cuatro sillas y dos cocos. Lona aparte, para teñirla. */

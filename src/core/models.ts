@@ -1,6 +1,7 @@
 /** Carga de los modelos de public/modelos (procedencia y licencias en CREDITOS.md). */
 import * as THREE from 'three';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
 import { patch } from '../render/materials';
@@ -43,6 +44,15 @@ function bake(m: THREE.Mesh): THREE.BufferGeometry {
   return g.applyMatrix4(m.matrixWorld);
 }
 
+/** La misma malla con un tercio de los triángulos, para quien anda lejos: comparte vértices, pesos y textura; solo cambia el índice. */
+export const LONGE = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+function aligera(g: THREE.BufferGeometry) {
+  const p = g.getAttribute('position'), f = new Float32Array(p.count * 3); if (!g.index || !MeshoptSimplifier.supported) return;
+  for (let i = 0; i < p.count; i++) { f[i * 3] = p.getX(i); f[i * 3 + 1] = p.getY(i); f[i * 3 + 2] = p.getZ(i); }
+  const [idx] = MeshoptSimplifier.simplify(new Uint32Array(g.index.array), f, 3, Math.floor(g.index.count / 9) * 3, 0.03), q = new THREE.BufferGeometry();
+  for (const k in g.attributes) q.setAttribute(k, g.attributes[k]); q.setIndex(p.count > 65535 ? new THREE.BufferAttribute(idx, 1) : new THREE.BufferAttribute(new Uint16Array(idx), 1)); LONGE.set(g, q);
+}
+
 /** Ajusta la altura de la cadera de los clips a cada esqueleto: así los pies tocan el suelo. */
 function rigOf(g: GLTF, anim: GLTF, acts: GLTF, only: string[] | null, motion: MotionDB, own = false): Rig {
   let hip = 0;
@@ -64,6 +74,7 @@ function rigOf(g: GLTF, anim: GLTF, acts: GLTF, only: string[] | null, motion: M
     m.frustumCulled = false; m.castShadow = !hair; m.receiveShadow = true;
     mat.envMapIntensity = 0.8; mat.name ||= 'body';
     if (own && m.isSkinnedMesh && !hair) refine(m); // el protagonista siempre está cerca de la cámara
+    if (!own && m.isSkinnedMesh && !hair) aligera(m.geometry);
     if (mat.name === 'opacity') { mat.alphaToCoverage = true; mat.alphaTest = 0.32; patch(mat, 'pelo'); }
     else if (mat.name === 'head') patch(mat, 'piel');
     else if (mat.name !== 'glasses' && !own) { mat.userData.uniforms = { uTint: { value: new THREE.Vector4(1, 1, 1, 0) }, uHem: { value: new THREE.Vector4(9, 9, 1, 0) } }; patch(mat, 'tela'); }
@@ -84,6 +95,7 @@ export function dress(scene: THREE.Object3D, w: Rig['wear'], i: number) {
 
 export async function loadModels(): Promise<Models> {
   const get = (n: string) => loader.loadAsync(`${import.meta.env.BASE_URL}modelos/${n}.glb`);
+  if (MeshoptSimplifier.supported) await MeshoptSimplifier.ready;
   const moves = Promise.all(['m', 'f'].map((s) => loadMotion(`${import.meta.env.BASE_URL}modelos/mov_${s}.bin`)));
   const [car, am, af, acts, player, om, of, ...people] = await Promise.all(['deportivo', 'anim_m', 'anim_f', 'acciones', 'protagonista', ...OFFICERS, ...PEOPLE].map(get));
   const [mm, mf] = await moves, parts = new Map<string, THREE.BufferGeometry>();
