@@ -209,9 +209,11 @@ export function outerWalks(p: CityPlan, rng: Rng) {
   const { net } = p, q = { x: 0, z: 0, hx: 0, hz: 1, y: 0 };
   const clear = (x: number, z: number, m = 1.2) => net.close(x, z).every((id) => { const e = net.edges[id]; return e.kind === 'calle' || e.kind === 'avenida' || distTo(e, x, z) > e.w / 2 + m; }), isDock = (x: number, z: number) => p.blocks.some((b) => b.type === 'D' && signed(b.kerb, x, z) < 1);
   for (const e of net.edges) if (e.out) {
+    // donde se tocan dos ciudades, la acera de una no puede pisar las calles de la otra
+    net.at(e, e.len / 2, 0, q); const gap = p.towns.map((t) => signed(t, q.x, q.z)), other = p.towns.filter((t, i) => gap[i] > Math.min(...gap) && gap[i] < 160), free = (v: P) => other.every((t) => signed(t, ...v) > 0.5);
     // sobre la arena, el paseo queda abierto; donde rompe el mar, lleva muro y pretil
     net.at(e, e.len / 2, e.out.side * (e.w / 2 + e.out.w + 6), q); const front = e.out.w > 6, sea = front && p.land.coast(q.x, q.z) < 12, n = Math.max(2, Math.round(e.len / 5)), h = e.w / 2, W: { i: P; o: P; ok: boolean; hx: number; hz: number }[] = [];
-    for (let k = 0; k <= n; k++) { net.at(e, (e.len * k) / n, 0, q); const at = (d: number): P => [q.x - q.hz * d * e.out!.side, q.z + q.hx * d * e.out!.side]; const i = at(h), o = at(h + e.out.w), m = at(h + e.out.w * 0.4); W.push({ i, o, ok: clear(...m) && clear(...i) && clear(...o), hx: q.hx, hz: q.hz }); }
+    for (let k = 0; k <= n; k++) { net.at(e, (e.len * k) / n, 0, q); const at = (d: number): P => [q.x - q.hz * d * e.out!.side, q.z + q.hx * d * e.out!.side]; const i = at(h), o = at(h + e.out.w), m = at(h + e.out.w * 0.4); W.push({ i, o, ok: clear(...m) && clear(...i) && clear(...o) && free(m) && free(i) && free(o), hx: q.hx, hz: q.hz }); }
     const good = (k: number) => k >= 0 && k < n && W[k].ok && W[k + 1].ok;
     for (let k = 0; k < n; k++) if (good(k)) p.walks.push({ a: W[k].i, b: W[k + 1].i, c: W[k + 1].o, d: W[k].o, sea, end0: !good(k - 1), end1: !good(k + 1) });
     const at = (k: number, d: number): P => { const v = W[k], t = d / e.out!.w; return [v.i[0] + (v.o[0] - v.i[0]) * t, v.i[1] + (v.o[1] - v.i[1]) * t]; };

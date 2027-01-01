@@ -44,6 +44,7 @@ const FIELD_Y = -0.08;
 function beach(p: CityPlan, rng: Rng) {
   const L = p.land; for (const [x0, x1, z0, z1, n] of BEACHES) for (let k = 0; k < n; k++) {
     const x = rng.range(x0, x1), z = rng.range(z0, z1), d = L.coast(x, z); if (d < 6 || d > 60 || L.inTown(x, z) || L.fromRoad(x, z) < 20 || p.towns.some((t) => signed(t, x, z) < 20)) continue;
+    if (L.height(x, z) > 2.5) continue; // ni en las peñas que caen al mar
     if (L.piers.some((q) => { const dx = x - q.x, dz = z - q.z, f = dx * q.s + dz * q.c; return f > -6 && f < q.l + 2 && Math.abs(dx * q.c - dz * q.s) < q.w + 4; })) continue;
     if (d > 38 ? k % 4 : k % 3 || p.parasols.some((q) => Math.hypot(q.x - x, q.z - z) < 7)) continue;
     if (d > 38) { if (p.palms.some((q) => Math.hypot(q.x - x, q.z - z) < 9)) continue; p.palms.push({ x, z, r: rng.range(0, 6), s: rng.range(0.9, 1.35), y: L.height(x, z) - 0.05 }); addPole(p, x, z, 0.25, 6); }

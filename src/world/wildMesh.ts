@@ -4,7 +4,7 @@ import { makeRng } from '../core/util';
 import { patch } from '../render/materials';
 import type { Batcher } from './batch';
 import { wooded, type Crop } from './country';
-import { frame, hash, toWorld } from './geo';
+import { frame, hash, toWorld, type P } from './geo';
 import { shrub } from './flora';
 import * as Kit from './kit';
 import type { CityPlan, PropAt } from './plan';
@@ -131,6 +131,8 @@ function fresh(normal: THREE.Texture, add: Add): THREE.Texture {
   const water = (tint: number) => { let m = mats.get(tint); if (!m) mats.set(tint, (m = patch(new THREE.MeshStandardMaterial({ color: tint, roughness: 0.09, metalness: 0.12, normalMap: t, normalScale: new THREE.Vector2(0.4, 0.4), transparent: true, opacity: 0.94, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 8 })))); return m; };
   const make = (pos: number[], idx: number[], tint: number, name: string) => { const g = new THREE.BufferGeometry(), n = pos.length / 3, nor = new Float32Array(n * 3), uv = new Float32Array(n * 2); for (let i = 0; i < n; i++) { nor[i * 3 + 1] = 1; uv[i * 2] = pos[i * 3] / 11; uv[i * 2 + 1] = -pos[i * 3 + 2] / 11; } g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx); g.computeBoundingSphere(); const m = new THREE.Mesh(g, water(tint)); m.name = name; m.receiveShadow = true; m.matrixAutoUpdate = false; add(m, 1600); };
   for (const l of POOLS) { const o = l.q.map(([x, z], i) => { const a = l.q[(i + l.q.length - 1) % l.q.length], b = l.q[(i + 1) % l.q.length], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return new THREE.Vector2(x - ((b[1] - a[1]) / d) * 3, z + ((b[0] - a[0]) / d) * 3); }), pos = o.flatMap((v) => [v.x, l.y - 0.01, v.y]), idx = THREE.ShapeUtils.triangulateShape(o, []).flatMap(([a, b, c]) => ((o[b].x - o[a].x) * (o[c].y - o[a].y) - (o[b].y - o[a].y) * (o[c].x - o[a].x) < 0 ? [a, b, c] : [a, c, b])); make(pos, idx, l.tint, l.name); }
-  for (const f of FLOWS) { const river = f.pts, n = river.length, C0 = 46; for (let s = 0; s < n - 1; s += C0) { const P: number[] = [], I: number[] = []; for (let i = s; i <= Math.min(n - 1, s + C0); i++) { const a = river[Math.max(0, i - 1)].p, b = river[Math.min(n - 1, i + 1)].p, l = Math.hypot(b[0] - a[0], b[1] - a[1]), tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l, w = river[i].w + 3, q = river[i], y = q.y - 0.02; P.push(q.p[0] + tz * w, y, q.p[1] - tx * w, q.p[0] - tz * w, y, q.p[1] + tx * w); if (i > s) { const k = (i - s) * 2; I.push(k - 2, k - 1, k, k, k - 1, k + 1); } } make(P, I, f.tint, f.name); } }
+  // un afluente se corta al llegar al cauce en el que desemboca: dos láminas a la misma altura parpadearían
+  const under = (k: number, [x, z]: P) => FLOWS.slice(0, k).some((o) => o.pts.some((q) => Math.hypot(q.p[0] - x, q.p[1] - z) < q.w * 0.7));
+  for (const [k, f] of FLOWS.entries()) { const cutAt = f.pts.findIndex((q) => under(k, q.p)), river = cutAt < 0 ? f.pts : cutAt < f.pts.length / 2 ? f.pts.slice(f.pts.length - [...f.pts].reverse().findIndex((q) => under(k, q.p))) : f.pts.slice(0, cutAt + 1), n = river.length, C0 = 46; for (let s = 0; s < n - 1; s += C0) { const P: number[] = [], I: number[] = []; for (let i = s; i <= Math.min(n - 1, s + C0); i++) { const a = river[Math.max(0, i - 1)].p, b = river[Math.min(n - 1, i + 1)].p, l = Math.hypot(b[0] - a[0], b[1] - a[1]), tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l, w = river[i].w + 3, q = river[i], y = q.y - 0.02 - 0.05 * k; P.push(q.p[0] + tz * w, y, q.p[1] - tx * w, q.p[0] - tz * w, y, q.p[1] + tx * w); if (i > s) { const v = (i - s) * 2; I.push(v - 2, v - 1, v, v, v - 1, v + 1); } } make(P, I, f.tint, f.name); } }
   return t;
 }

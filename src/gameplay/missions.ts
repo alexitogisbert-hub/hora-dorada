@@ -59,7 +59,7 @@ export class Missions {
     const cases = [...roofs.filter((_, i) => i % 3 === 0).slice(0, 8), ...alleys.filter((_, i) => i % step === 0).slice(0, 6), ...by('parque').filter((_, i) => i % 3 === 0).slice(0, 4), ...by('plaza').slice(0, 1), ...by('paseo').slice(0, 1)];
     for (const f of [...by('parque'), ...alleys]) if (cases.length < CASES && !cases.includes(f)) cases.push(f);
     cases.slice(0, CASES).forEach((f, id) => this.points.push({ kind: 'case', x: f.x, y: f.y, z: f.z, r: 1.3, id, name: `Maletín (${f.kind})`, active: !save.cases.includes(id) }));
-    for (const f of plan.footSpots) if (!cases.includes(f)) this.packageSpots[regionOf(f.x, f.z)].push(f);
+    for (const f of plan.footSpots) { const i = regionOf(f.x, f.z), r = REGIONS[i]; if (!cases.includes(f) && f.x > r.x0 && f.x < r.x1 && f.z > r.z0 && f.z < r.z1) this.packageSpots[i].push(f); }
 
     for (let i = 0; i < CARS.length; i++) { this.points.push({ kind: 'delivery', x: 0, y: 0, z: 0, r: 4.6, id: i, name: '', active: true }); }
     for (let i = 0; i < WALKS.length; i++) this.points.push({ kind: 'package', x: 0, y: 0, z: 0, r: 1.4, id: i, name: '', active: true });

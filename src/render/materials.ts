@@ -315,8 +315,9 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
         diffuseColor.rgb *= (0.8 + 0.4 * gn) * mix(1.0, 0.72, dampK);`);
       f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.45, dampK * 0.7);');
     } else if (kind === 'land') {
+      v = v.replace('#include <fog_pars_vertex>', '#include <fog_pars_vertex>\nattribute vec3 tone; varying vec3 vTone;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvTone = tone;');
       // terreno: hierba, arena, roca y hojarasca según el color del vértice (r arena, g roca, b arboleda)
-      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uSand; uniform sampler2D uRock; uniform sampler2D uRockN; uniform sampler2D uLeaves;\nvec3 tri(sampler2D t, vec3 p, vec3 w) { return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z; }');
+      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nvarying vec3 vTone; uniform sampler2D uSand; uniform sampler2D uRock; uniform sampler2D uRockN; uniform sampler2D uLeaves;\nvec3 tri(sampler2D t, vec3 p, vec3 w) { return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z; }');
       f = f.replace('#include <color_fragment>', '');
       f = f.replace('#include <map_fragment>', /* glsl */ `
         vec2 rwp = vFogRay.xz + cameraPosition.xz;
@@ -325,15 +326,17 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
         float away = smoothstep(18.0, 120.0, vFogDepth);
         vec3 gr = mix(texture2D(map, rwp / 3.6).rgb, texture2D(map, rwp / 27.0).rgb, 0.35 + 0.4 * away);
         gr *= mix(vec3(0.96, 1.0, 0.9), vec3(1.5, 1.22, 0.86), smoothstep(0.42, 0.66, g1 * 0.6 + g2 * 0.4)) * (0.82 + 0.36 * g3);
+        // tono: pasto seco del sertão, verde hondo de la selva, tierra roja y arena blanca
+        gr *= mix(mix(vec3(1.5, 1.1, 0.68), vec3(1.0), smoothstep(0.0, 0.5, vTone.x + (g2 - 0.5) * 0.3)), vec3(0.72, 0.96, 0.6), smoothstep(0.5, 1.0, vTone.x));
         vec3 lv = mix(texture2D(uLeaves, rwp / 3.1).rgb, texture2D(uLeaves, rwp / 17.0).rgb, 0.3 + 0.4 * away);
-        vec3 sa = mix(texture2D(uSand, rwp / 3.3).rgb, texture2D(uSand, rwp / 21.0).rgb, 0.4 + 0.3 * away) * 1.08;
+        vec3 sa = mix(texture2D(uSand, rwp / 3.3).rgb, texture2D(uSand, rwp / 21.0).rgb, 0.4 + 0.3 * away) * 1.08; sa = mix(sa, vec3(dot(sa, vec3(0.35, 0.45, 0.2))) * vec3(1.42, 1.4, 1.34), vTone.z);
         float g4 = mix(texture2D(uNoise, rwp * 0.83).r, 0.5, smoothstep(12.0, 50.0, vFogDepth)), mn = (g2 - 0.5) * 0.7 + (g3 - 0.5) * 0.35 + (g4 - 0.5) * 0.3;
         float wL = smoothstep(0.35, 0.65, vColor.b + mn), wR = smoothstep(0.4, 0.58, vColor.g + mn * 0.7), wS = smoothstep(0.4, 0.58, vColor.r + mn * 0.85);
         vec3 gc = mix(gr, lv, wL * 0.85), lN = inverseTransformDirection(normalize(vNormal), viewMatrix), gF = normalize(cross(dFdx(vFogRay), dFdy(vFogRay))), lP = vec3(rwp.x, ly, rwp.y); gF *= sign(gF.y) * 1.3; // la normal suavizada de la malla tumba las paredes: pesa más la de la cara
         vec3 lW = pow(abs(normalize(lN + gF)), vec3(5.0)); lW /= lW.x + lW.y + lW.z; float lie = normalize(lN + gF).y;
         // tierra y grava donde la hierba se rinde: al pie de la roca, en lo empinado y al borde de la arena
         float bare = max(smoothstep(0.16, 0.42, vColor.g + mn * 0.9) * (0.85 - 0.6 * wL), smoothstep(0.14, 0.36, vColor.r + mn * 0.5) * 0.6) + 0.5 * smoothstep(0.66, 0.78, g2 * 0.55 + g3 * 0.45) * (1.0 - wL);
-        vec3 so = mix(texture2D(uRock, rwp / 2.3).rgb, texture2D(uLeaves, rwp / 2.7).rgb, smoothstep(0.35, 0.65, g3)) * mix(vec3(0.86, 0.72, 0.55), vec3(1.08, 0.95, 0.78), g2) * (0.8 + 0.4 * g4);
+        vec3 so = mix(texture2D(uRock, rwp / 2.3).rgb, texture2D(uLeaves, rwp / 2.7).rgb, smoothstep(0.35, 0.65, g3)) * mix(vec3(0.86, 0.72, 0.55), vec3(1.08, 0.95, 0.78), g2) * (0.8 + 0.4 * g4); so = mix(so, dot(so, vec3(0.4, 0.4, 0.2)) * vec3(1.75, 0.82, 0.46), 0.75 * vTone.y + 0.25);
         gc = mix(gc, so, clamp(bare, 0.0, 1.0) * (1.0 - 0.5 * away * (1.0 - wR)));
         float rN = 0.0;
         if (wR > 0.01) { // roca proyectada desde tres lados, para que no se estire en las paredes, con estratos inclinados
@@ -342,6 +345,7 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
           float st = ly + rwp.x * 0.09 - rwp.y * 0.05 + (g1 - 0.5) * 16.0 + (g2 - 0.5) * 3.5; vec2 ban = vec2(texture2D(uNoise, vec2(st * 0.021, 0.37)).r, texture2D(uNoise, vec2(st * 0.093, 0.71)).g);
           float steep = 1.0 - smoothstep(0.7, 0.92, lie);
           ro *= mix(vec3(1.0), mix(vec3(0.7, 0.68, 0.68), vec3(1.26, 1.17, 1.02), smoothstep(0.3, 0.7, ban.x)) * (0.8 + 0.4 * ban.y), 0.35 + 0.65 * steep);
+          ro = mix(ro, dot(ro, vec3(0.4, 0.4, 0.2)) * vec3(1.5, 0.93, 0.66), 0.7 * vTone.y);
           // repisas: la tierra y el musgo se quedan donde la roca se tumba
           ro = mix(ro, mix(so, gr * 0.85, smoothstep(0.45, 0.6, g2)), smoothstep(0.78, 0.94, lie + (g3 - 0.5) * 0.22) * 0.6);
           gc = mix(gc, ro, wR);
@@ -368,7 +372,8 @@ if (wR > 0.01) {
       f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uCoast; uniform vec4 uCoastRect;');
       f = f.replace('#include <map_fragment>', /* glsl */ `
         vec2 rwp = vFogRay.xz + cameraPosition.xz;
-        vec3 cst = texture2D(uCoast, (rwp - uCoastRect.xy) * uCoastRect.zw).rgb; float off = cst.r * 90.0, pond = max(cst.g, cst.b); off = mix(off, max(off, 7.0 + 4.0 * texture2D(uNoise, rwp * 0.004).r), pond);
+        vec4 cst = texture2D(uCoast, (rwp - uCoastRect.xy) * uCoastRect.zw); if (cst.a < 0.5) discard; // ahí corre un río con su propia lámina
+        float off = cst.r * 90.0, pond = max(cst.g, cst.b); off = mix(off, max(off, 7.0 + 4.0 * texture2D(uNoise, rwp * 0.004).r), pond);
         float s1 = texture2D(uNoise, rwp * 0.011 + uTime * 0.002).r, s2 = texture2D(uNoise, rwp * 0.09 - uTime * 0.006).g;
         diffuseColor.rgb = mix(vec3(0.055, 0.2, 0.2), diffuseColor.rgb, smoothstep(2.0, 60.0, off + (s1 - 0.5) * 24.0));
         float w = fract(off / 11.0 + uTime * 0.075 + s1 * 1.4);

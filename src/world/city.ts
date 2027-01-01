@@ -9,6 +9,7 @@ import { decalAtlas, placeDecals } from './decals';
 import { area, hash, signed, toWorld } from './geo';
 import * as Kit from './kit';
 import { HOME, regionOf } from './map';
+import { biome } from './relief';
 import { caravan, churches, container, dockCranes, greens, houses, launch, parasol, sailboat, sheds, townRoof } from './outside';
 import * as Props from './props';
 import * as Flora from './flora';
@@ -149,7 +150,10 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const palmMat = patch(new THREE.MeshStandardMaterial({ map: Tex.palmFrond(), alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.6, vertexColors: true }), 'foliage');
   const form = (f: Flora.Form, leaf: THREE.Material): Shape => ({ near: [[f.near.wood, woodMat], [f.near.leaves, leaf]], mid: [[f.mid.wood, woodMat], [f.mid.leaves, leaf]], far: f.far });
   // cada barrio tiene su especie, como en una ciudad de verdad; dentro, dos portes distintos
-  lod(group, plan.trees, (['platano', 'laurel', 'jacaranda'] as const).map((k, i) => [0, 1].map((v) => form(Flora.tree(k, 300 + i * 10 + v), leafMat))), leafMat);
+  // en la selva y la mata atlántica manda el verde oscuro; en el cerrado, flores de vez en cuando
+  const wildKind = (a: PropAt) => { const b = biome(a.x, a.z), h = hash(Math.floor(a.x / 9) + 3, Math.floor(a.z / 9) - 5); return Math.max(b.rain, b.coast) > 0.4 ? (h < 0.34 ? 0 : 1) : h < 0.55 ? 0 : h < 0.86 ? 1 : 2; };
+  const streets = plan.trees.filter((a) => plan.land.inTown(a.x, a.z)), wild = plan.trees.filter((a) => !plan.land.inTown(a.x, a.z)), species = (['platano', 'laurel', 'jacaranda'] as const).map((k, i) => [0, 1].map((v) => form(Flora.tree(k, 300 + i * 10 + v), leafMat)));
+  lod(group, streets, species, leafMat); lod(group, wild, species, leafMat, wildKind);
   const pineMat = patch(new THREE.MeshStandardMaterial({ map: Tex.pineBranch(), alphaTest: 0.36, side: THREE.DoubleSide, roughness: 0.8, vertexColors: true }), 'foliage');
   lod(group, plan.wild.pines, [[0, 1, 2].map((v) => { const t = pine(400 + v); return { mid: [[t.wood, woodMat], [t.leaves, pineMat]], far: pineFar() } as Shape; })], pineMat);
   lod(group, plan.wild.mangroves, [[0, 1].map((v) => form(Flora.tree('mangle', 340 + v), leafMat))], leafMat);
@@ -512,8 +516,8 @@ interface Shape { near?: [THREE.BufferGeometry, THREE.Material][]; mid: [THREE.B
 /** Metros desde el borde del sector: detalle entero, malla media y, más allá, pocas tarjetas. */
 const LOD_NEAR = 4, LOD_TREE = 105;
 /** `kinds[especie][porte]`: la especie va por barrios de 160 m y el porte, por ejemplar. */
-function lod(group: THREE.Group, list: PropAt[], kinds: Shape[][], lowMat: THREE.Material) {
-  const kindAt = (a: PropAt) => { const h = hash(Math.floor(a.x / 160) + 3, Math.floor(a.z / 160) - 5); return kinds.length === 3 ? (h < 0.42 ? 0 : h < 0.8 ? 1 : 2) : Math.min(kinds.length - 1, Math.floor(h * kinds.length)); }, seedAt = (a: PropAt, n: number) => Math.floor(hash(a.z * 1.7, a.x + 11) * n) % n;
+function lod(group: THREE.Group, list: PropAt[], kinds: Shape[][], lowMat: THREE.Material, kindAt = (a: PropAt) => { const h = hash(Math.floor(a.x / 160) + 3, Math.floor(a.z / 160) - 5); return kinds.length === 3 ? (h < 0.42 ? 0 : h < 0.8 ? 1 : 2) : Math.min(kinds.length - 1, Math.floor(h * kinds.length)); }) {
+  const seedAt = (a: PropAt, n: number) => Math.floor(hash(a.z * 1.7, a.x + 11) * n) % n;
   const put = (own: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, near: number, far: number, cast: boolean, up?: THREE.Mesh) => { const m = instances(own, g, mat, undefined, true); m.castShadow = cast; m.receiveShadow = true; group.add(m); details.push({ m, far, near, up }); return m; };
   kinds.forEach((seeds, k) => {
     const low = seeds[0].far;

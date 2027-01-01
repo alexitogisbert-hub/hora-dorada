@@ -94,8 +94,11 @@ export class Land {
   /** Interpola con los mismos triángulos que dibuja la malla. */
   private lerp(a: ArrayLike<number>, x: number, z: number): number {
     const u = Math.max(0, Math.min(NX - 1.001, (x - OX) / STEP)), v = Math.max(0, Math.min(NZ - 1.001, (z - OZ) / STEP)), i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, k = j * NX + i;
+    if (a === this.h && this.flip(k)) return g > f ? a[k] + (a[k + NX] - a[k]) * g + (a[k + NX + 1] - a[k + NX]) * f : a[k] + (a[k + 1] - a[k]) * f + (a[k + NX + 1] - a[k + 1]) * g;
     return f + g < 1 ? a[k] + (a[k + 1] - a[k]) * f + (a[k + NX] - a[k]) * g : a[k + NX + 1] + (a[k + NX] - a[k + NX + 1]) * (1 - f) + (a[k + 1] - a[k + NX + 1]) * (1 - g);
   }
+  /** Cada cuadro de la malla se parte por la diagonal con menos desnivel: las crestas salen limpias y no en dientes de sierra. */
+  flip = (k: number) => Math.abs(this.h[k] - this.h[k + NX + 1]) < Math.abs(this.h[k + 1] - this.h[k + NX]);
   height = (x: number, z: number) => this.lerp(this.h, x, z);
   /** Metros hasta la orilla; negativo en el agua. */
   coast = (x: number, z: number) => this.lerp(this.inland, x, z);

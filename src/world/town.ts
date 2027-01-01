@@ -119,6 +119,7 @@ function layout(net: Network, T: Town, blocks: Block[], V: P[], cells: Cell[], w
     v.forEach((a, i) => { const b = v[(i + 1) % v.length], k = key(a, b), w = spec.get(k)!.w / 2, arc = arcs.get(k); let q: P[] = [V[a], V[b]]; if (arc) q = dist(arc[0], V[a]) < 0.01 ? arc : arc.slice().reverse(); for (let s = 0; s < q.length - 1; s++) { pts.push(q[s]); d.push(w); } });
     const sharp = shrink(pts, (i) => d[i]); if (sharp.length < 3 || area(sharp) < 60) continue;
     const old = c.type === 'O' || !!T.small, b = makeBlock(blocks.length, area(sharp) < (old ? 330 : 700) && c.type !== 'G' ? 'Z' : c.type, sharp, old ? 2.6 : 4);
+    if (b.lot.length < 3 || area(b.kerb) < 150) continue; // una astilla entre dos calles se queda en asfalto
     b.town = T; if (c.rnd) b.isle = true; blocks.push(b);
   }
 
