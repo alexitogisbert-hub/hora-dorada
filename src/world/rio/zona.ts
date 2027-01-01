@@ -7,6 +7,7 @@ import type { Box } from '../../core/collision';
 import { makeRng } from '../../core/util';
 import { area, centroid, dist, frame, inside, segDist, signed, toLocal, toWorld, type Frame, type P } from '../geo';
 import type { Block, CityPlan, PropAt } from '../plan';
+import { praiaNorte } from './praia';
 
 const CURB = 0.15;
 /** Suelo de la primera planta: los locales miden 4,75 m y encima va la marquesina. */
@@ -151,7 +152,7 @@ export function rio(p: CityPlan): Rio {
   const calcadao = (x: number, z: number) => perto(PASEO, x, z) && orla.some(({ w }) => inside([w.a, w.b, w.c, w.d], x, z));
   // donde la arena llega a ras, el paseo se abre a la playa: fuera pretil y barrera
   for (const o of orla) if (o.areia) o.w.sea = false;
-  const aberto = (b: Box) => b.ghost && b.kind === 'fence' && b.y1 === 30 && b.f && orla.some((o) => o.areia && dist([b.f!.x, b.f!.z], o.w.d) < 0.05);
+  const aberto = (b: Box, l = orla) => b.ghost && b.kind === 'fence' && b.y1 === 30 && b.f && l.some((o) => o.areia && dist([b.f!.x, b.f!.z], o.w.d) < 0.05);
   // ---- lo viejo que estorba
   p.boxes = p.boxes.filter((b) => { const [x, z] = centro(b); return !(solar(x, z) && !(b.kind === 'pole' && !quadras.some((q) => signed(q.lot, x, z) < 0))) && !aberto(b) && !(b.y1 < 2 && calcadao(x, z)); });
   for (const d of predios) p.boxes.push(...cajas(d.q, d.rua, d.h));
@@ -193,5 +194,6 @@ export function rio(p: CityPlan): Rio {
   for (let i = 0, n = 0; i < 300 && n < 9; i++) { const q = em(rng.range(m0, m1), 11); if (!q) continue; const d = rng.range(2.5, 7), x = q.x + Math.sin(q.a) * d, z = q.z + Math.cos(q.a) * d; if (!seco(x, z, 0) && Math.abs(L.height(x, z)) > 0.5) continue; if (!livreAreia(x, z, 2.5) || R.coqueiros.some((c) => Math.hypot(c.x - x, c.z - z) < 5)) continue; coco(x, z, L.height(x, z) - 0.05, 1.05); poste(x, z, 0.2, 6); n++; }
   p.footSpots = p.footSpots.filter((q) => !(solar(q.x, q.z) && q.kind !== 'paseo')).map((q) => (calcadao(q.x, q.z) && p.boxes.some((b) => b.y1 < 9 && dist(centro(b), [q.x, q.z]) < 1) ? { ...q, x: q.x + 1.2 } : q));
   R.postes = p.lamps.filter((q) => calcadao(q.x, q.z));
+  praiaNorte(p, R, (l) => { p.boxes = p.boxes.filter((b) => !aberto(b, l)); });
   return R;
 }
