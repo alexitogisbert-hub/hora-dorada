@@ -16,7 +16,7 @@ import { PlayerModel, WalkBody } from './entities/player';
 import { Combo } from './gameplay/combo';
 import { AREAS, HOME_COSTS, levelOf, maxHealth, mealHeal, regenTo } from './gameplay/home';
 import { Markers } from './gameplay/markers';
-import { Missions } from './gameplay/missions';
+import { cityOf, Missions } from './gameplay/missions';
 import { JACKETS, owned, SHOPS, TROUSERS } from './gameplay/shops';
 import { COLORS, NEONS, tuningOf } from './gameplay/upgrades';
 import { Indoor } from './indoor';
@@ -104,7 +104,7 @@ export class Game {
     this.model = buildPlayerCar(models.car);
     this.person = new PlayerModel(models.player);
     this.people = new People(this.plan, this.grid, this.ground, models.people, this.scene);
-    this.walk = new WalkBody(this.grid, this.ground, this.plan.limit, (b, m) => this.plan.land.confine(b, m));
+    this.walk = new WalkBody(this.grid, this.ground, this.plan.limit, (b) => this.plan.land.confine(b));
     this.hero = new Hero(this.walk, this.person, this.grid, this.audio); this.setupHero();
     this.police = new Police(this.plan, this.grid, this.ground, this.traffic, this.people, models.officers, this.scene); this.setupPolice();
     this.street = this.walk; this.indoor = new Indoor(this.pipe, models); this.applyLook(); this.hero.health = this.hero.max;
@@ -402,22 +402,22 @@ export class Game {
   private get suspect(): Suspect {
     const c = this.car, w = this.walk, b = this.inCar ? c : w; sus.x = b.x; sus.y = b.y; sus.z = b.z; sus.vx = b.vx; sus.vz = b.vz; sus.speed = b.speed; sus.inCar = this.inCar; sus.down = this.hero.down; sus.dead = this.hero.dead; sus.car = c; return sus;
   }
-  /** Detenido: multa, pierdes el coche robado y el encargo, y sales por la mañana delante de casa. */
+  /** Detenido: multa, pierdes el coche robado y el encargo, y sales por la mañana delante de casa o en el paseo de Mango Bay. */
   private async jailed() {
-    if (this.busy) return; this.busy = true; const s = this.save, level = this.police.level, stolen = !!this.ride; this.board = null; this.exiting = false; this.audio.fail(); await this.dark(true); await new Promise((r) => setTimeout(r, 600));
+    if (this.busy) return; this.busy = true; const h = this.base(), s = this.save, level = this.police.level, stolen = !!this.ride; this.board = null; this.exiting = false; this.audio.fail(); await this.dark(true); await new Promise((r) => setTimeout(r, 600));
     const fine = Math.min(s.money, Math.round((s.money * 0.15 + 150 * level) / 10) * 10); s.money -= fine; if (fine) this.hud.gain(-fine);
     if (this.ride) { this.ride.x = 1e5; this.traffic.leave(this.ride); this.ride = null; this.car = this.own; }
     this.police.stash(); this.missions.dropJob(); this.path = null; this.combo.reset();
-    // el deportivo espera en la calle de casa
-    const h = this.plan.home; this.own.place(h.x + h.nx * 9, h.z + h.nz * 9, h.h); this.recover();
-    this.inCar = false; this.person.root.visible = true; this.hero.revive(Math.max(this.hero.health, this.hero.max * 0.5)); this.goHome(); this.sky.hour = 8;
+    // el deportivo espera en la calle
+    this.own.place(h.x + h.nx * 9, h.z + h.nz * 9, h.h); this.recover();
+    this.inCar = false; this.person.root.visible = true; this.hero.revive(Math.max(this.hero.health, this.hero.max * 0.5)); this.goTo(h); this.sky.hour = 8;
     this.hud.announce('Detenido', `${fine ? `Multa: ${formatMoney(fine)}. ` : ''}${stolen ? 'Te han quitado el coche robado. ' : ''}Quedas libre a las ocho`, 'var(--red)', 5); writeSave(s); this.busy = false; await this.dark(false);
   }
   private async wake() {
     this.busy = true; await this.dark(true); this.outside(); this.police.stash();
     const s = this.save, bill = Math.min(500, Math.round(s.money * 0.1)); s.money -= bill; if (bill) this.hud.gain(-bill);
-    this.hero.revive(this.hero.max); this.goHome();
-    this.hud.announce('Has perdido el conocimiento', bill ? `Te han atendido y llevado a casa. Factura: ${formatMoney(bill)}` : 'Te han atendido y llevado a casa', 'var(--ink)', 5); writeSave(s); this.busy = false; await this.dark(false);
+    const h = this.base(), where = h === this.plan.home ? 'llevado a casa' : 'dejado en el paseo de Mango Bay'; this.hero.revive(this.hero.max); this.goTo(h);
+    this.hud.announce('Has perdido el conocimiento', bill ? `Te han atendido y ${where}. Factura: ${formatMoney(bill)}` : `Te han atendido y ${where}`, 'var(--ink)', 5); writeSave(s); this.busy = false; await this.dark(false);
   }
   /** Al pie de un acantilado no hay salida: se vuelve a la carretera más cercana. */
   private async rescue() {
@@ -426,7 +426,9 @@ export class Game {
     c.w = 0; this.hud.pop('Te han sacado del agua'); this.busy = false; await this.dark(false);
   }
   private wetT = 0;
-  private goHome() { const p = this.plan.home; this.walk.place(p.x, p.z); this.walk.heading = p.h; this.rig.yaw = p.h; this.rig.pitch = -0.1; this.rig.cut(1); this.person.put(this.walk); }
+  /** Adónde se vuelve tras una detención o un desmayo: a casa o, desde la parte este, al paseo de Mango Bay. */
+  private base() { return cityOf(this.inCar ? this.car.x : this.walk.x) ? this.plan.away : this.plan.home; }
+  private goTo(p: { x: number; z: number; h: number }) { this.walk.place(p.x, p.z); this.walk.heading = p.h; this.rig.yaw = p.h; this.rig.pitch = -0.1; this.rig.cut(1); this.person.put(this.walk); }
 
   /** Devuelve el coche a la calzada más cercana si se queda encajado. */
   recover() {
@@ -537,7 +539,7 @@ export class Game {
 
     // aviso al entrar en un barrio
     const at = PLACES.find((q) => ((who.x - q.x) / q.rx) ** 2 + ((who.z - q.z) / q.rz) ** 2 < 1)?.name ?? null; this.placeT -= dt;
-    if (at && at !== this.where && this.placeT <= 0 && !this.police.level) { if (this.where !== '') { this.hud.announce(at, who.x < 1165 && who.z > -1000 ? 'Benji City' : 'Isla Bunji', 'var(--ink)', 2.6); this.placeT = 20; } this.where = at; } else if (this.where === '') this.where = at ?? 'fuera';
+    if (at && at !== this.where && this.placeT <= 0 && !this.police.level) { if (this.where !== '') { this.hud.announce(at, who.x < 1165 && who.z > -1000 ? 'Benji City' : who.x > 2780 && who.z > -640 ? 'Mango Bay' : 'Isla Bunji', 'var(--ink)', 2.6); this.placeT = 20; } this.where = at; } else if (this.where === '') this.where = at ?? 'fuera';
 
     if (this.inCar) this.rig.car(dt, c, i); else this.rig.foot(dt, this.walk, this.person, i);
   }
@@ -547,7 +549,7 @@ export class Game {
   private keepInside() {
     const c = this.car, L = this.plan.limit;
     if (!Number.isFinite(c.x + c.z + c.vx + c.vz + c.w + c.heading)) { this.spawn(); return; }
-    this.plan.land.confine(c, 3);
+    this.plan.land.confine(c);
     if (c.x < L.x0 - 1 || c.x > L.x1 + 1 || c.z < L.z0 - 1 || c.z > L.z1 + 1) { c.x = clamp(c.x, L.x0 + 3, L.x1 - 3); c.z = clamp(c.z, L.z0 + 3, L.z1 - 3); c.vx *= 0.3; c.vz *= 0.3; }
   }
 

@@ -16,6 +16,8 @@ export function furnishAlleys(p: CityPlan): AlleyProps {
   const spots = new Map<number, { x: number; z: number }[]>(), key = (x: number, z: number) => Math.floor(x / 40) * 4096 + Math.floor(z / 40);
   for (const q of [...p.footSpots, ...p.bollards]) { const k = key(q.x, q.z); spots.has(k) ? spots.get(k)!.push(q) : spots.set(k, [q]); }
   const crowded = (x: number, z: number) => { for (const i of [-3, 3]) for (const j of [-3, 3]) if (spots.get(key(x + i, z + j))?.some((q) => Math.hypot(q.x - x, q.z - z) < 2.6)) return true; return false; };
+  // delante de una fachada a la calle puede haber una puerta
+  const shops = [...walls(p, 'calle')], inFront = (x: number, z: number) => shops.some((w) => { const L = Math.hypot(w.bx - w.ax, w.bz - w.az), tx = (w.bx - w.ax) / L, tz = (w.bz - w.az) / L, dx = x - w.ax, dz = z - w.az, t = dx * tx + dz * tz, o = dz * tx - dx * tz; return t > -0.6 && t < L + 0.6 && o > 0 && o < 2.2; });
   for (const f of walls(p, 'patio')) {
     const L = Math.hypot(f.bx - f.ax, f.bz - f.az), tx = (f.bx - f.ax) / L, tz = (f.bz - f.az) / L, nx = -tz, nz = tx, r = Math.atan2(nx, nz), s = f.b.stairs;
     const stairSide = !!s && f.i === (s.side === 1 ? 2 : 3), core = f.b.core;
@@ -25,7 +27,7 @@ export function furnishAlleys(p: CityPlan): AlleyProps {
       if (stairSide && z > s!.z0 - 1.5 && z < s!.z0 + 8) continue;
       if (k < 0.34) { out.doors.push(at(t, CURB)); out.lamps.push(at(t, 3.05)); } else if (k < 0.55) out.shutters.push(at(t, CURB)); else if (k < 0.8 && !stairSide) {
         const c = at(t, CURB, 0.75);
-        const near = crowded(c.x, c.z) || (core && p.buildings.some((q) => q.stairs && Math.abs(c.x - q.stairs.wallX) < 5.2 && c.z > q.stairs.z0 - 3 && c.z < q.stairs.z0 + 9));
+        const near = crowded(c.x, c.z) || inFront(c.x, c.z) || (core && p.buildings.some((q) => q.stairs && Math.abs(c.x - q.stairs.wallX) < 5.2 && c.z > q.stairs.z0 - 3 && c.z < q.stairs.z0 + 9));
         if (!near) { out.dumpsters.push(c); addTurned(p, c.x, c.z, c.r, 0.95, 0.55, CURB + 1.3); }
       }
       if (!stairSide && rng.chance(0.55)) out.acs.push(at(t + 2.4, rng.range(3.9, 4.3)));

@@ -26,14 +26,17 @@ export function suburbs(p: CityPlan, rng: Rng) {
   }
   // cortes de carretera
   for (const e of p.out.ends) if (p.out.bulbs.every(([x, z]) => Math.hypot(x - e.x, z - e.z) > 4)) { addTurned(p, e.x - e.hx * 3, e.z - e.hz * 3, Math.atan2(e.hx, e.hz), e.w / 2 + 1.5, 0.45, 1.3); const b = p.boxes[p.boxes.length - 1], y = p.land.ground(e.x - e.hx * 3, e.z - e.hz * 3); b.y0 += y - 1; b.y1 += y; }
+  // caravanas fijas, con su escalón y su sombra
+  for (const u of p.out.units) { const f = frame(u.x, u.z, u.a); p.caravans.push({ x: u.x, z: u.z, r: u.a, s: 1, y: FIELD_Y }); addBox(p, { x0: -5.6, x1: 5.6, z0: -2.4, z1: 2.4 }, -1, 3.3, 'wall', f); addBox(p, { x0: -3.6, x1: 0.4, z0: 2.4, z1: 4.4 }, -1, 0.42, 'fence', f); if (u.k % 3) { const [x, z] = toWorld(f, 3.4, 4.2); if (off(x, z) > 1.4) p.parked.push({ x, z, heading: u.a + Math.PI / 2 }); } }
   beach(p, rng);
 }
 const FIELD_Y = -0.08;
 
 function beach(p: CityPlan, rng: Rng) {
-  const L = p.land; for (let k = 0; k < 9000; k++) {
-    const x = rng.range(-560, 700), z = rng.range(-1050, 1200), d = L.coast(x, z); if (d < 6 || d > 60 || L.inTown(x, z) || L.fromRoad(x, z) < 20 || p.towns.some((t) => signed(t, x, z) < 20)) continue;
-    if (z > -330 && z < 230) continue;
+  // Playa Norte y Playa Larga, la cala de Mango Bay y la costa de La Marina
+  const L = p.land; for (const [x0, x1, z0, z1, n] of [[-560, 700, -1050, 1200, 9000], [3880, 4330, 170, 800, 5200], [3120, 4280, 960, 1290, 3200]]) for (let k = 0; k < n; k++) {
+    const x = rng.range(x0, x1), z = rng.range(z0, z1), d = L.coast(x, z); if (d < 6 || d > 60 || L.inTown(x, z) || L.fromRoad(x, z) < 20 || p.towns.some((t) => signed(t, x, z) < 20)) continue;
+    if ((x0 < 0 && z > -330 && z < 230) || L.piers.some((q) => { const dx = x - q.x, dz = z - q.z, f = dx * q.s + dz * q.c; return f > -6 && f < q.l + 2 && Math.abs(dx * q.c - dz * q.s) < q.w + 4; })) continue;
     if (d > 38 ? k % 4 : k % 3 || p.parasols.some((q) => Math.hypot(q.x - x, q.z - z) < 7)) continue;
     if (d > 38) { if (p.palms.some((q) => Math.hypot(q.x - x, q.z - z) < 9)) continue; p.palms.push({ x, z, r: rng.range(0, 6), s: rng.range(0.9, 1.35), y: L.height(x, z) - 0.05 }); addPole(p, x, z, 0.25, 6); }
     else if (d > 13 && d < 32) p.parasols.push({ x, z, r: rng.range(0, 6), s: rng.range(0.9, 1.05), y: L.height(x, z) });

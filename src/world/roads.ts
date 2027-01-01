@@ -107,7 +107,8 @@ export function markings(p: CityPlan, B: Batcher) {
     const ends = [[e.a, e.sa], [e.b, e.sb]].map(([n, s]) => ({ n: net.nodes[n], s })), far = outside(e), big = ends.map((q) => q.n.es.length > 2), near = ends.map((q, i) => (big[i] ? q.s + (far ? 2 : 6.5) : 0)), s0 = near[0], s1 = e.len - near[1], half = e.w / 2;
     if (e.kind === 'pista') continue;
     if (e.kind === 'autopista') { // los carriles no se interrumpen en los enlaces; la línea de la derecha, sí
-      for (const d of [-1, 1]) { line(e, d * 0.55, 0, e.len, 0.12); dash(e, d * 3.75, 0, e.len, 4, 8, 0.13); line(e, d * (half - 1.7), big[0] ? 62 : 0, e.len - (big[1] ? 62 : 0), 0.16); } continue;
+      const c = net.ends(e, e.b), z = c ? e.len - e.sb - 5.2 : e.len; if (c) { big[1] = false; line(e, half / 2, z, z + 0.45, half - 2, 9); }
+      for (const d of [-1, 1]) { line(e, d * 0.55, 0, z, 0.12); dash(e, d * 3.75, 0, z, 4, 8, 0.13); line(e, d * (half - 1.7), big[0] ? Math.min(62, e.len * 0.6) : 0, big[1] ? e.len - 62 : z, 0.16); } continue;
     }
     if (e.kind === 'barrio') { dash(e, 0, s0, s1, 2, 5, 0.1); continue; }
     if (e.oneway) { const q = e.kind === 'enlace' ? [net.nodes[e.a].es.some((i) => net.edges[i].kind === 'autopista') ? 58 : 14, net.nodes[e.b].es.some((i) => net.edges[i].kind === 'autopista') ? 58 : 14] : [0, 0]; line(e, -half + 0.4, q[0], e.len - q[1], 0.12); line(e, half - 0.4, q[0], e.len - q[1], 0.12); continue; }

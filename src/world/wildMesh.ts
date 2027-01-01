@@ -6,7 +6,7 @@ import type { Batcher } from './batch';
 import { wooded, type Crop } from './country';
 import { frame, hash, toWorld } from './geo';
 import * as Kit from './kit';
-import { LAKE } from './map';
+import { LAKE, onCove } from './map';
 import type { CityPlan, PropAt } from './plan';
 import * as Props from './props';
 import { lakeRim, marsh, quarryAt, river } from './relief';
@@ -41,7 +41,7 @@ const strip = (w: number, h: number, both: boolean) => { const one = () => { con
 
 export function wildMeshes(p: CityPlan, B: Batcher, scatter: Scatter, add: Add, rockP: Tex.Pbr, leafMat: THREE.Material, water: THREE.Texture, kit: THREE.Material) {
   const W = p.wild, card = (t: THREE.Texture, a = 0.4) => patch(new THREE.MeshStandardMaterial({ map: t, alphaTest: a, side: THREE.DoubleSide, roughness: 0.85 }), 'foliage');
-  guards(p, B); piers(p, B); fields(p, add); hoarding(p, B); jumps(p, B); lighthouse(p, B); signs(p, B, add);
+  guards(p, B); piers(p, B); fields(p, add); jumps(p, B); lighthouse(p, B); signs(p, B, add);
   const stone = patch(new THREE.MeshStandardMaterial({ map: rockP.map, normalMap: rockP.normalMap, roughness: 0.95, color: 0xd8d2c8 })); scatter(W.rocks, rock(), stone, 420, true);
   scatter(W.bushes, bush(), leafMat, 150, false); scatter(W.reeds, strip(1.7, 1.7, true), card(Tex.cropRow('junco')), 160, false);
   const crop: [Crop, 'trigo' | 'girasol' | 'vid', number, number][] = [['trigo', 'trigo', 3.3, 1.05], ['girasol', 'girasol', 3.3, 1.85], ['vid', 'vid', 2.05, 1.5]];
@@ -65,7 +65,8 @@ function guards(p: CityPlan, B: Batcher) {
 function piers(p: CityPlan, B: Batcher) {
   for (const q of p.wild.piers) {
     B.frame = { ...q.f, y: q.y }; const h = q.w / 2, n = Math.max(1, Math.round(q.l / 0.32)), w = B.get('madera', 0, q.l / 2); for (let i = 0; i < n; i++) { const z = (i * q.l) / n, k = 0.78 + 0.3 * Math.abs(Math.sin(i * 12.9 + q.f.x)); w.box(-h, -0.07, z + 0.015, h, 0, z + q.l / n - 0.015, 0.6, C(0xb59a78).multiplyScalar(k), false); }
-    for (const s of [-1, 1]) w.box(s * h - 0.08, -0.28, 0, s * h + 0.08, -0.07, q.l, 0.6, C(0x7d684e)); for (let z = 0.3; z < q.l; z += 3.2) for (const s of [-1, 1]) w.box(s * h - 0.1, -4.5, z - 0.1, s * h + 0.1, 0.42, z + 0.1, 0.6, C(0x6e5a44), false);
+    for (const s of [-1, 1]) w.box(s * h - 0.08, -0.28, 0, s * h + 0.08, -0.07, q.l, 0.6, C(0x7d684e)); for (let z = 0.3; z < q.l; z += 3.2) for (const s of [-1, 1]) w.box(s * h - 0.1, -4.5, z - 0.1, s * h + 0.1, q.rail ? 1.08 : 0.42, z + 0.1, 0.6, C(0x6e5a44), false);
+    if (q.rail) { const r = (x0: number, z0: number, x1: number, z1: number) => { w.box(x0, 1, z0, x1, 1.08, z1, 0.6, C(0x8d755a), false); w.box(x0, 0.5, z0, x1, 0.56, z1, 0.6, C(0x8d755a), false); }; for (const s of [-1, 1]) r(s * h - 0.05, 0, s * h + 0.05, q.l); r(-h, q.l - 0.05, h, q.l + 0.05); }
   }
   B.frame = null;
 }
@@ -78,11 +79,6 @@ function fields(p: CityPlan, add: Add) {
     let m = mats.get(f.crop); if (!m) mats.set(f.crop, (m = patch(new THREE.MeshStandardMaterial({ map: t, color: col[f.crop], roughness: 1 }), 'soil'))); const q = new THREE.Mesh(g, m); q.receiveShadow = true; q.matrixAutoUpdate = false; add(q, 1000);
   }
 }
-/** Valla de obra alrededor de lo que falta por construir. */
-function hoarding(p: CityPlan, B: Batcher) {
-  const H = p.wild.hoard, n = H.length; H.forEach((a, i) => { const b = H[(i + 1) % n]; if (a[1] < -50 || b[1] < -50 || Math.hypot(a[0] - b[0], a[2] - b[2]) > 12) return; const m = B.get('chapa', a[0], a[2]), c = C(i % 5 === 0 ? 0xd8702c : 0xe8e6e0), l = Math.hypot(a[0] - b[0], a[2] - b[2]) / 3, q = (o: number, s: V3, e: V3) => { const nx = -(e[2] - s[2]), nz = e[0] - s[0], k = Math.hypot(nx, nz) || 1; m.quad([s[0] + (nx / k) * o, s[1] - 0.4, s[2] + (nz / k) * o], [e[0] + (nx / k) * o, e[1] - 0.4, e[2] + (nz / k) * o], [e[0] + (nx / k) * o, e[1] + 2.2, e[2] + (nz / k) * o], [s[0] + (nx / k) * o, s[1] + 2.2, s[2] + (nz / k) * o], [nx / k, 0, nz / k], [0, 0, l, 0, l, 0.86, 0, 0.86], c); }; q(0.03, a, b); q(0.03, b, a); B.get('metal', a[0], a[2]).box(a[0] - 0.05, a[1] - 0.5, a[2] - 0.05, a[0] + 0.05, a[1] + 2.35, a[2] + 0.05, 1, C(0x6d7276), false); });
-}
-type V3 = [number, number, number];
 /** Rampas de tierra con frente de tablones. */
 function jumps(p: CityPlan, B: Batcher) {
   for (const k of p.land.kicks) {
@@ -116,7 +112,7 @@ export function meadow(p: CityPlan, group: THREE.Group): (x: number, z: number, 
     const edge = [-60, -30, 0, 30, 60].some((u) => [-60, -30, 0, 30, 60].some((v) => L.inTown(x + u, z + v)));
     if (y - L.height(x, z) < 45) for (let j = Math.floor((z - R) / CELL); j <= (z + R) / CELL; j++) for (let i = Math.floor((x - R) / CELL); i <= (x + R) / CELL && n < MAX; i++) {
       const a = hash(i, j), b = hash(j + 7, i - 3), px = (i + a) * CELL, pz = (j + b) * CELL, d = Math.hypot(px - x, pz - z), k = hash(i + 31, j - 11); if (d > R || k > 0.72) continue;
-      if (L.fromRoad(px, pz) < 4 || L.inTown(px, pz) || L.water(px, pz) < 9 || L.coast(px, pz) < 48) continue; const h = L.height(px, pz); if (Math.abs(L.height(px + 2, pz) - h) + Math.abs(L.height(px, pz + 2) - h) > 1.1 || wooded(px, pz, h) > 0.45 || quarryAt(px, pz) < 1.12 || marsh(px, pz) > 0.3) continue;
+      if (L.fromRoad(px, pz) < 4 || L.inTown(px, pz) || L.water(px, pz) < 9 || L.coast(px, pz) < 48 || onCove(px, pz)) continue; const h = L.height(px, pz); if (Math.abs(L.height(px + 2, pz) - h) + Math.abs(L.height(px, pz + 2) - h) > 1.1 || wooded(px, pz, h) > 0.45 || quarryAt(px, pz) < 1.12 || marsh(px, pz) > 0.3) continue;
       if (near.some((f) => { const dx = px - f.f.x, dz = pz - f.f.z; return Math.abs(dx * f.f.c - dz * f.f.s) < f.w / 2 && Math.abs(dx * f.f.s + dz * f.f.c) < f.d / 2; })) continue;
       if (L.block(px, pz) || (!edge && L.paved(px, pz)) || (edge && spots.some(([u, v]) => L.paved(px + u, pz + v) || L.block(px + u, pz + v) || L.inTown(px + u, pz + v)))) continue; const s = (0.55 + k * 0.9) * Math.min(1, (R - d) / 9); M.compose(A.set(px, h - 0.04, pz), Q.setFromAxisAngle(Y, a * 6.28), S.set(s, s * (0.8 + b * 0.5), s)); m.setMatrixAt(n, M); m.setColorAt(n++, c.setRGB(1.12 + b * 0.35, 1.2, 0.95 - b * 0.2));
     }

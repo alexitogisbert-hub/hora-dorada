@@ -48,9 +48,9 @@ function free(lot: P[], taken: P[][], x: number, z: number, nx: number, nz: numb
 interface Mix { w: [number, number]; d: [number, number]; floors: [number, number]; shop: number; gap: number }
 const MIX: Record<string, Mix> = {
   R: { w: [13, 24], d: [12, 16], floors: [2, 5], shop: 0.3, gap: 0.45 }, B: { w: [17, 32], d: [14, 20], floors: [4, 9], shop: 0.8, gap: 0.3 },
-  T: { w: [28, 42], d: [22, 30], floors: [11, 20], shop: 1, gap: 0.5 }, O: { w: [7, 13], d: [8.5, 12], floors: [1, 3], shop: 0.45, gap: 0.2 },
+  T: { w: [28, 42], d: [22, 30], floors: [11, 20], shop: 1, gap: 0.5 }, M: { w: [14, 26], d: [12, 17], floors: [1, 6], shop: 0.45, gap: 0.4 }, H: { w: [26, 40], d: [17, 24], floors: [7, 15], shop: 1, gap: 0.5 }, O: { w: [7, 13], d: [8.5, 12], floors: [1, 3], shop: 0.45, gap: 0.2 },
 };
-const styles = (t: BlockKind) => (t === 'T' ? [Style.Glass, Style.Glass, Style.Office, Style.Deco] : t === 'R' ? [Style.Brick, Style.Stucco, Style.Stucco, Style.Deco] : t === 'O' ? [Style.Stucco, Style.Stucco, Style.Stucco, Style.Brick] : [Style.Brick, Style.Concrete, Style.Stucco, Style.Office, Style.Deco, Style.Glass]);
+const styles = (t: BlockKind) => (t === 'T' ? [Style.Glass, Style.Glass, Style.Office, Style.Deco] : t === 'R' ? [Style.Brick, Style.Stucco, Style.Stucco, Style.Deco] : t === 'M' ? [Style.Stucco, Style.Stucco, Style.Deco, Style.Concrete] : t === 'H' ? [Style.Stucco, Style.Stucco, Style.Deco] : t === 'O' ? [Style.Stucco, Style.Stucco, Style.Stucco, Style.Brick] : [Style.Brick, Style.Concrete, Style.Stucco, Style.Office, Style.Deco, Style.Glass]);
 
 export function fillBlock(p: CityPlan, b: Block, rng: Rng) {
   if (b.isle) return isle(p, b);
@@ -80,7 +80,7 @@ export function fillBlock(p: CityPlan, b: Block, rng: Rng) {
         const r: Rect = { x0: t, x1: t + w, z0: -d, z1: 0 }, q = quadOf(f, r);
         if (d >= min && !taken.some((o) => overlap(o, q, 0.12))) {
           const tall = b.type === 'T' || (b.type === 'B' && w > 24 && d > 16 && rng.chance(0.16));
-          makeBuilding(p, r, tall ? rng.int(10, 19) : rng.int(...m.floors), rng.pick(tall ? styles('T') : S), rng, { f, block: b.id, tower: tall, shop: rng.chance(m.shop) }); taken.push(q);
+          makeBuilding(p, r, tall ? (b.type === 'T' && b.town?.name === 'Mango Bay' ? rng.int(16, 31) : rng.int(10, 19)) : rng.int(...m.floors), rng.pick(tall ? styles('T') : S), rng, { f, block: b.id, tower: tall, shop: rng.chance(m.shop) }); taken.push(q);
         }
         t += w;
       }
@@ -89,7 +89,7 @@ export function fillBlock(p: CityPlan, b: Block, rng: Rng) {
   }
   if (p.buildings.length === before) return plaza(p, b);
   // patio con árboles
-  if (b.type !== 'O' && b.type !== 'T') {
+  if (b.type !== 'O' && b.type !== 'T' && b.type !== 'H') {
     const box = bounds(b.lot); let q = b.lot; for (const { f } of L) q = clip(q, f.s, f.c, f.x * f.s + f.z * f.c - m.d[1] - 2); if (q.length > 2) {
       p.greens.push({ q, path: false }); const mine: P[] = [];
       for (let k = 0; k < 12; k++) { const x = rng.range(box.x0, box.x1), z = rng.range(box.z0, box.z1); if (signed(q, x, z) > -2 || mine.some((o) => dist(o, [x, z]) < 6)) continue; mine.push([x, z]); p.trees.push({ x, z, r: rng.range(0, 6.28), s: rng.range(0.8, 1.2), y: CURB }); addPole(p, x, z, 0.24, 4); }
@@ -141,10 +141,9 @@ function plaza(p: CityPlan, b: Block) {
   for (const [x, z] of [[24, 20], [-24, -26]]) if (big && ok(x, z, 1)) { const [wx, wz] = toWorld(g, x, z); p.footSpots.push({ x: wx, z: wz, y: CURB, kind: 'plaza' }); }
 }
 
-const LOTS = ['Aparcamiento Norte', 'Solar del Puerto', 'Explanada Sur', 'Patio de contenedores', 'Solar de la Ronda', 'Explanada del Polígono'];
 function lot(p: CityPlan, b: Block, rng: Rng) {
-  const { f, hx, hz } = inner(b.lot, 0.4); if (Math.min(hx, hz) < 14 || p.driftZones.length >= LOTS.length) return b.type === 'L' && Math.min(hx, hz) < 14 ? plaza(p, b) : park(p, b, rng);
-  p.driftZones.push({ f, x0: -hx, x1: hx, z0: -hz, z1: hz, name: LOTS[p.driftZones.length] });
+  const { f, hx, hz } = inner(b.lot, 0.4), name = b.town?.lots.find((n) => p.driftZones.every((z) => z.name !== n)); if (Math.min(hx, hz) < 14 || !name) return b.type === 'L' && Math.min(hx, hz) < 14 ? plaza(p, b) : park(p, b, rng);
+  p.driftZones.push({ f, x0: -hx, x1: hx, z0: -hz, z1: hz, name });
   // dos báculos centrales: obstáculos alrededor de los que derrapar
   for (const s of [-1, 1]) { const [x, z] = toWorld(f, s * Math.min(15, hx * 0.45), 0); p.lamps.push({ x, z, r: f.a - (s * Math.PI) / 2, s: 1.25, y: CURB }); addPole(p, x, z, 0.35, 8); }
   const [x, z] = toWorld(f, -hx + 1.5, rng.range(-hz + 4, hz - 4)); p.footSpots.push({ x, z, y: CURB, kind: 'callejón' });
@@ -154,6 +153,11 @@ function lot(p: CityPlan, b: Block, rng: Rng) {
 function yard(p: CityPlan, b: Block, rng: Rng) {
   const { f, hx, hz } = inner(b.lot, 2), n = hx > 34 ? 2 : 1, w = (2 * hx - (n - 1) * 7) / n, front = Math.min(16, hz * 0.55);
   if (Math.min(hx, hz) < 9) return;
+  if (b.town?.name === 'Zona comercial') { // grandes superficies con sus tiendas y el aparcamiento delante
+    const d = Math.min(hz * 0.95, 30), r: Rect = { x0: -hx, x1: hx, z0: -hz, z1: -hz + d }; makeBuilding(p, r, 1, rng.pick([Style.Concrete, Style.Office]), rng, { f, block: b.id, shop: true });
+    for (let z = -hz + d + 9; z < hz - 2; z += 13) for (let x = -hx + 4; x < hx - 2; x += 3.1) if (rng.chance(0.42)) { const [wx, wz] = toWorld(f, x, z); p.parked.push({ x: wx, z: wz, heading: f.a + (rng.chance(0.5) ? 0 : Math.PI) }); }
+    for (const s of [-0.5, 0.5]) { const [x, z] = toWorld(f, hx * s, hz - 1); lamp(p, x, z, f.a + Math.PI); } return;
+  }
   for (let i = 0; i < n; i++) {
     const s: Shed = { f, x0: -hx + i * (w + 7), x1: -hx + i * (w + 7) + w, z0: -hz, z1: hz - front, h: rng.range(7.5, 10.5), tint: rng(), doors: Math.max(2, Math.round(w / 9)) }; p.sheds.push(s); addBox(p, s, 0, s.h, 'wall', f);
     for (let k = 0; k < 2; k++) if (rng.chance(0.55)) { const [x, z] = toWorld(f, rng.range(s.x0 + 3, s.x1 - 3), hz - 3.4); p.parked.push({ x, z, heading: f.a + (rng.chance(0.5) ? 0 : Math.PI) }); }
@@ -190,7 +194,8 @@ export function outerWalks(p: CityPlan, rng: Rng) {
   const { net } = p, q = { x: 0, z: 0, hx: 0, hz: 1, y: 0 };
   const clear = (x: number, z: number, m = 1.2) => net.close(x, z).every((id) => { const e = net.edges[id]; return e.kind === 'calle' || e.kind === 'avenida' || distTo(e, x, z) > e.w / 2 + m; }), isDock = (x: number, z: number) => p.blocks.some((b) => b.type === 'D' && signed(b.kerb, x, z) < 1);
   for (const e of net.edges) if (e.out) {
-    const sea = e.out.w > 6, n = Math.max(2, Math.round(e.len / 5)), h = e.w / 2, W: { i: P; o: P; ok: boolean; hx: number; hz: number }[] = [];
+    // sobre la arena, el paseo queda abierto; donde rompe el mar, lleva muro y pretil
+    net.at(e, e.len / 2, e.out.side * (e.w / 2 + e.out.w + 6), q); const front = e.out.w > 6, sea = front && p.land.coast(q.x, q.z) < 12, n = Math.max(2, Math.round(e.len / 5)), h = e.w / 2, W: { i: P; o: P; ok: boolean; hx: number; hz: number }[] = [];
     for (let k = 0; k <= n; k++) { net.at(e, (e.len * k) / n, 0, q); const at = (d: number): P => [q.x - q.hz * d * e.out!.side, q.z + q.hx * d * e.out!.side]; const i = at(h), o = at(h + e.out.w), m = at(h + e.out.w * 0.4); W.push({ i, o, ok: clear(...m) && clear(...i) && clear(...o), hx: q.hx, hz: q.hz }); }
     const good = (k: number) => k >= 0 && k < n && W[k].ok && W[k + 1].ok;
     for (let k = 0; k < n; k++) if (good(k)) p.walks.push({ a: W[k].i, b: W[k + 1].i, c: W[k + 1].o, d: W[k].o, sea, end0: !good(k - 1), end1: !good(k + 1) });
@@ -198,17 +203,17 @@ export function outerWalks(p: CityPlan, rng: Rng) {
     for (let k = 1; k < n; k++) if (good(k) && good(k - 1)) {
       const v = W[k], face = Math.atan2(v.i[0] - v.o[0], v.i[1] - v.o[1]), id = k + e.id * 3;
       if (id % 7 === 0) lamp(p, ...at(k, 0.8), face);
-      if (sea && id % 3 === 1) { const a = at(k, 4.2); p.palms.push({ x: a[0], z: a[1], r: rng.range(0, 6.28), s: rng.range(0.9, 1.2), y: CURB }); addPole(p, ...a, 0.25, 6); }
-      if (sea && id % 5 === 2) bench(p, ...at(k, 8.6), face + Math.PI);
-      if (sea && (k === 6 || k === n - 6)) { const a = at(k, 9.4); p.footSpots.push({ x: a[0], z: a[1], y: CURB, kind: 'paseo' }); }
-      if (!sea && id % 5 === 3 && !isDock(...at(k, 5))) { const a = at(k, 3); p.trees.push({ x: a[0], z: a[1], r: rng.range(0, 6), s: 0.95, y: CURB }); addPole(p, ...a, 0.2, 4); }
+      if (front && id % 3 === 1) { const a = at(k, 4.2); p.palms.push({ x: a[0], z: a[1], r: rng.range(0, 6.28), s: rng.range(0.9, 1.2), y: CURB }); addPole(p, ...a, 0.25, 6); }
+      if (front && id % 5 === 2) bench(p, ...at(k, 8.6), face + Math.PI);
+      if (front && (k === 6 || k === n - 6)) { const a = at(k, 9.4); p.footSpots.push({ x: a[0], z: a[1], y: CURB, kind: 'paseo' }); }
+      if (!front && id % 5 === 3 && !isDock(...at(k, 5))) { const a = at(k, 3); p.trees.push({ x: a[0], z: a[1], r: rng.range(0, 6), s: 0.95, y: CURB }); addPole(p, ...a, 0.2, 4); }
     }
     // el pretil del paseo cierra el paso al mar
     if (sea) for (let k = 0; k < n; k++) if (good(k)) { const A = W[k].o, B = W[k + 1].o, l = dist(A, B); addBox(p, { x0: 0, x1: l, z0: -0.45, z1: 0.6 }, 0, 30, 'fence', frame(A[0], A[1], Math.atan2(-(B[1] - A[1]), B[0] - A[0]))); p.boxes[p.boxes.length - 1].ghost = true; }
   }
   // farolas de las carreteras de fuera
   for (const e of net.edges) if (!e.out && (e.kind === 'ronda' || e.kind === 'barrio' || e.kind === 'carretera')) {
-    const step = e.kind === 'ronda' ? 42 : 38; for (let s = step / 2, k = e.id; s < e.len - 6; s += step, k++) { const sd = k % 2 ? 1 : -1; net.at(e, s, sd * (e.w / 2 + 0.9), q); if (q.x > 1100 || q.z < -960 || signed(p.towns[0], q.x, q.z) < 6 || !clear(q.x, q.z, 0.6)) continue; lamp(p, q.x, q.z, Math.atan2(sd * q.hz, -sd * q.hx), q.y ?? 0); }
+    const step = e.kind === 'ronda' ? 42 : 38; for (let s = step / 2, k = e.id; s < e.len - 6; s += step, k++) { const sd = k % 2 ? 1 : -1; net.at(e, s, sd * (e.w / 2 + 0.9), q); if (!p.lit.some((r) => q.x > r.x0 && q.x < r.x1 - 65 && q.z > r.z0 + 220 && q.z < r.z1) || p.towns.some((t) => signed(t, q.x, q.z) < 6) || !clear(q.x, q.z, 0.6)) continue; lamp(p, q.x, q.z, Math.atan2(sd * q.hz, -sd * q.hx), q.y ?? 0); }
   }
 }
 function distTo(e: Edge, x: number, z: number) { let d = 1e9; for (let i = 1; i < e.pts.length; i++) { const a = e.pts[i - 1], b = e.pts[i], dx = b[0] - a[0], dz = b[1] - a[1], t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1); d = Math.min(d, Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)); } return d; }

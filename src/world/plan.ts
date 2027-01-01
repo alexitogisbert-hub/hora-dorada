@@ -8,11 +8,11 @@ import { within } from '../core/collision';
 import { clamp, makeRng, type Rng } from '../core/util';
 import { furnishAlleys, type AlleyProps, type StreetProps } from './alleys';
 import { CORE, coreBlock } from './core';
-import { country, emptyWild, type Wild } from './country';
+import { country, emptyWild, seaPiers, type Wild } from './country';
 import { fillBlock, furnishSidewalk, inBuilding, outerWalks, parkCars, type Shed } from './fill';
 import { frame, signed, toLocal, toWorld, type Frame, type P } from './geo';
 import { Land } from './land';
-import { BENJI, POLIGONO, type BlockKind } from './map';
+import { BENJI, COMERCIAL, cove, COVE, FRONT, MANGO, POLIGONO, type BlockKind } from './map';
 import { Network } from './network';
 import { buildOutskirts, type Outskirts } from './outskirts';
 import { dock, suburbs, type Crane, type House } from './suburbs';
@@ -40,6 +40,8 @@ export interface Building extends Rect {
   h: number;
   style: Style;
   tint: number;
+  /** Fachada en tonos pastel, como en Mango Bay. */
+  pastel: boolean;
   tiers: Tier[];
   /** Escaparates en los bajos. Sin ellos, portal y ventanas. */
   shop: boolean;
@@ -76,6 +78,10 @@ export interface CityPlan {
   cranes: Crane[];
   containers: PropAt[];
   parasols: PropAt[];
+  caravans: PropAt[];
+  /** Barcos amarrados: veleros y lanchas. */
+  sails: PropAt[];
+  launches: PropAt[];
   boxes: Box[];
   lamps: PropAt[];
   trees: PropAt[];
@@ -102,10 +108,12 @@ export interface CityPlan {
   street: StreetProps;
   /** Rectángulo que contiene todo lo jugable. */
   limit: Rect;
-  /** Zona con alumbrado: la que cubre la textura de luz nocturna. */
-  lit: Rect;
+  /** Zonas con alumbrado, una por ciudad: cada una tiene su textura de luz nocturna. */
+  lit: Rect[];
   /** Campo, monte y costa. */
   wild: Wild;
+  /** Dónde se vuelve en sí o se sale libre en Mango Bay: la acera del paseo, con la normal hacia la calzada. */
+  away: { x: number; z: number; nx: number; nz: number; h: number };
 }
 
 export function createPlan(): CityPlan {
@@ -113,16 +121,23 @@ export function createPlan(): CityPlan {
   const kind = (_x: number, _z: number, t: BlockKind, r: number): BlockKind => (t === 'O' ? (r < 0.07 ? 'Z' : 'O') : r < 0.075 ? 'P' : r < 0.1 ? 'Z' : r < 0.135 ? 'L' : t === 'R' ? (r > 0.72 ? 'B' : 'R') : r > 0.9 ? 'T' : t);
   const O = buildTown(net, BENJI, blocks, CORE, kind, (i, j) => CORE.type(i, j));
   const O2 = buildTown(net, POLIGONO, blocks, null, (x, z) => (z > -60 && x > 900 ? 'L' : 'I'));
-  const out = buildOutskirts(net, [O, O2], blocks);
+  // Mango Bay: hoteles frente a la playa, torres detrás y pisos bajos en tonos pastel alrededor
+  const O3 = buildTown(net, MANGO, blocks, null, (x, z, t, r) => {
+    const d = Math.hypot(x - COVE[0], z - COVE[1]), a = Math.abs(Math.atan2(z - COVE[1], COVE[0] - x));
+    if (d < 405) return 'H'; if (d < 650 && a < 0.66) return r < 0.1 ? 'P' : 'T';
+    return r < 0.08 ? 'P' : r < 0.1 ? 'Z' : r < 0.125 ? 'L' : r > 0.75 ? 'B' : t;
+  });
+  const O4 = buildTown(net, COMERCIAL, blocks, null, (x, z, t) => (x > 2900 && z > 480 ? 'L' : t)), towns = [O, O2, O3, O4];
+  const out = buildOutskirts(net, towns, blocks);
   net.finish((_n, es) => es.some((e) => e.kind === 'avenida' && !e.oneway) && !es.some((e) => e.oneway));
-  const land = new Land(net, blocks, [O, O2], out);
+  const land = new Land(net, blocks, towns, out);
   const plan: CityPlan = {
-    net, blocks, towns: [O, O2], land, out, buildings: [], sheds: [], houses: [], cranes: [], containers: [], parasols: [], boxes: [],
+    net, blocks, towns, land, out, buildings: [], sheds: [], houses: [], cranes: [], containers: [], parasols: [], caravans: [], sails: [], launches: [], boxes: [],
     lamps: [], trees: [], palms: [], benches: [], bins: [], hydrants: [], bollards: [], hedges: [], greens: [], fountains: [], walks: [],
     parked: [], footSpots: [], driftZones: [],
     garage: { x: 0, z: 0, building: { x0: 0, z0: 0, x1: 0, z1: 0 }, h: 7 }, doors: [], home: { x: 0, z: 0, nx: 0, nz: 1, shop: -1, h: 0 },
     alley: { doors: [], shutters: [], lamps: [], acs: [], dumpsters: [] }, street: { shelters: [], cabinets: [], planters: [], racks: [] },
-    limit: { x0: -640, x1: 4340, z0: -1680, z1: 1510 }, lit: { x0: -640, x1: 1165, z0: -1180, z1: 1180 }, wild: emptyWild(),
+    limit: { x0: -640, x1: 4340, z0: -1680, z1: 1510 }, lit: [{ x0: -640, x1: 1165, z0: -1180, z1: 1180 }, { x0: 2770, x1: 4340, z0: -820, z1: 1290 }], wild: emptyWild(), away: { x: 0, z: 0, nx: 0, nz: 1, h: 0 },
   };
   for (const b of blocks) if (b.core && b.type !== 'Z') coreBlock(plan, b);
   for (const b of blocks) if (!b.core || b.type === 'Z') fillBlock(plan, b, rng);
@@ -131,6 +146,8 @@ export function createPlan(): CityPlan {
   for (const b of plan.blocks) furnishSidewalk(plan, b, rng);
   outerWalks(plan, rng);
   parkCars(plan, rng);
+  { const [x, z] = cove(8, FRONT), n = net.nearest(x, z, (e) => !!e.out), q = { x: 0, z: 0, hx: 0, hz: 1 }; net.at(n.e, n.s, n.e.out!.side * (n.e.w / 2 + 2), q); const nx = q.hz * n.e.out!.side, nz = -q.hx * n.e.out!.side; plan.away = { x: q.x, z: q.z, nx, nz, h: Math.atan2(nx, nz) }; }
+  seaPiers(plan);
   suburbs(plan, rng);
   plan.alley = furnishAlleys(plan);
   land.index(plan.walks);
@@ -146,6 +163,7 @@ function settle(p: CityPlan) {
   for (const b of p.buildings) {
     const k = p.blocks[b.block], mates = by.get(b.block)!, mx = (b.x0 + b.x1) / 2, mz = (b.z0 + b.z1) / 2;
     b.side = ([[mx, b.z1, 0, 1], [mx, b.z0, 0, -1], [b.x1, mz, 1, 0], [b.x0, mz, -1, 0]] as const).map(([x, z, nx, nz]): Side => {
+      if (k.town?.name === 'Zona comercial') return 'calle'; // tiendas por los cuatro lados
       const [wx, wz] = toWorld(b.f, x + nx * 1.2, z + nz * 1.2); if (mates.some((o) => o !== b && inBuilding(o, wx, wz))) return 'medianera';
       const [ox, oz] = toWorld(b.f, x + nx * 5, z + nz * 5); return signed(k.lot, ox, oz) > 0.6 ? 'calle' : 'patio';
     });
@@ -191,7 +209,7 @@ export function makeBuilding(p: CityPlan, r: Rect, floors: number, style: Style,
       tiers.push({ ...inset(r, in1 * 1.9), y0: mid, y1: h });
     } else tiers.push({ ...inset(r, in1), y0: podTop, y1: h });
   } else tiers.push({ ...r, y0: SHOP_H + CURB, y1: h });
-  const f = opt.f ?? IDENT, b: Building = { ...r, f, side: [], h, style, tint: rng(), tiers, shop: opt.shop ?? true, seed: rng.int(1, 200), core: f === IDENT, block: opt.block, stairs: null };
+  const f = opt.f ?? IDENT, b: Building = { ...r, f, side: [], h, style, tint: rng(), tiers, shop: opt.shop ?? true, seed: rng.int(1, 200), core: f === IDENT, block: opt.block, pastel: p.blocks[opt.block].town?.name === 'Mango Bay', stairs: null };
   p.buildings.push(b);
   addBox(p, r, 0, tiers[0].y1, 'wall', f);
   for (let k = 1; k < tiers.length; k++) addBox(p, tiers[k], tiers[k].y0, tiers[k].y1, 'wall', f);

@@ -3,7 +3,7 @@ import { SHOPS } from '../gameplay/shops';
 import type { ShopDoor } from '../world/plan';
 import { KIND_COLOR } from '../gameplay/markers';
 import type { Missions } from '../gameplay/missions';
-import { LAKE, SITE } from '../world/map';
+import { LAKE, onCove } from '../world/map';
 import { lakeRim, river } from '../world/relief';
 import { toWorld, type Frame, type P } from '../world/geo';
 import { NX, NZ, OX, OZ, STEP } from '../world/land';
@@ -23,7 +23,7 @@ export class Minimap {
   constructor(p: CityPlan) {
     this.el.className = 'map'; this.el.width = this.el.height = 412;
     this.ctx = this.el.getContext('2d')!;
-    this.sheets = [this.sheet(p, p.limit, WIDE), this.sheet(p, p.lit, FINE)];
+    this.sheets = [this.sheet(p, p.limit, WIDE), ...p.lit.map((r) => this.sheet(p, r, FINE))];
   }
   /** Dibuja una parte del plano a una escala. */
   private sheet(p: CityPlan, L: Rect, PX: number): Sheet {
@@ -35,14 +35,13 @@ export class Minimap {
     c.fillStyle = '#143746'; c.fillRect(0, 0, base.width, base.height);
     // relieve: arena, campo y monte, a partir de la malla del terreno
     const t = document.createElement('canvas'); t.width = NX; t.height = NZ; const x = t.getContext('2d')!, img = x.createImageData(NX, NZ), { h, inland } = p.land;
-    for (let i = 0; i < NX * NZ; i++) { const d = inland[i], k = Math.min(1, Math.max(0, h[i]) / 120), s = 1 + ((h[i] - (h[i - 1] ?? h[i])) + (h[i] - (h[i - NX] ?? h[i]))) * 0.025, m = Math.max(0, Math.min(1, (d - 26) / 20)); img.data.set([(118 + (44 + 34 * k - 118) * m) * s, (104 + (64 + 16 * k - 104) * m) * s, (76 + (48 + 14 * k - 76) * m) * s, Math.max(0, Math.min(1, (d + 4) / 8)) * 255], i * 4); }
+    for (let i = 0; i < NX * NZ; i++) { const d = inland[i], k = Math.min(1, Math.max(0, h[i]) / 120), s = 1 + ((h[i] - (h[i - 1] ?? h[i])) + (h[i] - (h[i - NX] ?? h[i]))) * 0.025, m = onCove(OX + (i % NX) * STEP, OZ + Math.floor(i / NX) * STEP) ? 0 : Math.max(0, Math.min(1, (d - 26) / 20)); img.data.set([(118 + (44 + 34 * k - 118) * m) * s, (104 + (64 + 16 * k - 104) * m) * s, (76 + (48 + 14 * k - 76) * m) * s, Math.max(0, Math.min(1, (d + 4) / 8)) * 255], i * 4); }
     x.putImageData(img, 0, 0); c.imageSmoothingQuality = 'high'; c.drawImage(t, X(OX - STEP / 2), Z(OZ - STEP / 2), NX * STEP * PX, NZ * STEP * PX);
     // lago, río, bosque y parcelas
     const W = p.wild; c.fillStyle = 'rgba(28,58,34,.8)'; for (const t of W.pines) { c.beginPath(); c.arc(X(t.x), Z(t.z), 4.5 * PX, 0, 7); c.fill(); }
     for (const f of W.fields) R({ x0: -f.w / 2, x1: f.w / 2, z0: -f.d / 2, z1: f.d / 2 }, f.crop === 'surcos' ? '#54412e' : f.crop === 'pasto' ? '#56602f' : '#6d6236', f.f);
     const N = 60, lake: P[] = Array.from({ length: N }, (_, i) => { const a = (i / N) * 6.28319, k = lakeRim(a); return [LAKE.x + Math.cos(a) * LAKE.rx * k, LAKE.z + Math.sin(a) * LAKE.rz * k]; }); poly(lake, '#1d5266'); for (let i = 1; i < river.length; i++) line([river[i - 1].p, river[i].p], river[i].w * 2, '#1d5266');
     for (const q of p.towns) poly(q, '#8d9096'); for (const e of [...p.net.edges].sort((a, b) => (a.deck ? 1 : 0) - (b.deck ? 1 : 0))) line(e.pts, Math.max(e.w, PX < 1 ? 11 : 0) * (e.kind === 'pista' ? 0.6 : 1), e.dead ? '#6b6e74' : e.kind === 'pista' ? '#a08a66' : e.kind === 'autopista' ? '#c9a24a' : '#8d9096');
-    poly(SITE, 'rgba(120,96,60,.55)');
     for (const w of p.walks) poly([w.a, w.b, w.c, w.d], '#4a4840');
     for (const b of p.blocks) poly(b.kerb, b.type === 'P' || b.isle ? '#2f5236' : b.type === 'L' ? '#5c4f74' : b.type === 'Z' ? '#57544b' : '#363a42');
     for (const g of p.greens) if (!g.path) poly(g.q, '#2f5236');

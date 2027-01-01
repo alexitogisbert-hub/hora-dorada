@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { patch } from '../render/materials';
 import { fbm } from './geo';
+import { onCove } from './map';
 import { wooded } from './country';
 import { cliffs, marsh, quarryAt } from './relief';
 import { NX, NZ, OX, OZ, SEA, STEP, type Land } from './land';
@@ -24,7 +25,7 @@ export function landMeshes(land: Land, group: THREE.Group, g: Pbr, sand: Pbr, ro
     for (let j = 0; j <= d; j++) for (let i = 0; i <= w; i++) {
       const I = ti + i, J = tj + j, k = J * NX + I, x = OX + I * STEP, z = OZ + J * STEP, y = h[k], nx = (at(I - 1, J) - at(I + 1, J)) / (2 * STEP), nz = (at(I, J - 1) - at(I, J + 1)) / (2 * STEP), l = Math.hypot(nx, 1, nz), sea = inland[k];
       pos.push(x, y, z); nor.push(nx / l, 1 / l, nz / l); uv.push(x / 3.6, -z / 3.6);
-      const slope = Math.hypot(nx, nz), cl = cliffs(z), mud = marsh(x, z), pit = x < 1100 && x > 650 && z < -250 && z > -650 ? Math.max(0, Math.min(1, (1.12 - quarryAt(x, z)) * 6)) : 0, sandy = Math.max(Math.max(0, Math.min(1, 1.25 - (sea - 8) / 44)) * (1 - cl) * (1 - 0.75 * mud), pit * (slope < 0.3 ? 0.62 : 0), Math.max(0, 1 - Math.abs(land.fresh[k] - 2) / 7) * 0.55, land.road[k] < 3 ? 0.4 : 0);
+      const slope = Math.hypot(nx, nz), cl = cliffs(z), mud = marsh(x, z), pit = x < 1100 && x > 650 && z < -250 && z > -650 ? Math.max(0, Math.min(1, (1.12 - quarryAt(x, z)) * 6)) : 0, sandy = Math.max(Math.max(0, Math.min(1, 1.25 - (sea - 8) / 44)) * (1 - cl) * (1 - 0.75 * mud), pit * (slope < 0.3 ? 0.62 : 0), Math.max(0, 1 - Math.abs(land.fresh[k] - 2) / 7) * 0.55, land.road[k] < 3 ? 0.4 : 0, onCove(x, z) ? 1 : 0);
       col.push(sandy, Math.max(0, Math.min(1, (slope - 0.42) * 1.9 + Math.max(0, y - 150) * 0.005 + cl * Math.max(0, 1 - (sea - 6) / 26) + pit * (slope < 0.3 ? 0.35 : 1))), Math.max(0, Math.min(1, Math.max((fbm(x / 120 + 3, z / 120 + 7, 3) - 0.4) * 5, wooded(x, z, y) * 1.4, mud * 0.7))) * Math.min(1, Math.max(0, (road[k] - 6) / 16)));
     }
     for (let j = 0; j < d; j++) for (let i = 0; i < w; i++) {

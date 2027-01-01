@@ -1,7 +1,7 @@
 /** El relieve: monte, acantilados, lago, río y cantera, y el perfil de las carreteras que lo cruzan. */
 import { clamp, lerp, smoothstep } from '../core/util';
-import { fbm, resample, signed, smooth } from './geo';
-import { LAKE, LINES, PEAKS, QUARRY, RIVER, SITE, TELMO } from './map';
+import { fbm, resample, smooth } from './geo';
+import { LAKE, LINES, PEAKS, QUARRY, RIVER, TELMO } from './map';
 import { isHilly, type Edge, type Network } from './network';
 
 export const SEA = -1.6;
@@ -14,7 +14,7 @@ export const lakeRim = (a: number) => 1 + 0.16 * Math.sin(a * 3 + 1) + 0.08 * Ma
 /** El río, muestreado: punto, altura del agua y media anchura. */
 export const river = (() => {
   const pts = resample(smooth(RIVER), 8), n = pts.length - 1; let k = 0; while (k < n && lakeDist(...pts[k]) < 0) k++;
-  return pts.map((p, i) => { const t = clamp((i - k) / (n - 12 - k), 0, 1); return { p, y: lerp(LAKE.y - 0.06, SEA + 0.02, t), w: 6.5 + 9 * smoothstep(0.75, 1, t) + (i < k + 3 ? 2 : 0) }; });
+  return pts.map((p, i) => { const t = clamp((i - k) / (n - 12 - k), 0, 1); return { p, y: lerp(LAKE.y - 0.06, SEA + 0.02, 1 - (1 - t) ** 2), w: 6.5 + 9 * smoothstep(0.75, 1, t) + (i < k + 3 ? 2 : 0) }; });
 })();
 /** Metros hasta la orilla del río (negativos en el agua) y altura del agua en ese punto. */
 export function riverAt(x: number, z: number): { d: number; y: number } {
@@ -35,13 +35,13 @@ export function natural(x: number, z: number, sea: number, flat: number, town: n
   if (cl > 0) { const q = sea + (fbm(x / 34, z / 34, 3) - 0.5) * 26 * smoothstep(-4, 12, sea); y = lerp(y, q < 0 ? SEA + Math.max(-9, q * 0.4) : SEA + (13 + 16 * fbm(x / 160, z / 160, 2)) * smoothstep(0, 24, q), cl); }
   if (sea < -20) return y;
   y += (fbm(x / 26, z / 26, 3) - 0.35) * 1.3 * smoothstep(14, 46, near) * smoothstep(42, 70, sea);
-  const telmo = Math.hypot(x - TELMO.x, z - TELMO.z), farm = 1 - 0.72 * smoothstep(1120, 1260, x) * smoothstep(2520, 2380, x) * smoothstep(90, 180, z) * smoothstep(760, 620, z), site = x > 2950 ? smoothstep(16, 240, signed(SITE, x, z)) : 1;
-  const m = smoothstep(26, 210, flat) * smoothstep(30, 240, town) * smoothstep(60, 260, sea) * smoothstep(TELMO.r - 60, TELMO.r + 190, telmo) * farm * site;
+  const telmo = Math.hypot(x - TELMO.x, z - TELMO.z), farm = 1 - 0.72 * smoothstep(1120, 1260, x) * smoothstep(2520, 2380, x) * smoothstep(90, 180, z) * smoothstep(760, 620, z);
+  const m = smoothstep(26, 210, flat) * smoothstep(30, 240, town) * smoothstep(60, 260, sea) * smoothstep(TELMO.r - 60, TELMO.r + 190, telmo) * farm;
   if (m > 0) { let H = 30 * fbm(x / 230 + 9, z / 230 + 4, 4); for (const [px, pz, ph, pr] of PEAKS) { const q = Math.hypot(x - px, z - pz) / pr; if (q < 2.6) { const r = 1 - Math.abs(2 * fbm(x / 190 + px, z / 190 + pz, 4) - 1); H += ph * Math.exp(-q * q) * (0.55 + 0.75 * r * r); } } y += H * m; }
   // cantera: bancales alrededor de un fondo llano
   const q = quarryAt(x, z); if (q < 2) { y = lerp(QUARRY.rim, y, smoothstep(1.02, 1.7, q)); if (q < 1) { const t = Math.min(1, (1 - q) / 0.42) * 3, k = Math.min(3, Math.floor(t) + smoothstep(0.5, 0.95, t % 1)); y -= (QUARRY.deep * k) / 3; } }
   // valle del río y cubeta del lago
-  const l = lakeDist(x, z); if (l < 190) y = l < 0 ? LAKE.y + Math.max(-6, l * 0.22) : lerp(LAKE.y + 1.7 * smoothstep(0, 16, l), y, smoothstep(12, 190, l));
+  const l = lakeDist(x, z); if (l < 190) y = l < 0 ? LAKE.y + Math.max(-6, l * 0.22) : lerp(LAKE.y + 1.7 * smoothstep(0, 16, l), y, Math.max(smoothstep(12, 190, l), smoothstep(130, 25, flat)));
   if (x > 2380 && x < 3120 && z > -420 && l > -4) { const r = riverAt(x, z); if (r.d < 150) y = channel(r, y); }
   // marisma: tierra a ras de mar, con charcas donde baja de él
   const w = marsh(x, z) * smoothstep(-10, 30, sea) * (x > 2380 && x < 3120 ? smoothstep(0, 14, riverAt(x, z).d) : 1); if (w > 0) y = lerp(y, SEA - 0.5 + 2.2 * (fbm(x / 24, z / 24, 3) - 0.45) + 1.9 * smoothstep(17, 7, Math.hypot(x - 2822, z - 960)), w);
@@ -95,6 +95,10 @@ export function profile(net: Network, ground: (x: number, z: number) => number, 
   { const f = spread(low.slice(), true); for (let i = 0; i < n; i++) if (used[i] && !hold[i]) y[i] = Math.max(y[i], f[i]); soften(5, low); }
   E.forEach((e, k) => { if (!e.deck?.some(Boolean)) e.deck = null; e.y = at[k].map((i) => y[i]); });
 
-  // los ramales nacen pegados a la autopista
-  for (const e of E) if (e.kind === 'enlace') e.pts.forEach(([x, z], i) => { const m = main(x, z); if (m.d < 30) e.y![i] = lerp(m.h, e.y![i], smoothstep(13, 30, m.d)); });
+  // los ramales van a la altura de la autopista mientras la tocan y reparten la cuesta en el resto
+  for (const e of E) if (e.kind === 'enlace') {
+    const M = e.pts.map(([x, z]) => main(x, z)), n = e.pts.length, rev = M[0].d > M[n - 1].d, k = (i: number) => (rev ? n - 1 - i : i), s = (i: number) => (rev ? e.len - e.cum[k(i)] : e.cum[i]), y1 = e.y![k(n - 1)];
+    let j = 0; while (j < n - 3 && M[k(j + 1)].d < 13.5) j++; const s0 = s(j), s1 = e.len - 11;
+    for (let i = 0; i < n - 1; i++) { const t = clamp((s(i) - s0) / (s1 - s0), 0, 1); e.y![k(i)] = i <= j ? M[k(i)].h : lerp(M[k(j)].h, y1, lerp(t, smoothstep(0, 1, t), 0.45)); }
+  }
 }

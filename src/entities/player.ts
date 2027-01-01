@@ -23,7 +23,7 @@ export class WalkBody {
   landed = 0;
   private buf: Box[] = [];
 
-  constructor(private grid: ColliderGrid, readonly ground: Ground, private limit: { x0: number; x1: number; z0: number; z1: number }, private confine: ((b: WalkBody, m: number) => void) | null = null) {}
+  constructor(private grid: ColliderGrid, readonly ground: Ground, private limit: { x0: number; x1: number; z0: number; z1: number }, private confine: ((b: WalkBody) => void) | null = null) {}
 
   place(x: number, z: number, y = this.ground(x, z)) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = this.ax = this.az = this.gx = this.gz = 0; this.grounded = true; }
   /** Tiempo de respuesta: frenar y dar la vuelta cuesta más cuanto más rápido se va. */
@@ -67,7 +67,7 @@ export class WalkBody {
         this.x += dx * c + dz * s; this.z += dz * c - dx * s;
       }
     }
-    this.confine?.(this, RADIUS);
+    this.confine?.(this);
     this.x = clamp(this.x, this.limit.x0 + RADIUS, this.limit.x1 - RADIUS); this.z = clamp(this.z, this.limit.z0 + RADIUS, this.limit.z1 - RADIUS);
 
     // apoyo: el suelo o la caja más alta que se pueda pisar

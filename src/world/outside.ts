@@ -79,4 +79,24 @@ export function greens(p: CityPlan, B: Batcher, group: THREE.Group) {
   for (const h of p.hedges) { B.frame = h.f; B.get('hedge', (h.x0 + h.x1) / 2, (h.z0 + h.z1) / 2).box(h.x0, -0.1, h.z0, h.x1, 1.15, h.z1, 0.9, WHITE, false); }
   B.frame = null;
 }
+/** Casa móvil: 11 × 4,6 m, con faldón, porche de madera y toldo. El eje z mira a la calle. */
+export function caravan(): THREE.BufferGeometry {
+  const t = (g: THREE.BufferGeometry, h: number) => Kit.tint(g, h), L = [t(Props.boxAt(11, 0.6, 4.5, 0, 0.3, 0), 0x8f887c), t(Props.boxAt(11.2, 2.3, 4.8, 0, 1.75, 0), 0xffffff), t(Props.boxAt(11.24, 0.28, 4.84, 0, 1.15, 0), 0xb9a48a)];
+  const roof = new THREE.CylinderGeometry(0, 2.9, 0.75, 4, 1).rotateY(Math.PI / 4).scale(2.84, 1, 1.28).translate(0, 3.27, 0); L.push(t(roof, 0xd2d4d2), t(Props.boxAt(11.6, 0.08, 5.2, 0, 2.92, 0), 0xe8e6df));
+  for (const z of [1, -1]) for (const x of z > 0 ? [-4.5, 1.9, 4.2] : [-4, -0.6, 3.2]) L.push(t(Props.boxAt(1.5, 0.95, 0.05, x, 2, z * 2.42), 0xf2efe6), t(Props.boxAt(1.34, 0.8, 0.07, x, 2, z * 2.43), 0x1d272c));
+  L.push(t(Props.boxAt(0.95, 2, 0.08, -1.6, 1.62, 2.42), 0x6b5a48), t(Props.boxAt(4, 0.12, 2, -1.6, 0.5, 3.4), 0x9a7c58), t(Props.boxAt(1.4, 0.24, 0.5, -1.6, 0.2, 4.6), 0x8a6e4e), t(new THREE.BoxGeometry(4.2, 0.05, 2.3).rotateX(0.14).translate(-1.6, 2.72, 3.5), 0xc9563c)); for (const x of [-3.5, 0.3]) for (const z of [2.6, 4.3]) L.push(t(Props.boxAt(0.1, 2.6, 0.1, x, 1.3, z), 0xd8d2c4));
+  return Props.merged(L);
+}
+/** Casco de barco: eslora, manga y francobordo; la proa mira a +z. */
+function hull(l: number, w: number, h: number, col: number): THREE.BufferGeometry {
+  const N = 14, M = 6, pos: number[] = [], idx: number[] = []; for (let i = 0; i <= N; i++) { const t = i / N, b = (w / 2) * Math.min(1, 1.16 * (1 - t ** 3.2) * (0.86 + 0.5 * t * (1 - t))), d = 0.55 * (1 - t ** 4), y = h * (1 + 0.35 * t * t); for (let j = 0; j <= M; j++) { const a = (j / M) * Math.PI; pos.push(-Math.cos(a) * b, Math.sin(a) > 0.01 ? y - (y + d) * Math.sin(a) ** 0.6 : y, -l / 2 + l * t + (j === 0 || j === M ? 0 : -0.06 * l * t * Math.sin(a))); } }
+  const W = M + 1; for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) { const a = i * W + j; idx.push(a, a + W, a + 1, a + 1, a + W, a + W + 1); } for (let j = 1; j < M; j++) idx.push(0, j, j + 1); for (let i = 0; i < N; i++) { const a = i * W, b = a + M, c = a + W, e = c + M; idx.push(a, b, c, b, e, c); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); const q = g.toNonIndexed(); q.computeVertexNormals(); q.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((q.attributes.position.count) * 2), 2)); return Kit.tint(q, col);
+}
+export function sailboat(): THREE.BufferGeometry {
+  const t = (g: THREE.BufferGeometry, h: number) => Kit.tint(g, h); return Props.merged([hull(9.6, 2.9, 1, 0xffffff), t(Props.boxAt(1.7, 0.5, 3.6, 0, 1.3, 0.3), 0xf4f2ec), t(Props.boxAt(1.74, 0.2, 2.9, 0, 1.36, 0.3), 0x20282e), t(Props.cylAt(0.07, 0.09, 11.5, 0, 6.6, 0.9, 8), 0xdfe3e4), t(Props.cylAt(0.06, 0.06, 4.6, 0, 0, 0, 8).rotateX(Math.PI / 2).translate(0, 2.3, -1.5), 0xdfe3e4), t(Props.cylAt(0.17, 0.17, 4.2, 0, 0, 0, 8).rotateX(Math.PI / 2).translate(0, 2.5, -1.5), 0x2f5f8a), t(Props.boxAt(0.02, 11.9, 0.02, 0, 0, 0).rotateX(0.34).translate(0, 6.7, 2.8), 0x7d8488), t(Props.boxAt(2.1, 0.03, 0.03, 0, 8, 0.9), 0xdfe3e4)]);
+}
+export function launch(): THREE.BufferGeometry {
+  const t = (g: THREE.BufferGeometry, h: number) => Kit.tint(g, h); return Props.merged([hull(6.8, 2.4, 0.85, 0xffffff), t(Props.boxAt(1.9, 0.1, 3.4, 0, 0.9, -1.2), 0xb58f62), t(Props.boxAt(1.5, 0.55, 0.5, 0, 1.2, 0.5), 0xf0eee8), t(new THREE.BoxGeometry(1.7, 0.6, 0.05).rotateX(-0.5).translate(0, 1.68, 0.72), 0x2a3a42), t(Props.boxAt(1.5, 0.45, 0.5, 0, 1.12, -2.3), 0xc9563c), t(Props.boxAt(0.5, 0.45, 0.5, -0.45, 1.12, -0.5), 0xc9563c), t(Props.boxAt(0.5, 0.45, 0.5, 0.45, 1.12, -0.5), 0xc9563c), t(Props.boxAt(0.4, 0.9, 0.5, 0, 0.9, -3.55), 0x23282c)]);
+}
 export const parasol = () => { const c = new THREE.ConeGeometry(1.55, 0.5, 10, 1, true).translate(0, 2.3, 0), t = (g: THREE.BufferGeometry, h: number) => Kit.tint(g, h), L = [t(c, 0xffffff), t(Props.cylAt(0.03, 0.03, 2.4, 0, 1.2, 0, 6), 0xd8d2c4)]; for (const x of [-1.1, 1.1]) { L.push(t(new THREE.BoxGeometry(0.65, 0.08, 1.35).translate(x, 0.34, 0.5), 0xece6d8), t(new THREE.BoxGeometry(0.65, 0.08, 0.75).rotateX(0.75).translate(x, 0.58, -0.42), 0xece6d8)); for (const z of [-0.1, 1]) L.push(t(new THREE.BoxGeometry(0.6, 0.32, 0.05).translate(x, 0.16, z), 0xb8ab94)); } return Props.merged(L); };

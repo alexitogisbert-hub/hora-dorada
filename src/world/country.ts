@@ -3,9 +3,9 @@ import { makeRng, smoothstep, type Rng } from '../core/util';
 import type { Shed } from './fill';
 import { dist, fbm, frame, hash, signed, toWorld, type Frame, type P } from './geo';
 import { STEP } from './land';
-import { LAKE, QUARRY, SITE, TELMO } from './map';
+import { COVE, LAKE, onCove, QUARRY, TELMO } from './map';
 import { isHilly, isOut, type Edge } from './network';
-import type { CityPlan, PropAt } from './plan';
+import { lamp, type CityPlan, type PropAt } from './plan';
 import { cliffs, lakeDist, marsh, quarryAt, SEA } from './relief';
 import type { House } from './suburbs';
 
@@ -18,19 +18,18 @@ export interface Wild {
   pines: PropAt[]; rocks: PropAt[]; bushes: PropAt[]; reeds: PropAt[]; mangroves: PropAt[];
   guards: Guard[]; fields: Field[]; crops: Record<Crop, PropAt[]>; hay: PropAt[];
   /** Tablas sobre pilotes: marco en su arranque, ancho, largo y altura. */
-  piers: { f: Frame; w: number; l: number; y: number }[];
-  /** Contorno vallado de lo que está en obras. */
-  hoard: V3[]; signs: { f: Frame; y: number; text: string; sub: string; big: boolean }[];
+  piers: { f: Frame; w: number; l: number; y: number; /** Con barandilla a los lados y al final. */ rail?: boolean }[];
+  signs: { f: Frame; y: number; text: string; sub: string; big: boolean }[];
   light: { x: number; z: number; y: number }; scopes: PropAt[];
 }
-export const emptyWild = (): Wild => ({ pines: [], rocks: [], bushes: [], reeds: [], mangroves: [], guards: [], fields: [], crops: { trigo: [], girasol: [], surcos: [], vid: [], pasto: [] }, hay: [], piers: [], hoard: [], signs: [], light: { x: 0, z: 0, y: 0 }, scopes: [] });
+export const emptyWild = (): Wild => ({ pines: [], rocks: [], bushes: [], reeds: [], mangroves: [], guards: [], fields: [], crops: { trigo: [], girasol: [], surcos: [], vid: [], pasto: [] }, hay: [], piers: [], signs: [], light: { x: 0, z: 0, y: 0 }, scopes: [] });
 
 const box = (p: CityPlan, x: number, z: number, r: number, y0: number, y1: number, kind: 'pole' | 'fence' = 'pole') => p.boxes.push({ x0: x - r, x1: x + r, z0: z - r, z1: z + r, y0, y1, kind });
 const S = { x: 0, z: 0, hx: 0, hz: 1, y: 0, up: 0 };
 
 export function country(p: CityPlan) {
   const rng = makeRng(41);
-  quarry(p); guards(p); site(p); lake(p); mangrove(p); lighthouse(p); summit(p);
+  quarry(p); guards(p); lake(p); mangrove(p); lighthouse(p); summit(p);
   farms(p, rng); forest(p); signs(p);
 }
 
@@ -54,8 +53,8 @@ function forest(p: CityPlan) {
     if (sea < (cliffs(z) > 0.5 ? 20 : 54)) continue;
     // fuera del bosque quedan arboledas y pies sueltos
     const loose = Math.max(0, fbm(x / 120 + 3, z / 120 + 7, 3) - 0.5) * 2.2, want = Math.max(d * 0.86, loose * (road > 26 ? 1 : 0.15), 0.006); if (r3 > want) { if (r3 > 0.93 && road > 7) n = 1; else continue; }
-    if (p.towns.some((t) => x > -700 && x < 1300 && signed(t, x, z) < 20)) continue; if (houses.has(Math.floor(x / 16) * 4096 + Math.floor(z / 16))) continue;
-    if (x > 3180 && signed(SITE, x, z) < 14) continue; if (Math.hypot(x - TELMO.x, z - TELMO.z) < 60 || quarryAt(x, z) < 1.12 || (x > 1100 && x < 2560 && inField(x, z))) continue;
+    if ((x < 1300 || x > 2700) && p.towns.some((t) => signed(t, x, z) < 20)) continue; if (houses.has(Math.floor(x / 16) * 4096 + Math.floor(z / 16))) continue;
+    if (onCove(x, z) || Math.hypot(x - TELMO.x, z - TELMO.z) < 60 || quarryAt(x, z) < 1.12 || (x > 1100 && x < 2560 && inField(x, z))) continue;
     const sl = slope(p, x, z);
     if (n || sl > 0.95 || y > 268) { if ((sl > 0.55 || y > 200 || r1 < 0.1) && r2 < 0.5) { const s = 0.5 + r1 * 1.7; W.rocks.push({ x, z, r: r2 * 12.6, s, y: y - 0.25 * s }); box(p, x, z, 0.62 * s, y - 1, y + 0.85 * s, 'fence'); } else if (sl < 0.9 && y < 262) W.bushes.push({ x, z, r: r1 * 6.28, s: 0.9 + r2, y: y - 0.45 }); continue; }
     const pine = smoothstep(26, 90, y) * 0.9 + cliffs(z) * 0.5 > hash(k, 4), s = pine ? 0.85 + r2 * 0.75 : 0.95 + r2 * 0.75; (pine ? W.pines : p.trees).push({ x, z, r: r1 * 6.28, s, y: y - 0.12 - sl * 0.25 }); box(p, x, z, pine ? 0.24 : 0.27, y - 1, y + 5);
@@ -70,7 +69,9 @@ function guards(p: CityPlan) {
   };
   for (const e of p.net.edges) {
     if (!isHilly(e) || e.kind === 'pista') continue; const n = Math.max(2, Math.round(e.len / 8)), at = (k: number, off: number): V3 => { p.net.at(e, (e.len * k) / n, off, S); return [S.x, S.y, S.z]; };
-    if (e.kind === 'autopista') for (let k = 0; k < n; k++) put(at(k, 0), at(k + 1, 0), 'mediana');
+    // la mediana se corta antes del cruce en el que acaba la autopista
+    const m0 = p.net.ends(e, e.a) ? e.sa + 7 : 0, m1 = p.net.ends(e, e.b) ? e.len - e.sb - 7 : e.len;
+    if (e.kind === 'autopista') for (let k = 0; k < n; k++) if ((e.len * k) / n >= m0 && (e.len * (k + 1)) / n <= m1) put(at(k, 0), at(k + 1, 0), 'mediana');
     for (const sd of [-1, 1]) for (let k = 0; k < n; k++) {
       const m = (e.len * (k + 0.5)) / n, open = m < e.sa + 13 || m > e.len - e.sb - 13, i = e.cum.findIndex((c) => c > m), deck = !!e.deck && (e.deck[i - 1] || e.deck[i]); if (open && !deck) continue;
       const a = at(k, sd * (e.w / 2 - 0.12)), b = at(k + 1, sd * (e.w / 2 - 0.12)), nr = clearOf(p, e, (a[0] + b[0]) / 2, (a[2] + b[2]) / 2, (a[1] + b[1]) / 2); if (!nr) continue; if (deck) { put(a, b, 'pretil'); continue; }
@@ -94,12 +95,22 @@ function quarry(p: CityPlan) {
   }
 }
 
-function site(p: CityPlan) {
-  const L = p.land, W = p.wild; for (let i = 0; i < SITE.length; i++) { const a = SITE[i], b = SITE[(i + 1) % SITE.length], n = Math.ceil(dist(a, b) / 8); for (let k = 0; k < n; k++) { const x = a[0] + ((b[0] - a[0]) * k) / n, z = a[1] + ((b[1] - a[1]) * k) / n; W.hoard.push([x, L.coast(x, z) > 4 ? L.height(x, z) : -99, z]); } }
-}
-
 function pier(p: CityPlan, x: number, z: number, a: number, w: number, l: number, y: number) {
   const f = frame(x, z, a); p.wild.piers.push({ f, w, l, y }); p.land.piers.push({ x, z, c: f.c, s: f.s, w: w / 2, l }); p.boxes.push({ x0: -w / 2, x1: w / 2, z0: 0, z1: l, y0: y - 0.25, y1: y, kind: 'fence', f });
+}
+/** El muelle de Playa Mango y los pantalanes del puerto deportivo, con sus barcos. Por el agua no se sale de ellos. */
+export function seaPiers(p: CityPlan) {
+  const L = p.land, jetty = (x: number, z: number, a: number, w: number, l: number, y: number, rail: boolean) => {
+    pier(p, x, z, a, w, l, y); p.wild.piers[p.wild.piers.length - 1].rail = rail; const f = frame(x, z, a), h = w / 2, wet = [...Array(Math.floor(l)).keys()].find((k) => L.coast(...toWorld(f, 0, k)) < 2) ?? l;
+    for (const r of [{ x0: -h - 0.3, x1: -h, z0: wet, z1: l }, { x0: h, x1: h + 0.3, z0: wet, z1: l }, { x0: -h, x1: h, z0: l, z1: l + 0.3 }]) p.boxes.push({ ...r, y0: y - 1, y1: 30, kind: 'fence', f, ghost: true }); return f;
+  };
+  let x = COVE[0] - 318; while (L.coast(x, COVE[1]) > 44) x++;
+  const f = jetty(x, COVE[1], Math.PI / 2, 6, 158, 0, true); for (let s = 14; s < 158; s += 24) for (const e of [-1, 1]) { const [lx, lz] = toWorld(f, e * 2.75, s + (e > 0 ? 12 : 0)); lamp(p, lx, lz, f.a - (e * Math.PI) / 2, 0); }
+  const [ex, ez] = toWorld(f, 0, 155); p.wild.scopes.push({ x: ex, z: ez, r: f.a, s: 1, y: 0 }); box(p, ex, ez, 0.2, -1, 1.4); p.footSpots.push({ x: ex - 4, z: ez, y: 0, kind: 'paseo' });
+  for (let k = 0; k < 5; k++) {
+    const px = 3380 + k * 60; let z = 1130; while (L.coast(px, z) > 33) z++; const Y = SEA + 1.2, l = 104, g = jetty(px, z, 0, 2.6, l, Y, false);
+    for (let s = 48, n = 0; s < l - 4; s += 7.5) for (const e of [-1, 1]) { n++; const r = hash(k * 31 + n, 9); if (r < 0.18) continue; const sail = r > 0.55, [bx, bz] = toWorld(g, e * (sail ? 7.3 : 5.9), s), a = e > 0 ? Math.PI / 2 : -Math.PI / 2; (sail ? p.sails : p.launches).push({ x: bx, z: bz, r: a, s: 0.9 + hash(n, k) * 0.2, y: SEA }); }
+  }
 }
 function lake(p: CityPlan) {
   // embarcadero en la orilla sur, junto a la carretera del lago
@@ -143,7 +154,7 @@ function signs(p: CityPlan) {
     const n = p.net.nearest(x, z, (e) => isOut(e) && e.kind !== 'enlace'); p.net.at(n.e, n.s, 0, S); const t = Math.sign((x - S.x) * -S.hz + (z - S.z) * S.hx) || 1, o = n.e.w / 2 + (big ? 3.4 : 2.2), sx = S.x - S.hz * t * o, sz = S.z + S.hx * t * o, y = p.land.height(sx, sz), a = Math.atan2(-S.hx * t, -S.hz * t); // mira a quien viene por ese lado
     p.wild.signs.push({ f: frame(sx, sz, a), y, text, sub, big }); for (const u of big ? [-2.2, 2.2] : [0]) { const [qx, qz] = toWorld(frame(sx, sz, a), u, 0); box(p, qx, qz, 0.1, y - 1, y + 4.5); }
   };
-  put(1370, 60, 'San Telmo', 'Salida · 400 m', true); put(1560, 26, 'I-1  ·  V-2', 'Campos · Costa sur', true); put(2050, 30, 'M-1', 'Sierra · Pico Bunji', true); put(2340, 34, 'Lago Grande', 'V-3 · 150 m', true); put(2900, 158, 'M-20', 'Costa norte · Faro', true); put(3190, 366, 'Mango Bay', 'Autopista cortada', true);
+  put(1370, 60, 'San Telmo', 'Salida · 400 m', true); put(1560, 26, 'I-1  ·  V-2', 'Campos · Costa sur', true); put(2050, 30, 'M-1', 'Sierra · Pico Bunji', true); put(2340, 34, 'Lago Grande', 'V-3 · 150 m', true); put(2900, 158, 'M-20', 'Costa norte · Faro', true); put(2860, 138, 'Mango Bay', 'Playa · Centro', true); put(3686, -160, 'Mango Bay', 'N-1'); put(3130, 20, 'Palmeral', ''); put(3390, 1036, 'La Marina', 'Puerto deportivo'); put(2760, 498, 'Zona comercial', ''); put(2990, 905, 'Caravanas', ''); put(3170, 300, 'Benji City', 'A-1 · Oeste', true);
   put(2060, 6, 'Benji City', 'A-1 · Oeste', true); put(1580, 22, 'Benji City', 'A-1 · Oeste', true);
   put(1610, -765, 'Mirador del pico', '1 km'); put(3850, -655, 'Faro', '300 m'); put(872, -300, 'Cantera', 'Prohibido el paso'); put(2790, 942, 'Manglar', 'Pasarelas'); put(120, -880, 'Pico Bunji', 'M-1'); put(2800, -222, 'Lago Grande', 'Embarcadero');
 }

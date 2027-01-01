@@ -8,7 +8,7 @@ import { LANDING, STAIR_GAP, STAIR_LANE, STEPS, STEP_RUN } from './core';
 import { decalAtlas, placeDecals } from './decals';
 import { area, signed, toWorld } from './geo';
 import * as Kit from './kit';
-import { container, dockCranes, greens, houses, parasol, sheds } from './outside';
+import { caravan, container, dockCranes, greens, houses, launch, parasol, sailboat, sheds } from './outside';
 import * as Props from './props';
 import { markings, roadMeshes, roadSurface, trafficSignals, type SignalFn } from './roads';
 import { homeFront, SHOP_N, shopDoorAt, shopfronts } from './shopfronts';
@@ -139,6 +139,8 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   lod(group, plan.palms, [[[pm.wood, woodMat], [pm.leaves, palmMat]]], null, palmMat);
   scatter(group, plan.containers, container(), kit, true, [0xa8432e, 0x2f5f8a, 0x3e6b4a, 0xc2a13c, 0x8a8f94, 0x7a3550], 520);
   scatter(group, plan.parasols, parasol(), kit, true, [0xf4f0e6, 0xd8563c, 0x3f83a8, 0xe8b84a], 260);
+  scatter(group, plan.caravans, caravan(), furniture, true, [0xe9ddc4, 0xa9cbc6, 0xe7b8a6, 0xc9d3b0, 0xd9d9d4], 420);
+  scatter(group, plan.sails, sailboat(), furniture, true, [0xf6f4ee, 0xdde6ea, 0x8fb0c4], 700); scatter(group, plan.launches, launch(), furniture, true, [0xf6f4ee, 0xe8d9b8, 0xb9d4d2], 420);
   scatter(group, plan.benches, Props.bench(), furniture, true, undefined, 160);
   scatter(group, plan.bins, Props.bin(), furniture, true, undefined, 120);
   scatter(group, plan.hydrants, Props.hydrant(), furniture, true, undefined, 110);
@@ -146,14 +148,14 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   grassTufts(plan, group);
 
   const signals = trafficSignals(plan, group, metalMat, (l, g, m) => scatter(group, l, g, m, true));
-  U.uLightMap.value = lightMap(plan);
+  const night = plan.lit.map((r) => lightMap(plan, r)), light = (x: number) => { const n = night[x < (plan.lit[0].x1 + plan.lit[1].x0) / 2 ? 0 : 1]; if (U.uLightMap.value !== n.t) { U.uLightMap.value = n.t; U.uLmRect.value.copy(n.rect); } }; light(0);
   // las superficies que usan el reflejo no pueden dibujarse dentro de él
   for (const o of group.children) if (o.name === 'paving' || o.name === 'lot') roadMeshes.push(o as THREE.Mesh);
 
   return {
     group,
     setSignals: signals,
-    update(dt, cam) { grass(cam.x, cam.z, cam.y); sea.offset.x += dt * 0.006; sea.offset.y += dt * 0.004; flow.offset.x -= dt * 0.012; flow.offset.y += dt * 0.02; },
+    update(dt, cam) { light(cam.x); grass(cam.x, cam.z, cam.y); sea.offset.x += dt * 0.006; sea.offset.y += dt * 0.004; flow.offset.x -= dt * 0.012; flow.offset.y += dt * 0.02; },
   };
 }
 
@@ -167,7 +169,13 @@ const TINTS: Record<number, number[]> = {
   [Style.Office]: [0xffffff, 0xe6d8c4, 0xcfcac4, 0xdfe6ea],
   [Style.Deco]: [0xffffff, 0xf2dfc2, 0xd9cbb9, 0xe9d2ba],
 };
-const tintOf = (b: Building) => { const t = TINTS[b.style]; return C(t[Math.floor(b.tint * t.length * 0.999)]); };
+/** Mango Bay: rosas, cremas, turquesas y amarillos. */
+const PASTEL: Partial<Record<number, number[]>> = {
+  [Style.Stucco]: [0xffc9cf, 0xffe3c2, 0xbfe9e2, 0xfff0b8, 0xffffff, 0xffb9a8, 0xcfdcf6, 0xf4d3ea],
+  [Style.Deco]: [0xffffff, 0xffd3d6, 0xc6efe8, 0xffeec2, 0xe6dcf4],
+  [Style.Concrete]: [0xffffff, 0xffe9d8, 0xdff0ec, 0xfbe3df],
+};
+const tintOf = (b: Building) => { const t = (b.pastel && PASTEL[b.style]) || TINTS[b.style]; const c = C(t[Math.floor(b.tint * t.length * 0.999)]); return b.pastel && b.style !== Style.Glass && b.style !== Style.Office ? c.multiplyScalar(1.45) : c; };
 
 const faces = (r: Rect): [number, number, number, number][] => [
   [r.x0, r.z1, r.x1, r.z1], [r.x1, r.z0, r.x0, r.z0], [r.x1, r.z1, r.x1, r.z0], [r.x0, r.z0, r.x0, r.z1],
@@ -333,7 +341,7 @@ function balconies(b: Building, B: Batcher, rng: ReturnType<typeof makeRng>) {
     if (b.side[fi] === 'medianera' || (b.stairs && ((b.stairs.side === 1 && fi === 2) || (b.stairs.side === -1 && fi === 3)))) return;
     const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / cw)), tx = (bx - ax) / len, tz = (bz - az) / len, nx = -tz, nz = tx;
     for (let c = 0; c < n; c++) {
-      if (!rng.chance(b.core ? 0.5 : b.side[fi] === 'calle' ? 0.42 : 0.1)) continue;
+      if (!rng.chance(b.core ? 0.5 : b.side[fi] !== 'calle' ? 0.1 : b.pastel && b.h > 24 ? 0.72 : 0.42)) continue;
       const m = ((c + 0.5) / n) * len, w = 1.15, dep = 0.85;
       for (let y = b.tiers[0].y0; y < b.h - 1; y += ch) {
         const P = (t: number, o: number): [number, number] => [ax + tx * (m + t) + nx * o, az + tz * (m + t) + nz * o];
@@ -460,17 +468,17 @@ function lod(group: THREE.Group, list: PropAt[], full: [THREE.BufferGeometry, TH
   }
 }
 
-// ---------------------------------------------------------------- luz nocturna de toda la ciudad en una textura
+// ---------------------------------------------------------------- luz nocturna de cada ciudad en una textura
 
-function lightMap(p: CityPlan): THREE.Texture {
-  const N = 3072, m = 34, L = p.lit;
+function lightMap(p: CityPlan, L: Rect): { t: THREE.Texture; rect: THREE.Vector4 } {
+  const N = 3072, m = 34;
   const x0 = L.x0 - m, z0 = L.z0 - m, W = L.x1 - L.x0 + 2 * m, D = L.z1 - L.z0 + 2 * m;
   const [c, x] = Tex.canvas(N);
   x.fillStyle = '#04050a'; x.fillRect(0, 0, N, N);
   x.globalCompositeOperation = 'lighter';
   const sx = N / W, sz = N / D;
   const blob = (wx: number, wz: number, r: number, [cr, cg, cb]: RGB, k: number) => {
-    const px = (wx - x0) * sx, pz = (wz - z0) * sz, R = r * sx, g = x.createRadialGradient(px, pz, 0, px, pz, R);
+    const px = (wx - x0) * sx, pz = (wz - z0) * sz, R = r * sx; if (px < -R || pz < -R || px > N + R || pz > N + R) return; const g = x.createRadialGradient(px, pz, 0, px, pz, R);
     for (let i = 0; i <= 8; i++) { const t = i / 8, f = k * Math.pow(1 - t * t, 2) / (1 + 3 * t * t); g.addColorStop(t, `rgb(${cr * f | 0},${cg * f | 0},${cb * f | 0})`); }
     x.fillStyle = g; x.fillRect(px - R, pz - R, R * 2, R * 2);
   };
@@ -489,7 +497,6 @@ function lightMap(p: CityPlan): THREE.Texture {
   x.globalCompositeOperation = 'source-over';
   const t = Tex.toTexture(c, false, false);
   t.flipY = false; t.needsUpdate = true;
-  U.uLmRect.value.set(x0, z0, 1 / W, 1 / D);
-  return t;
+  return { t, rect: new THREE.Vector4(x0, z0, 1 / W, 1 / D) };
 }
 export { roadMeshes };

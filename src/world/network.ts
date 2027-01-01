@@ -101,9 +101,12 @@ export class Network {
   }
   /** Altura de la calzada a `s` metros del principio. */
   height(e: Edge, s: number): number { return e.y ? this.at(e, s, 0, T).y! : 0; }
+  /** La autopista acaba en ese cruce, contra las calles de una ciudad. */
+  ends(e: Edge, n: number): boolean { const es = this.nodes[n].es; return es.length > 2 && es.every((i) => i === e.id || (this.edges[i].kind !== 'autopista' && this.edges[i].kind !== 'enlace')); }
   /** En la autopista no se cruza la mediana: solo valen los movimientos hacia delante. */
   turnOk(from: Edge, n: number, to: Edge): boolean {
     if (from.kind !== 'autopista' && to.kind !== 'autopista') return true; if (from.kind !== 'autopista' && from.kind !== 'enlace') return true;
+    if (from.kind === 'autopista' && this.ends(from, n)) return true;
     let d = Math.abs(this.leave(to, n) - this.leave(from, n)); if (d > Math.PI) d = 2 * Math.PI - d; return d > 1.7;
   }
   private probe(ids: Iterable<number>, x: number, z: number, best: Near | null, ok?: (e: Edge) => boolean): Near | null {

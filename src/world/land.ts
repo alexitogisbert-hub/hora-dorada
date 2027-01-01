@@ -1,7 +1,7 @@
 /** El terreno en una malla de alturas (monte, playas, cauces y desmontes de las carreteras) y la altura exacta del suelo en cualquier punto. */
 import { lerp as mix, smoothstep } from '../core/util';
 import { inside, segDist, signed, smooth, type P } from './geo';
-import { COAST, SITE } from './map';
+import { COAST } from './map';
 import { isHilly, isOut, type Network } from './network';
 import type { Outskirts } from './outskirts';
 import { channel, FIELD, lakeDist, natural, profile, riverAt, SEA } from './relief';
@@ -82,12 +82,12 @@ export class Land {
   coast = (x: number, z: number) => this.lerp(this.inland, x, z);
   /** Metros hasta el agua dulce; negativo dentro. */
   water = (x: number, z: number) => this.lerp(this.fresh, x, z);
-  /** Devuelve a la zona jugable lo que se mete en el agua o en las obras de Mango Bay. */
-  confine(o: { x: number; z: number; vx: number; vz: number }, m: number) {
+  /** Devuelve a tierra lo que se mete en el agua, salvo que vaya por un muelle. */
+  confine(o: { x: number; z: number; vx: number; vz: number }) {
     const push = (f: (x: number, z: number) => number, d: number) => { const gx = f(o.x + 4, o.z) - f(o.x - 4, o.z), gz = f(o.x, o.z + 4) - f(o.x, o.z - 4), l = Math.hypot(gx, gz) || 1, nx = gx / l, nz = gz / l; o.x += nx * d; o.z += nz * d; const v = o.vx * nx + o.vz * nz; if (v < 0) { o.vx -= nx * v; o.vz -= nz * v; } };
-    const c = this.coast(o.x, o.z) + 5; if (c < 0) push(this.coast, -c);
-    if (o.x > 3200) { const f = (x: number, z: number) => signed(SITE, x, z), d = f(o.x, o.z) - m; if (d < 0) push(f, -d); }
-    if (o.x > 2300 && o.x < 3200) { const w = this.water(o.x, o.z); if (w < 0.5 && !this.paved(o.x, o.z) && !this.piers.some((q) => { const dx = o.x - q.x, dz = o.z - q.z, f = dx * q.s + dz * q.c; return f > -1 && f < q.l + 0.1 && Math.abs(dx * q.c - dz * q.s) < q.w + 0.1; })) push(this.water, 0.5 - w); }
+    const dry = () => this.piers.some((q) => { const dx = o.x - q.x, dz = o.z - q.z, f = dx * q.s + dz * q.c; return f > -1 && f < q.l + 0.1 && Math.abs(dx * q.c - dz * q.s) < q.w + 0.1; });
+    const c = this.coast(o.x, o.z) + 5; if (c < 0 && !dry()) push(this.coast, -c);
+    if (o.x > 2300 && o.x < 3200) { const w = this.water(o.x, o.z); if (w < 0.5 && !this.paved(o.x, o.z) && !dry()) push(this.water, 0.5 - w); }
   }
   fromRoad = (x: number, z: number) => this.lerp(this.road, x, z);
   private zone(x: number, z: number) { const i = Math.round((x - OX) / STEP), j = Math.round((z - OZ) / STEP); return i < 0 || j < 0 || i >= NX || j >= NZ ? 0 : this.town[j * NX + i]; }

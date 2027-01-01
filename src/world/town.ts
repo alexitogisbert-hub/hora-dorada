@@ -15,6 +15,8 @@ export interface Block {
   walk: number;
   /** Manzana de la retícula central (se conserva tal cual). */
   core: boolean;
+  /** Ciudad a la que pertenece (las isletas de carretera, a ninguna). */
+  town?: Town;
   /** Isleta de rotonda. */
   isle?: boolean;
 }
@@ -41,10 +43,11 @@ function rim(g: CoreGrid) {
 }
 
 export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid | null, typ: (x: number, z: number, t: BlockKind, r: number) => BlockKind, coreType?: (i: number, j: number) => BlockKind) {
-  const outline = resample(smooth(T.out, true, 10).concat([T.out[0]]), 34).slice(0, -1), O = area(outline) > 0 ? outline : outline.reverse();
+  const n0 = (T.sharp ?? 1) - 1, loop = n0 ? [...T.out.slice(0, n0), ...smooth([...T.out.slice(n0), T.out[0]], false, 10)] : smooth(T.out, true, 10).concat([T.out[0]]);
+  const outline = resample(loop, 34).slice(0, -1), O = area(outline) > 0 ? outline : outline.reverse();
   const R = (a: number, b: number) => hash(a + T.seed * 13.7, b - T.seed * 5.1), av = T.av.map((p) => smooth(p, false, 12)), avS = T.av.map((p) => resample(smooth(p, false, 12), 6));
   const S: { p: P; t?: BlockKind; rnd?: boolean }[] = [], fake: P[] = [];
-  const zone = (x: number, z: number): Zone => T.zones.reduce((a, b) => (Math.hypot(b.c[0] - x, b.c[1] - z) < Math.hypot(a.c[0] - x, a.c[1] - z) ? b : a));
+  const far = (q: Zone, x: number, z: number) => Math.hypot(q.c[0] - x, q.c[1] - z) / (q.w ?? 1), zone = (x: number, z: number): Zone => T.zones.reduce((a, b) => (far(b, x, z) < far(a, x, z) ? b : a));
   const inCore = (x: number, z: number, m: number) => { if (!core) return false; for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) if (core.has(i, j) && x > core.xs[i] - m && x < core.xs[i + 1] + m && z > core.zs[j] - m && z < core.zs[j + 1] + m) return true; return false; };
   if (core) { const r = rim(core); for (const p of r.real) if (inside(O, p[0], p[1])) S.push({ p }); fake.push(...r.fake); }
   const add = (x: number, z: number, m: number) => { if (!inside(O, x, z) || inCore(x, z, 34) || S.some((q) => (q.p[0] - x) ** 2 + (q.p[1] - z) ** 2 < m * m)) return; S.push({ p: [x, z] }); };
@@ -56,7 +59,7 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
   const nearAv = (x: number, z: number, r: number) => avS.some((p) => p.some((q) => (q[0] - x) ** 2 + (q[1] - z) ** 2 < r * r));
   for (const q of T.zones) {
     const put = (x: number, z: number) => { if (zone(x, z) === q && !nearAv(x, z, q.s * 0.38)) add(x, z, q.s * 0.74); };
-    if (q.k === 'polar') for (let r = q.s * 1.1, k = 0; r < 900; r += q.s * 0.98, k++) { const n = Math.max(5, Math.round((6.283 * r) / (q.s * 1.12))), ph = R(k, 3) * 6; for (let i = 0; i < n; i++) { const a = ((i + ph + (R(i, k) - 0.5) * 0.25) / n) * 6.283, w = r + (R(k, i) - 0.5) * q.s * 0.15; put(q.o![0] + Math.cos(a) * w, q.o![1] + Math.sin(a) * w); } }
+    if (q.k === 'polar') for (let r = q.r0 ?? q.s * 1.1, k = 0; r < 900; r += q.s * 0.98, k++) { const n = Math.max(5, Math.round((6.283 * r) / (q.s * 1.12))), ph = R(k, 3) * 6; for (let i = 0; i < n; i++) { const a = ((i + ph + (R(i, k) - 0.5) * 0.25) / n) * 6.283, w = r + (R(k, i) - 0.5) * q.s * 0.15; put(q.o![0] + Math.cos(a) * w, q.o![1] + Math.sin(a) * w); } }
     else { const c = Math.cos(q.a!), e = Math.sin(q.a!), J = q.k === 'jit' ? 0.7 : 0.12; for (let i = -9; i < 10; i++) for (let j = -9; j < 10; j++) { const u = (i + (q.k === 'brick' && j & 1 ? 0.5 : 0) + (R(i, j) - 0.5) * J) * q.s * 1.12, v = (j + (R(j, i + 40) - 0.5) * J) * q.s * 0.92, b = u * u * 0.0009 * (q.k === 'brick' ? 1 : 0); put(q.c[0] + c * u - e * (v + b), q.c[1] + e * u + c * (v + b)); } }
   }
 
@@ -115,7 +118,7 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
     if (ringKeys.has(k)) return { w: WIDTH.round, lanes: 1, oneway: true, kind: 'avenida' };
     if (core && fixed.has(a) && fixed.has(b)) { const vert = Math.abs(V[a][0] - V[b][0]) < 0.1, w = vert ? core.wx[core.xs.findIndex((x) => Math.abs(x - V[a][0]) < 0.1)] : core.wz[core.zs.findIndex((x) => Math.abs(x - V[a][1]) < 0.1)]; return w > 18 ? { w, lanes: 2, parking: true, kind: 'avenida' } : { w, lanes: 1, parking: true }; }
     if (avenue.has(k)) return { w: WIDTH.av, lanes: 2, parking: true, kind: 'avenida' };
-    if (n === 1) { const sea = T.name === 'Benji City' && m[0] < -380 && m[1] > -335 && m[1] < 195; return { w: WIDTH.pe, lanes: 2, kind: 'avenida', out: { side: 1, w: sea ? 11 : 4 } }; }
+    if (n === 1) { const sea = T.front?.(m[0], m[1]); return { w: WIDTH.pe, lanes: 2, kind: 'avenida', out: { side: 1, w: sea ? 11 : 4 } }; }
     if (z.t === 'O') return { w: WIDTH.old, lanes: 1 };
     return { w: WIDTH.st, lanes: 1, parking: z.t !== 'I' };
   };
@@ -128,7 +131,7 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
     v.forEach((a, i) => { const b = v[(i + 1) % v.length], k = key(a, b), w = spec.get(k)!.w / 2, arc = arcs.get(k); let q: P[] = [V[a], V[b]]; if (arc) q = dist(arc[0], V[a]) < 0.01 ? arc : arc.slice().reverse(); for (let s = 0; s < q.length - 1; s++) { pts.push(q[s]); d.push(w); } });
     const sharp = shrink(pts, (i) => d[i]); if (sharp.length < 3 || area(sharp) < 60) continue;
     const old = c.type === 'O', b = makeBlock(blocks.length, area(sharp) < (old ? 330 : 700) && c.type !== 'G' ? 'Z' : c.type, sharp, old ? 2.6 : 4, fixed.size > 0 && v.length === 4 && v.every((k) => fixed.has(k)));
-    if (c.rnd) b.isle = true; blocks.push(b);
+    b.town = T; if (c.rnd) b.isle = true; blocks.push(b);
   }
 
   // ---- a la red: los codos del perímetro no son cruces
