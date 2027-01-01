@@ -8,8 +8,8 @@ import { clampYaw, Figure } from './figure';
 import { type Intent, Motion, quick } from './motion';
 
 const RADIUS = 0.33, HEIGHT = 1.78, STEP = 0.42, PROBE = 0.2, GRAVITY = 13.5, JUMP = 4.5;
-/** Lo que dura en el aire un salto en llano, en segundos. */
-const AIR = (2 * JUMP) / GRAVITY;
+/** Tomas de salto: fotogramas de flexión, despegue y contacto en `marks`. */
+const LEAPS = ['salto', 'zancada_d', 'zancada_i'];
 
 /** Movimiento sin gráficos (se prueba también en Node). */
 export class WalkBody {
@@ -89,6 +89,8 @@ export class WalkBody {
 /** Altura de caída, en metros, a la que equivale un golpe contra el suelo. */
 export const dropOf = (v: number) => (v * v) / (2 * GRAVITY);
 
+/** Tomas que traen su propia postura de los dedos. */
+const HANDS = ['puerta', 'sentarse', 'salir', 'sentado'];
 /** Protagonista: traduce lo que hace el cuerpo a capturas, saltos, mirada y pies en el suelo. */
 export class PlayerModel extends Figure {
   /** Segundos que quedan con los puños en alto. */
@@ -104,7 +106,7 @@ export class PlayerModel extends Figure {
   private intent: Intent = { x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0, gx: 0, gz: 0, yaw: 0, goal: 0, half: 0.15 };
 
   constructor(rig: Rig) {
-    rig.scene.scale.setScalar(0.01); super(rig.scene, rig.clips); this.motion = new Motion(rig.motion);
+    rig.scene.scale.setScalar(0.01); super(rig.scene, rig.clips, rig.motion); this.motion = new Motion(rig.motion);
     rig.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.name === 'body') { m.userData.uniforms = { uJacket: this.jacket, uTrousers: this.trousers }; patch(m, 'ropa'); } else if (m?.name === 'head') patch(m, 'piel'); });
   }
 
@@ -116,24 +118,40 @@ export class PlayerModel extends Figure {
 
   /** Empieza el gesto del salto. Devuelve los segundos que tarda en despegar. */
   jump(speed: number): number {
-    if (speed < 1.6) { this.play('saltar', { from: 0.26, speed: 2, manual: true, in: 0.1 }); return 0.16; }
-    this.play('brincar', { from: 0, speed: 1.4, manual: true, in: 0.1 }); return 0.045;
+    const db = this.motion.db;
+    if (speed < 1.6) { const [, up] = db.take('salto')!.marks!, wait = 0.17; this.play('salto', { from: up / 30 - 0.3, speed: 0.3 / wait, manual: true, in: 0.055 }); return wait; }
+    // en carrera se despega con el pie que toca: se elige la toma y el fotograma más parecidos a la zancada en curso
+    let best = 1e9, name = LEAPS[1], from = 0, up = 0;
+    for (const n of LEAPS.slice(1)) { const c = db.take(n)!; for (let f = 3; f < c.marks![1] - 1; f++) { const k = db.alike(this.motion.frame, c.at + f) + (c.marks![1] - f) * 0.12; if (k < best) { best = k; name = n; from = f; up = c.marks![1]; } } }
+    const wait = clamp((up - from) / 45, 0.045, 0.1); this.play(name, { from: from / 30, speed: (up - from) / 30 / wait, manual: true, in: 0.09 }); return wait;
+  }
+  /** Segundos que faltan para tocar suelo con la velocidad actual. */
+  private fallTime(b: WalkBody) {
+    let t = 0.3; for (let i = 0; i < 3; i++) { const h = Math.max(0, b.y - b.support(b.x + b.vx * t, b.z + b.vz * t, b.y + 0.3)); t = (b.vy + Math.sqrt(b.vy * b.vy + 2 * GRAVITY * h)) / GRAVITY; } return t;
   }
 
   /** Avanza la animación. Devuelve true en el instante en que un pie toca el suelo. */
   animate(dt: number, b: WalkBody, bodyVisible: boolean, camYaw: number, camPitch: number): boolean {
-    const s = this.shot, leap = s && (s.name === 'saltar' || s.name === 'brincar') ? s : null, v = b.speed;
-    // --- en el aire
+    const s = this.shot, v = b.speed; let leap = s && LEAPS.includes(s.name) ? s : null, tuck = 0;
+    // --- en el aire: la toma no va por reloj, sino por lo que falta hasta el contacto
     if (b.grounded) {
-      if (this.airT > 0 && leap && leap.t > (leap.name === 'saltar' ? 0.5 : 0.08)) { // recepción
-        const run = v > 1; leap.manual = false; leap.t = Math.max(leap.t, leap.name === 'saltar' ? 1.16 : 0.535); leap.speed = leap.name === 'saltar' ? (run ? 1.6 : 1.2) : 1.25; leap.out = run ? 0.28 : 0.2; leap.to = Math.min(leap.to, leap.t + (run ? 0.24 : 0.45));
-      } else if (leap?.manual) { leap.t += dt * leap.speed; if (leap.t > (leap.name === 'saltar' ? 0.75 : 0.3)) this.stop(0.2); }
-      if (this.airT > 0.12) this.absorb(this.fallV);
-      this.airT = 0;
+      if (this.airT > 0 && leap && this.flying) { // recepción: amortigua y, si sigue corriendo, encadena la zancada
+        const [, , down] = this.motion.db.take(leap.name)!.marks!, jump = leap.name === 'salto', run = v > 1;
+        leap.manual = false; leap.t = Math.max(leap.t, (down - 2) / 30); leap.speed = jump ? (run ? 1.5 : 1.15) : 1.1 + clamp((v - 2.7) / 3.7, 0, 1) * 0.5; if (!jump) this.hold = 0.05; leap.out = run ? 0.16 : 0.3; leap.to = (down + (jump ? (run ? 7 : 17) : 8)) / 30;
+      } else if (leap?.manual) { leap.t += dt * leap.speed; if (leap.t > this.motion.db.take(leap.name)!.marks![1] / 30 + 0.15) this.stop(0.2); }
+      if (this.airT > 0.12) { this.absorb(this.fallV * (!leap ? 1 : leap.name === 'salto' ? 0.55 : 0.45)); this.landT = 0.16; }
+      this.airT = 0; this.flying = false;
     } else {
-      this.airT += dt; this.fallV = Math.max(0, -b.vy); const k = this.airT / AIR;
-      if (leap) { const [a, z] = leap.name === 'saltar' ? [0.58, 1.15] : [0.067, 0.53]; leap.t = a + (z - a) * Math.min(1, k) ** 1.15; if (k > 1.3) this.stop(0.35); }
+      this.airT += dt; this.fallV = Math.max(0, -b.vy); const left = this.fallTime(b), total = this.airT + left;
+      // un escalón alto o un bordillo a la carrera también se saltan con zancada
+      if (!leap && !s && this.airT > 0.07 && v > 1.5 && left > 0.08 && total < 0.95) { leap = this.play(this.motion.contact === 1 ? LEAPS[2] : LEAPS[1], { from: 0.55, manual: true, in: 0.14 }); this.base = 0.35; }
+      else if (leap && !this.flying) this.base = 0;
+      if (leap) {
+        const [, up, down] = this.motion.db.take(leap.name)!.marks!, k = clamp(this.base + (1 - this.base) * (this.airT / total), 0, 1); leap.t = Math.max(leap.t, Math.min(leap.t + dt * 2.2, (up + (down - up) * k) / 30)); this.flying = true;
+        if (leap.name === 'salto') tuck = Math.sin(Math.PI * clamp(k * 1.1, 0, 1)) ** 1.3; if (total > 1.15 && this.airT > 0.5) this.stop(0.3);
+      }
     }
+    this.landT -= dt;
     this.still = v < 0.2 && b.grounded ? this.still + dt : 0; this.guard = Math.max(0, this.guard - dt); this.stagger = Math.max(0, this.stagger - dt);
 
     // --- hacia dónde mira el cuerpo: un muelle, no un giro instantáneo
@@ -146,11 +164,11 @@ export class PlayerModel extends Figure {
 
     // --- cuerpo: se inclina en las curvas y echa el peso hacia donde acelera
     const M = this.motion, sh = Math.sin(M.yaw), ch = Math.cos(M.yaw), out = this.shot?.name === 'salir' ? 1 : 0; // al bajar de un coche el clip termina a 53 cm del asiento
-    this.root.position.set(M.x - out * (0.53 * ch + 0.13 * sh), damp(this.root.position.y, b.y, b.grounded ? 13 : 60, dt), M.z - out * (0.13 * ch - 0.53 * sh));
+    this.root.position.set(M.x - out * (0.53 * ch + 0.13 * sh), damp(this.root.position.y, b.y, b.grounded && this.landT <= 0 ? 13 : 70, dt), M.z - out * (0.13 * ch - 0.53 * sh));
     if (Math.abs(this.root.position.y - b.y) > 1.2) this.root.position.y = b.y;
     this.root.rotation.y = M.yaw;
     const rate = dt > 0 ? wrapAngle(M.yaw - h0) / dt : 0, push = b.ax * sh + b.az * ch;
-    this.turn = damp(this.turn, clamp(rate * Math.min(v, 6) * 0.009, -0.2, 0.2), 6, dt); this.lean = damp(this.lean, clamp(push * 0.011, -0.16, 0.16), 7, dt);
+    this.turn = damp(this.turn, clamp(rate * Math.min(v, 6.5) * 0.02, -0.3, 0.3), 7, dt); this.lean = damp(this.lean, clamp(push * 0.011, -0.16, 0.16), 7, dt);
     this.tilt.rotation.set(this.lean * 0.6, 0, b.grounded ? -this.turn : 0);
     this.bob.x = damp(this.bob.x, M.h[0], 14, dt); this.bob.y = damp(this.bob.y, M.h[1] - M.db.hip, 18, dt);
     if (this.guard > 0) this.strain = Math.max(this.strain, 0.45); if (v > 5) this.strain = Math.max(this.strain, 0.3);
@@ -159,14 +177,17 @@ export class PlayerModel extends Figure {
     const rel = wrapAngle(camYaw - M.yaw), can = Math.abs(rel) < 1.9 && b.grounded && !this.shot;
     this.yaw = damp(this.yaw, can ? clampYaw(rel) * 0.85 : clampYaw(wrapAngle(b.heading - M.yaw)) * 0.6, 6, dt); this.pitch = damp(this.pitch, can ? clamp(-camPitch, -0.5, 0.5) * 0.7 : 0, 5, dt);
     if (bodyVisible) {
-      const idle = v < 0.3 && this.still > 0.35, base = !b.grounded && this.airT > 0.12 ? 'aire' : idle && this.guard > 0 ? 'guardia' : idle && this.still > 6 && this.still % 17 < 4.5 ? 'mirar' : M;
+      const idle = v < 0.3 && this.still > 0.35, base = !b.grounded && this.airT > 0.12 ? 'aire' : v < 0.5 && b.grounded && this.guard > 0 ? 'guardia' : idle && this.still > 6 && this.still % 17 < 4.5 ? 'mirar' : M;
+      // los dedos se cierran al correr y del todo en guardia; las tomas de sentarse y abrir la puerta traen los suyos
+      const fist = this.shot && HANDS.includes(this.shot.name) ? undefined : this.guard > 0 || this.shot?.name.startsWith('golpe') ? 1 : 0.14 + 0.4 * clamp((v - 1.5) / 3.5, 0, 1);
+      this.effort = damp(this.effort, v > 4.5 ? 1 : 0, v > 4.5 ? 0.35 : 0.14, dt); this.breath(dt, this.effort);
       const fl = base === 'aire' ? (0.5 - 0.5 * Math.cos(this.airT * 7)) * this.act.get('aire')!.getClip().duration * 0.98 : undefined; // manoteo: va y viene por la toma
-      this.update(dt, base, { look: { yaw: this.yaw, pitch: this.pitch, lean: this.lean }, floor: this.floor ??= (x, z) => b.support(x, z, this.root.position.y + 0.25), grounded: b.grounded, time: fl }); this.gesture(dt);
+      this.update(dt, base, { look: { yaw: this.yaw, pitch: this.pitch, lean: this.lean }, floor: this.floor ??= (x, z) => b.support(x, z, this.root.position.y + 0.25), grounded: b.grounded, time: fl, tuck, fist, lift: (this.hold = damp(this.hold, 0, this.shot === leap ? 2 : 9, dt)) }); this.gesture(dt);
     }
     return b.grounded && M.stepped;
   }
   /** Suelo bajo los pies del cuerpo actual (cambia al entrar en un interior). */
   floor: ((x: number, z: number) => number) | null = null;
-  private fallV = 0;
+  private fallV = 0; private landT = 0; private flying = false; private base = 0; private effort = 0; private hold = 0;
 }
 export const PERSON_HEIGHT = HEIGHT;

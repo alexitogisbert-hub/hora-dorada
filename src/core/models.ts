@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
 import { patch } from '../render/materials';
+import { refine } from './refine';
 import { loadMotion, type MotionDB } from '../entities/motion';
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -62,6 +63,7 @@ function rigOf(g: GLTF, anim: GLTF, acts: GLTF, only: string[] | null, motion: M
     const mat = m.material as THREE.MeshStandardMaterial, hair = mat.name === 'opacity' || mat.name === 'glasses';
     m.frustumCulled = false; m.castShadow = !hair; m.receiveShadow = true;
     mat.envMapIntensity = 0.8; mat.name ||= 'body';
+    if (own && m.isSkinnedMesh && !hair) refine(m); // el protagonista siempre está cerca de la cámara
     if (mat.name === 'opacity') { mat.alphaToCoverage = true; mat.alphaTest = 0.32; patch(mat, 'pelo'); }
     else if (mat.name === 'head') patch(mat, 'piel');
     else if (mat.name !== 'glasses' && !own) { mat.userData.uniforms = { uTint: { value: new THREE.Vector4(1, 1, 1, 0) }, uHem: { value: new THREE.Vector4(9, 9, 1, 0) } }; patch(mat, 'tela'); }

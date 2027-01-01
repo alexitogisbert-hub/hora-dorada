@@ -22,6 +22,8 @@ Cambios: simplificado, reproporcionado, sin las texturas originales, sin logotip
 
 **Saltos, golpes, caídas, entrada al coche y parte de la marcha y la carrera** (`acciones.glb`, `mov_m.bin`, `mov_f.bin`)
 Captura de movimiento de la CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+
+Sujetos añadidos para arrancar, correr, frenar, tomar curvas y saltar: 16, 49, 78, 104 y 127 (readaptados al esqueleto de los personajes, algunos acelerados hasta la velocidad del juego).
 Cambios: recortada, adaptada al esqueleto de Rocketbox y retocada.
 
 **Muebles** (`muebles/`)

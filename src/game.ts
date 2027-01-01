@@ -1,4 +1,5 @@
 /** Une los sistemas: estados, coche ↔ a pie, puntuación, efectos y HUD. */
+import type { MotionDebug } from './entities/motionDebug';
 import * as THREE from 'three';
 import { GameAudio } from './core/audio';
 import { ColliderGrid, type Ground } from './core/collision';
@@ -106,6 +107,7 @@ export class Game {
     this.people = new People(this.plan, this.grid, this.ground, models.people, this.scene);
     this.walk = new WalkBody(this.grid, this.ground, this.plan.limit, (b) => this.plan.land.confine(b));
     this.hero = new Hero(this.walk, this.person, this.grid, this.audio); this.setupHero();
+    if (new URLSearchParams(location.search).has('movimiento')) void import('./entities/motionDebug').then((m) => { this.trace = new m.MotionDebug(this.scene); });
     this.police = new Police(this.plan, this.grid, this.ground, this.traffic, this.people, models.officers, this.scene); this.setupPolice();
     this.street = this.walk; this.indoor = new Indoor(this.pipe, models); this.applyLook(); this.hero.health = this.hero.max;
     this.scene.add(this.model.root, this.person.root, this.spotL, this.spotL.target, this.neonLight);
@@ -483,6 +485,8 @@ export class Game {
     i.endFrame(dt);
   }
 
+  /** Depuración del movimiento, solo con `?movimiento`. */
+  private trace: MotionDebug | null = null;
   private updatePlay(dt: number) {
     const { input: i, car: c } = this, inside = this.indoor.now;
     if (this.busy) return;
@@ -662,6 +666,7 @@ export class Game {
       const stepNow = this.person.animate(playing ? dt : 0, this.walk, !(this.rig.footView === 1 && playing && !this.hero.down), this.rig.yaw, this.rig.pitch);
       if (stepNow && playing) this.audio.step(this.walk.speed > 4, this.walk.onMetal);
     }
+    this.trace?.update(playing ? dt : 0, this.person, this.walk, !this.inCar && !this.hero.down);
     this.markers.update(dt, who.x, who.z, this.inCar, this.state === 'garage');
     this.traffic.sync(this.camera, night);
     if (this.state !== 'pause') {

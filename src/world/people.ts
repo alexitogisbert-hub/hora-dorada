@@ -39,7 +39,7 @@ export class Walker {
   private turnV = 0; private lastX = 0; private lastZ = 0; private look = { yaw: 0, pitch: 0, lean: 0 }; private bumped = 0; private curious: boolean;
   constructor(rig: Rig, seed: number, readonly cop = false, look = 0) {
     const o = clone(rig.scene); dress(o, rig.wear, look); o.scale.setScalar(0.01 * (0.97 + (seed % 7) * 0.01));
-    this.fig = new Figure(o, rig.clips); this.root = this.fig.root; this.motion = new Motion(rig.motion, seed + 1, 0.2); this.motion.rest(seed * 47); this.curious = seed % 3 !== 0;
+    this.fig = new Figure(o, rig.clips, rig.motion); this.root = this.fig.root; this.motion = new Motion(rig.motion, seed + 1, 0.2); this.motion.rest(seed * 47); this.curious = seed % 3 !== 0;
   }
   get down() { return this.doing === 'caido' || this.doing === 'levantarse'; }
   /** Cambia de rapidez poco a poco (m/s²). */
