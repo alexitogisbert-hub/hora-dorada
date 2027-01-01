@@ -21,7 +21,7 @@ export class Markers {
         transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
         uniforms: { c: { value: new THREE.Color(KIND_COLOR[p.kind]) }, uTime: U.uTime, k: { value: 1 }, night: U.uNight },
         vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader: 'uniform vec3 c; uniform float uTime, k, night; varying vec2 v; void main(){ float a = pow(1.-v.y, 2.2); a *= .62 + .38*sin(v.y*26. - uTime*3.2); float base = smoothstep(.06,.0,v.y)*1.4; gl_FragColor = vec4(c*(a*.75+base)*k*(1.5-.6*night), 1.); }',
+        fragmentShader: 'uniform vec3 c; uniform float uTime, k, night; varying vec2 v; void main(){ float a = pow(1.-v.y, 2.2); a *= .62 + .38*sin(v.y*26. - uTime*3.2); float base = (1.0 - smoothstep(.0, .06,v.y))*1.4; gl_FragColor = vec4(c*(a*.75+base)*k*(1.5-.6*night), 1.); }',
       });
       const g = new THREE.Group(), rad = p.kind === 'case' ? 0.6 : p.r * 0.72;
       const beam = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, h, 36, 1, true).translate(0, h / 2, 0), mat);

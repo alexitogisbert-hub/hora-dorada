@@ -266,7 +266,7 @@ export class Room {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('rect', new THREE.Float32BufferAttribute(rect, 4));
     const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
       vertexShader: 'attribute vec4 rect; varying vec4 r; varying vec2 p; void main(){ r = rect; p = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-      fragmentShader: 'varying vec4 r; varying vec2 p; void main(){ vec2 d = max(max(r.xy - p, p - r.zw), 0.); float l = length(d); gl_FragColor = vec4(0., 0., 0., .62 * exp(-l * 7.5) * smoothstep(.55, .3, l)); }' }));
+      fragmentShader: 'varying vec4 r; varying vec2 p; void main(){ vec2 d = max(max(r.xy - p, p - r.zw), 0.); float l = length(d); gl_FragColor = vec4(0., 0., 0., .62 * exp(-l * 7.5) * (1.0 - smoothstep(.3, .55, l))); }' }));
     mesh.renderOrder = 1; this.group.add(mesh);
   }
 

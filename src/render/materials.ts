@@ -24,6 +24,8 @@ export const U = {
   uRefl: { value: null as THREE.Texture | null },
   uReflMatrix: { value: new THREE.Matrix4() },
   uReflOn: { value: 0 },
+  /** Altura del plano del espejo. */
+  uReflY: { value: 0 },
   /** Suelo mojado y lluvia cayendo, 0..1. */
   uWet: { value: 0 },
   uRain: { value: 0 },
@@ -146,8 +148,10 @@ float rn1 = texture2D(uNoise, rwp * 0.0071).r;
 float rn2 = texture2D(uNoise, rwp * 0.043).g;
 float rn3 = texture2D(uNoise, rwp * 0.21).b;
 float wetK = rn1 * ${road ? '0.55 + rn2 * 0.33 + rn3 * 0.12' : '0.3 + rn2 * 0.45 + rn3 * 0.25'};
-float puddle = ${road ? 'smoothstep(0.63 - 0.13 * uWet, 0.675 - 0.1 * uWet, wetK) * max(uWet, smoothstep(0.45, 0.2, abs(vFogRay.y + cameraPosition.y)))' : 'smoothstep(0.66 - 0.12 * uWet, 0.7 - 0.09 * uWet, wetK) * uWet'};
-float dampK = max(smoothstep(0.46, 0.66, wetK)${road ? ' * (0.35 + 0.65 * smoothstep(0.45, 0.2, abs(vFogRay.y + cameraPosition.y)))' : ' * 0.7'}, uWet * 0.92);
+// el agua se queda en lo llano: nada de charcos en una cuesta, en una rampa ni en el canto de un puente
+vec3 gN = cross(dFdx(vFogRay), dFdy(vFogRay)); float flatK = smoothstep(0.9965, 0.9995, abs(gN.y) / max(length(gN), 1e-9));
+float puddle = ${road ? 'smoothstep(0.615 - 0.13 * uWet, 0.69 - 0.1 * uWet, wetK)' : 'smoothstep(0.645 - 0.12 * uWet, 0.71 - 0.09 * uWet, wetK)'} * smoothstep(0.12, 0.55, uWet) * flatK;
+float dampK = max(smoothstep(0.46, 0.66, wetK) * mix(0.14, ${road ? '1.0' : '0.7'}, smoothstep(0.0, 0.3, uWet)), uWet * 0.92);
 diffuseColor.rgb *= (0.78 + 0.44 * rn2) * mix(1.0, 0.62, max(dampK * 0.8, puddle));
 `;
 
@@ -159,7 +163,7 @@ vec2 ripples(vec2 p) {
     vec2 q = p * (k == 0 ? 2.6 : 4.1) + float(k) * 17.3, c = floor(q), f = fract(q) - 0.5;
     float h = h12(c + float(k) * 3.7), t = fract(uTime * 1.25 + h);
     vec2 o = f - (vec2(h12(c + 5.1), h12(c + 9.7)) - 0.5) * 0.5;
-    float d = length(o), w = sin((d - t * 0.46) * 46.0) * smoothstep(0.09, 0.0, abs(d - t * 0.42)) * (1.0 - t);
+    float d = length(o), w = sin((d - t * 0.46) * 46.0) * (1.0 - smoothstep(0.0, 0.09, abs(d - t * 0.42))) * (1.0 - t);
     sum += o / max(d, 1e-3) * w * step(h12(c + floor(uTime * 1.25 + h)), 0.75);
   }
   return sum;
@@ -169,10 +173,10 @@ const REFLECTION = /* glsl */ `
 if (uReflOn > 0.5) {
   vec4 rp = uReflMatrix * vec4(vFogRay + cameraPosition, 1.0);
   vec3 nW = inverseTransformDirection(normal, viewMatrix);
-  vec2 ruv = rp.xy / rp.w + nW.xz * 0.05;
+  vec2 ruv = clamp(rp.xy / rp.w + nW.xz * 0.05, 0.003, 0.997); // en el borde se estira lo último visible, sin franja oscura
   float gloss = 1.0 - smoothstep(0.05, 0.62, roughnessFactor);
   float spread = roughnessFactor * 0.16;
-  float lod = roughnessFactor * 7.0;
+  float lod = roughnessFactor * 9.0;
   vec3 refl = vec3(0.0);
   float wsum = 0.0;
   for (int i = -2; i <= 2; i++) { // estirado vertical, como en el asfalto mojado real
@@ -182,8 +186,8 @@ if (uReflOn > 0.5) {
   }
   refl /= wsum;
   float ndv = saturate(dot(normal, normalize(vViewPosition)));
-  float Fr = 0.035 + 0.965 * pow(1.0 - ndv, 5.0);
-  float k = gloss * smoothstep(0.45, 0.2, abs(vFogRay.y + cameraPosition.y)) * smoothstep(0.0, 0.02, ruv.x) * smoothstep(1.0, 0.98, ruv.x) * REFL_K;
+  float Fr = 0.024 + 0.976 * pow(1.0 - ndv, 5.0);
+  float k = gloss * (1.0 - smoothstep(0.2, 0.45, abs(vFogRay.y + cameraPosition.y - uReflY))) * REFL_K;
   outgoingLight = outgoingLight - reflectedLight.indirectSpecular * k + refl * Fr * k;
 }
 #include <opaque_fragment>`;
@@ -210,14 +214,14 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
     }
     if (ground) {
       f = f.replace('#include <map_fragment>', GROUND_SURFACE(kind === 'road'));
-      f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, mix(0.45, 0.24, uWet), dampK), 0.035, puddle);');
+      f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, mix(0.55, 0.24, uWet), dampK), 0.05 + 0.07 * rn3, puddle);');
       f = f.replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
         normal = normalize(mix(normal, nonPerturbedNormal, max(puddle * 0.96, dampK * (0.35 + 0.3 * uWet))));
         if (uRain > 0.01 && vFogDepth < 38.0) {
           vec2 rip = ripples(rwp) * (uRain * (0.25 + 0.75 * puddle) * dampK * (1.0 - vFogDepth / 38.0));
           normal = normalize(normal + (viewMatrix * vec4(rip.x, 0.0, rip.y, 0.0)).xyz * 0.5);
         }`);
-      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uRefl; uniform mat4 uReflMatrix; uniform float uReflOn;');
+      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uRefl; uniform mat4 uReflMatrix; uniform float uReflOn; uniform float uReflY;');
       f = f.replace('void main() {', RIPPLES + '\nvoid main() {');
       // la acera está 15 cm por encima del plano del espejo: solo refleja cuando se moja
       f = f.replace('#include <opaque_fragment>', REFLECTION.replace('REFL_K', kind === 'road' ? '1.0' : 'smoothstep(0.1, 0.6, uWet)'));
@@ -247,9 +251,9 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
         float wL = smoothstep(0.35, 0.65, vColor.b + mn), wR = smoothstep(0.4, 0.62, vColor.g + mn * 0.7), wS = smoothstep(0.38, 0.62, vColor.r + mn * 0.8);
         vec3 gc = mix(mix(mix(gr, lv, wL * 0.85), ro, wR), sa, wS);
         // orilla: arena mojada y espuma que sube y baja
-        float wetS = wS * smoothstep(-1.08, -1.4, ly + (g2 - 0.5) * 0.25);
+        float wetS = wS * (1.0 - smoothstep(-1.4, -1.08, ly + (g2 - 0.5) * 0.25));
         float edge = -1.5 + 0.07 * sin(uTime * 0.55 + g1 * 22.0) + (g3 - 0.5) * 0.05;
-        float foam = wS * smoothstep(0.045, 0.0, abs(ly - edge)) * (0.45 + 0.55 * g2) + wS * smoothstep(edge, edge - 0.03, ly) * 0.35 * g3;
+        float foam = wS * (1.0 - smoothstep(0.0, 0.045, abs(ly - edge))) * (0.45 + 0.55 * g2) + wS * (1.0 - smoothstep(edge - 0.03, edge, ly)) * 0.35 * g3;
         gc = mix(gc * (1.0 - 0.45 * max(wetS, uWet * 0.6)), vec3(0.86, 0.89, 0.9), clamp(foam, 0.0, 0.85));
         diffuseColor.rgb = gc;`);
       f = f.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.95, 0.35, max(wetS, uWet * 0.55));');
@@ -259,11 +263,11 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
       f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uCoast; uniform vec4 uCoastRect;');
       f = f.replace('#include <map_fragment>', /* glsl */ `
         vec2 rwp = vFogRay.xz + cameraPosition.xz;
-        float off = texture2D(uCoast, (rwp - uCoastRect.xy) * uCoastRect.zw).r * 90.0; float pond = smoothstep(330.0, 230.0, distance(rwp, vec2(2860.0, 1085.0))); off = mix(off, max(off, 7.0 + 4.0 * texture2D(uNoise, rwp * 0.004).r), pond);
+        float off = texture2D(uCoast, (rwp - uCoastRect.xy) * uCoastRect.zw).r * 90.0; float pond = (1.0 - smoothstep(230.0, 330.0, distance(rwp, vec2(2860.0, 1085.0)))); off = mix(off, max(off, 7.0 + 4.0 * texture2D(uNoise, rwp * 0.004).r), pond);
         float s1 = texture2D(uNoise, rwp * 0.011 + uTime * 0.002).r, s2 = texture2D(uNoise, rwp * 0.09 - uTime * 0.006).g;
         diffuseColor.rgb = mix(vec3(0.055, 0.2, 0.2), diffuseColor.rgb, smoothstep(2.0, 60.0, off + (s1 - 0.5) * 24.0));
         float w = fract(off / 11.0 + uTime * 0.075 + s1 * 1.4);
-        float foam = smoothstep(0.86, 0.97, w) * smoothstep(1.0, 0.975, w) * smoothstep(34.0, 8.0, off) * smoothstep(0.38, 0.6, s2) + smoothstep(2.6, 0.4, off + s2 * 1.5) * 0.6;
+        float foam = smoothstep(0.86, 0.97, w) * (1.0 - smoothstep(0.975, 1.0, w)) * (1.0 - smoothstep(8.0, 34.0, off)) * smoothstep(0.38, 0.6, s2) + (1.0 - smoothstep(0.4, 2.6, off + s2 * 1.5)) * 0.6;
         diffuseColor.rgb *= 1.0 - pond * vec3(0.35, 0.55, 0.6);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.85, 0.87), clamp(foam * (1.0 - pond), 0.0, 0.85));`);
       f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, clamp(foam, 0.0, 1.0));');
@@ -273,12 +277,12 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
       f = f.replace('#include <roughnessmap_fragment>', /* glsl */ `#include <roughnessmap_fragment>
         // polvo y salpicaduras en los bajos; la lluvia lo lava
         float dn = texture2D(uNoise, vObj.zy * vec2(1.6, 0.7) + vObj.x * 0.31).r * 0.35 + texture2D(uNoise, vObj.zy * vec2(7.0, 3.0)).g * 0.65;
-        float dirt = smoothstep(0.5, 0.14, vObj.y + (dn - 0.5) * 0.4) * DIRT * (1.0 - 0.65 * uWet);
+        float dirt = (1.0 - smoothstep(0.14, 0.5, vObj.y + (dn - 0.5) * 0.4)) * DIRT * (1.0 - 0.65 * uWet);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.115, 0.095, 0.072), dirt);
         roughnessFactor = mix(roughnessFactor, 0.85, dirt);`.replace('DIRT', String(mat.userData.dirt ?? 0.75)));
       f = f.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - dirt;');
       f = f.replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
-        float nearK = smoothstep(9.0, 1.5, vFogDepth);
+        float nearK = (1.0 - smoothstep(1.5, 9.0, vFogDepth));
         if (nearK > 0.0) { // escamas metálicas bajo el barniz
           vec3 cell = floor(vObj * 420.0);
           vec3 fl = vec3(h12(cell.xy + cell.z * 1.7), h12(cell.yz + cell.x * 2.3), h12(cell.zx + cell.y * 3.1)) - 0.5;
@@ -287,7 +291,7 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
       f = f.replace('#include <clearcoat_normal_fragment_maps>', /* glsl */ `#include <clearcoat_normal_fragment_maps>
         if (uWet > 0.02 && vFogDepth < 14.0) { // gotas sobre el barniz
           vec2 dq = vObj.xz * 46.0 + vObj.y * vec2(31.0, 17.0), dc = floor(dq), dd = fract(dq) - 0.5;
-          float on = step(0.62, h12(dc)) * smoothstep(0.34, 0.2, length(dd)) * uWet * smoothstep(14.0, 5.0, vFogDepth);
+          float on = step(0.62, h12(dc)) * (1.0 - smoothstep(0.2, 0.34, length(dd))) * uWet * (1.0 - smoothstep(5.0, 14.0, vFogDepth));
           clearcoatNormal = normalize(clearcoatNormal + (viewMatrix * vec4(dd.x, 0.0, dd.y, 0.0)).xyz * on * 1.3);
         }`);
     } else if (kind === 'plate') {
@@ -306,11 +310,11 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
           vec3 dc = diffuseColor.rgb; float lum = dot(dc, vec3(0.3, 0.55, 0.15)), ax = abs(vRest.x);
           vec2 tp = vec2(vMapUv.x, 1.0 - vMapUv.y); // el bajo de la cazadora y la cintura coinciden en altura: ahí decide la textura
           float jeans = max(max(inBox(tp, vec4(0.0, 0.0, 0.3, 0.45)), inBox(tp, vec4(0.7, 0.0, 1.0, 0.45))), inBox(tp, vec4(0.36, 0.4, 0.63, 0.555)));
-          float up = max(step(0.3, vRest.z), step(-0.1, vRest.z) * (1.0 - jeans)), cloth = smoothstep(0.42, 0.28, lum) * smoothstep(1.75, 1.35, dc.r / max(dc.b, 0.004));
+          float up = max(step(0.3, vRest.z), step(-0.1, vRest.z) * (1.0 - jeans)), cloth = (1.0 - smoothstep(0.28, 0.42, lum)) * (1.0 - smoothstep(1.35, 1.75, dc.r / max(dc.b, 0.004)));
           float top = up * cloth * step(ax, 0.765);
           float pants = (1.0 - up) * smoothstep(-0.9, -0.88, vRest.z);
           diffuseColor.rgb = mix(dc, uJacket.rgb * (0.25 + lum * 11.0), top * uJacket.a);
-          diffuseColor.rgb = mix(diffuseColor.rgb, uTrousers.rgb * (0.2 + lum * 4.0), pants * smoothstep(0.75, 0.6, lum) * uTrousers.a);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uTrousers.rgb * (0.2 + lum * 4.0), pants * (1.0 - smoothstep(0.6, 0.75, lum)) * uTrousers.a);
         }`);
       [f, v] = person(kind, f, v);
     } else if (kind === 'piel' || kind === 'tela' || kind === 'pelo') [f, v] = person(kind, f, v);

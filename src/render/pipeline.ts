@@ -28,33 +28,35 @@ const IGN = 'float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06
 const VOLUME_FRAG = /* glsl */ `
 uniform sampler2D tDepth, uLightMap; uniform sampler2DShadow uShadow;
 uniform mat4 uInvVP, uShadowM; uniform vec3 uCam, uSunDir, uSunCol, uSpotPos, uSpotDir; uniform vec4 uLmRect;
-uniform float uNight, uSpot, uHaze, uFrame, uShadowOn; varying vec2 vUv;
+uniform float uNight, uSpot, uHaze, uSunHaze, uFrame, uShadowOn; varying vec2 vUv;
 ${IGN}
 void main() {
   float d = texture2D(tDepth, vUv).r;
   vec4 w = uInvVP * vec4(vec3(vUv, d) * 2.0 - 1.0, 1.0);
   vec3 ray = w.xyz / w.w - uCam;
   float full = length(ray), len = min(full, 95.0);
-  vec3 dir = ray / full, sum = vec3(0.0);
+  vec3 dir = ray / full, sum = vec3(0.0); float seen = 1.0;
   float mu = dot(dir, uSunDir);
   // fase de Henyey-Greenstein: la bruma brilla sobre todo mirando hacia el sol
-  float g = 0.68, phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.075;
+  float g = 0.6, phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.0796;
   float jit = ign(gl_FragCoord.xy + uFrame * 5.588), prev = 0.0;
   for (int i = 0; i < STEPS; i++) {
     float k = (float(i) + jit) / float(STEPS), t = len * k * sqrt(k);
     float nextT = len * pow((float(i) + 1.0) / float(STEPS), 1.5), dt = nextT - prev; prev = nextT;
     vec3 p = uCam + dir * t;
-    float dens = uHaze * exp(-max(p.y, 0.0) * 0.045) * dt;
+    float low = exp(-max(p.y, 0.0) * 0.045) * dt, dens = uHaze * low;
+    // el sol: cada tramo dispersa lo que su extinción retira de la luz, y los de delante tapan a los de detrás
+    float pass = exp(-uSunHaze * low), lit = (1.0 - pass) * seen; seen *= pass;
     if (uShadowOn > 0.5) {
       vec3 s = (uShadowM * vec4(p, 1.0)).xyz;
-      vec2 e = smoothstep(vec2(0.5), vec2(0.4), abs(s.xy - 0.5));
-      if (e.x * e.y > 0.0) sum += uSunCol * (texture(uShadow, vec3(s.xy, s.z)) * e.x * e.y * phase * dens);
+      vec2 e = (1.0 - smoothstep(vec2(0.4), vec2(0.5), abs(s.xy - 0.5)));
+      if (e.x * e.y > 0.0) sum += uSunCol * (texture(uShadow, vec3(s.xy, s.z)) * e.x * e.y * phase * lit);
     }
     if (uNight > 0.02 && p.y < 9.0) {
       // cono bajo cada farola: cuanto más arriba, más cerca del báculo hay que estar
       vec3 lm = texture2D(uLightMap, (p.xz - uLmRect.xy) * uLmRect.zw).rgb;
       float m = max(lm.r, max(lm.g, lm.b)), h = clamp(p.y / 7.4, 0.0, 1.0);
-      sum += lm * (smoothstep(0.03 + 0.42 * h, 0.12 + 0.55 * h, m) * smoothstep(8.2, 7.2, p.y) * uNight * dens * 0.42);
+      sum += lm * (smoothstep(0.03 + 0.42 * h, 0.12 + 0.55 * h, m) * (1.0 - smoothstep(7.2, 8.2, p.y)) * uNight * dens * 0.42);
     }
     if (uSpot > 0.0) {
       vec3 q = p - uSpotPos; float dl = length(q), c = dot(q / max(dl, 1e-3), uSpotDir);
@@ -71,7 +73,7 @@ ${IGN}
 vec3 at(vec2 uv) { uv = (floor(uv / uTexel) + 0.5) * uTexel; float d = texture2D(tDepth, uv).r, z = uRange.x * uRange.y / (uRange.y - d * (uRange.y - uRange.x)); return vec3((uv * uRay.xy + uRay.zw) * z, -z); }
 void main() {
   vec3 p = at(vUv + uTexel * 0.25);
-  float z = -p.z, near = smoothstep(90.0, 45.0, z);
+  float z = -p.z, near = (1.0 - smoothstep(45.0, 90.0, z));
   if (near <= 0.0) { gl_FragColor = vec4(1.0, z, 0.0, 1.0); return; }
   vec2 c = vUv + uTexel * 0.25;
   vec3 l = p - at(c - vec2(uTexel.x, 0.0)), r = at(c + vec2(uTexel.x, 0.0)) - p, b = p - at(c - vec2(0.0, uTexel.y)), t = at(c + vec2(0.0, uTexel.y)) - p;
@@ -91,7 +93,7 @@ void main() {
 /** Suma la luz volumétrica (filtro bilateral) y desenfoca según el movimiento real de cada píxel. */
 const MOTION_FRAG = /* glsl */ `
 uniform sampler2D tColor, tDepth, tVol, tAo; uniform vec2 uAoTexel; uniform float uAoK; uniform mat4 uInvVP, uPrevVP, uSubInv, uSubPrev; uniform vec3 uCam, uSubC, uSubH;
-uniform vec4 uSubRect; uniform vec2 uSubDepth, uRange, uVolTexel; uniform float uShutter, uFrame; varying vec2 vUv;
+uniform vec4 uSubRect; uniform vec2 uSubDepth, uRange, uVolTexel; uniform float uShutter, uFrame, uSmear; varying vec2 vUv;
 ${IGN}
 float lin(float d) { return uRange.x * uRange.y / (uRange.y - d * (uRange.y - uRange.x)); }
 void main() {
@@ -104,7 +106,7 @@ void main() {
     vec4 was = max(q.x, max(q.y, q.z)) < 0.0 ? uSubPrev * l : w;
     vec4 pc = uPrevVP * was;
     vec2 v = pc.w > 0.0 ? (vUv - (pc.xy / pc.w * 0.5 + 0.5)) * uShutter : vec2(0.0);
-    v *= min(1.0, 0.07 / max(length(v), 1e-5));
+    v *= min(1.0, uSmear / max(length(v), 1e-5));
     if (dot(v, v) > 4e-7) {
       float j = ign(gl_FragCoord.xy + uFrame * 5.588) - 0.5, n = 1.0;
       bool own = was.x != w.x || was.z != w.z;
@@ -139,13 +141,19 @@ void main() {
 /** Mapeo de tono y gradación: balance de blancos, elevación/gamma/ganancia, tono partido y acabado. */
 const FINISH_FRAG = /* glsl */ `
 precision highp float;
-uniform sampler2D tColor; uniform float uTime, uFlash, uSat, uCon; uniform vec3 uWhite, uLift, uGamma, uGain, uShadowTint, uHighTint;
+uniform sampler2D tColor; uniform vec2 uTexel; uniform float uTime, uFlash, uSat, uCon; uniform vec3 uWhite, uLift, uGamma, uGain, uShadowTint, uHighTint;
 varying vec2 vUv;
 #include <tonemapping_pars_fragment>
 #include <colorspace_pars_fragment>
 float h(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main() {
-  vec3 c = texture2D(tColor, vUv).rgb * uWhite;
+  vec3 c = texture2D(tColor, vUv).rgb;
+  // enfoque: devuelve el microcontraste que se come el suavizado, sin pasarse nunca del rango de los vecinos
+  {
+    vec3 n = texture2D(tColor, vUv + vec2(0.0, uTexel.y)).rgb, s = texture2D(tColor, vUv - vec2(0.0, uTexel.y)).rgb, e = texture2D(tColor, vUv + vec2(uTexel.x, 0.0)).rgb, w = texture2D(tColor, vUv - vec2(uTexel.x, 0.0)).rgb;
+    c = clamp(c + (c - (n + s + e + w) * 0.25) * 0.55, min(c, min(min(n, s), min(e, w))), max(c, max(max(n, s), max(e, w))));
+  }
+  c *= uWhite;
   c = sRGBTransferOETF(vec4(ACESFilmicToneMapping(c), 1.0)).rgb;
   c = pow(max(uGain * (c + uLift * (1.0 - c)), 0.0), 1.0 / uGamma);
   c = mix(c, c * c * (3.0 - 2.0 * c), uCon);
@@ -153,8 +161,8 @@ void main() {
   c *= mix(uShadowTint, vec3(1.0), smoothstep(0.0, 0.5, l)) * mix(vec3(1.0), uHighTint, smoothstep(0.45, 1.0, l));
   c = mix(vec3(l), c, uSat);
   vec2 v = vUv - 0.5;
-  c *= 1.0 - dot(v, v) * 0.6;
-  c += (h(gl_FragCoord.xy + fract(uTime) * 91.0) - 0.5) * 0.02;
+  c *= 1.0 - dot(v, v) * 0.16;
+  c += (h(gl_FragCoord.xy + fract(uTime) * 91.0) - 0.5) * 0.005; // lo justo para que los degradados no hagan bandas
   c = mix(c, vec3(1.0, 0.25, 0.12), uFlash * smoothstep(0.25, 0.8, length(v)));
   gl_FragColor = vec4(c, 1.0);
 }`;
@@ -170,8 +178,14 @@ export class Pipeline {
   flash = 0;
   /** Fracción de 1/60 s que el obturador queda abierto. */
   shutter = 0.5;
-  /** Densidad de la bruma para la luz volumétrica. */
+  /** Longitud máxima del desenfoque, en fracción de pantalla. */
+  smear = 0.05;
+  /** Densidad de la bruma alrededor de farolas y faros. */
   haze = 0.012;
+  /** Dispersión de la luz del sol, por metro: la misma magnitud que la niebla de las superficies. */
+  sunHaze = 0.002;
+  /** Altura del plano del espejo: la de la calle que se pisa. */
+  mirror = 0;
   /** Faros propios (0 = apagados). */
   spot = 0;
   readonly spotPos = new THREE.Vector3();
@@ -193,7 +207,7 @@ export class Pipeline {
     vertexShader: VERT, fragmentShader: VOLUME_FRAG, depthTest: false, depthWrite: false, defines: { STEPS: 14 },
     uniforms: {
       tDepth: u<THREE.Texture | null>(null), uShadow: u<THREE.Texture | null>(null), uInvVP: u(new THREE.Matrix4()), uShadowM: u(new THREE.Matrix4()), uCam: u(new THREE.Vector3()),
-      uSunCol: u(new THREE.Color()), uSpotPos: u(this.spotPos), uSpotDir: u(this.spotDir), uSpot: u(0), uHaze: u(0), uFrame: u(0), uShadowOn: u(0),
+      uSunCol: u(new THREE.Color()), uSpotPos: u(this.spotPos), uSpotDir: u(this.spotDir), uSpot: u(0), uHaze: u(0), uSunHaze: u(0), uFrame: u(0), uShadowOn: u(0),
       uLightMap: U.uLightMap, uLmRect: U.uLmRect, uNight: U.uNight, uSunDir: U.uSunDir,
     },
   });
@@ -206,13 +220,13 @@ export class Pipeline {
     uniforms: {
       tColor: u<THREE.Texture | null>(null), tDepth: u<THREE.Texture | null>(null), tVol: u<THREE.Texture | null>(null), tAo: u<THREE.Texture | null>(null), uAoTexel: u(new THREE.Vector2()), uAoK: u(1), uInvVP: this.volMat.uniforms.uInvVP, uPrevVP: u(this.prevVP), uSubInv: u(new THREE.Matrix4()), uSubPrev: u(this.subPrev),
       uCam: this.volMat.uniforms.uCam, uSubC: u(new THREE.Vector3()), uSubH: u(new THREE.Vector3()), uSubRect: u(new THREE.Vector4()), uSubDepth: u(new THREE.Vector2()), uRange: u(new THREE.Vector2()),
-      uVolTexel: u(new THREE.Vector2()), uShutter: u(0), uFrame: this.volMat.uniforms.uFrame,
+      uVolTexel: u(new THREE.Vector2()), uShutter: u(0), uSmear: u(0.05), uFrame: this.volMat.uniforms.uFrame,
     },
   });
   private finMat = new THREE.RawShaderMaterial({
     vertexShader: 'precision highp float; attribute vec3 position; attribute vec2 uv; ' + VERT, fragmentShader: FINISH_FRAG, depthTest: false, depthWrite: false,
     uniforms: {
-      tColor: u<THREE.Texture | null>(null), toneMappingExposure: u(1), uTime: u(0), uFlash: u(0), uSat: u(1), uCon: u(0.2), uWhite: u(new THREE.Vector3(1, 1, 1)),
+      tColor: u<THREE.Texture | null>(null), uTexel: u(new THREE.Vector2()), toneMappingExposure: u(1), uTime: u(0), uFlash: u(0), uSat: u(1), uCon: u(0.2), uWhite: u(new THREE.Vector3(1, 1, 1)),
       uLift: u(new THREE.Vector3()), uGamma: u(new THREE.Vector3(1, 1, 1)), uGain: u(new THREE.Vector3(1, 1, 1)), uShadowTint: u(new THREE.Vector3(1, 1, 1)), uHighTint: u(new THREE.Vector3(1, 1, 1)),
     },
   });
@@ -309,12 +323,12 @@ export class Pipeline {
   /** En interiores no hay asfalto mojado, sol ni bruma. */
   indoor = false;
   private renderReflection() {
-    if (!this.refl || this.indoor) return;
-    const cam = this.camera, v = this.vcam, r = this.renderer;
-    if (cam.position.y < 0.05) return;
-    v.position.set(cam.position.x, -cam.position.y, cam.position.z);
+    const cam = this.camera, v = this.vcam, r = this.renderer, y = this.mirror;
+    // en seco no hay charcos: la ciudad no se dibuja dos veces
+    const on = !!this.refl && !this.indoor && U.uWet.value > 0.04 && cam.position.y > y + 0.05; U.uReflOn.value = on ? 1 : 0; if (!on) return;
+    v.position.set(cam.position.x, 2 * y - cam.position.y, cam.position.z);
     cam.getWorldDirection(dir);
-    look.copy(cam.position).add(dir); look.y = -look.y;
+    look.copy(cam.position).add(dir); look.y = 2 * y - look.y; U.uReflY.value = y;
     v.up.set(0, 1, 0).applyQuaternion(cam.quaternion); v.up.y = -v.up.y;
     v.near = cam.near; v.far = cam.far;
     v.lookAt(look);
@@ -322,7 +336,7 @@ export class Pipeline {
     v.projectionMatrix.copy(cam.projectionMatrix);
     v.projectionMatrixInverse.copy(cam.projectionMatrixInverse);
     U.uReflMatrix.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(v.projectionMatrix).multiply(v.matrixWorldInverse);
-    oblique(v, plane.setComponents(0, 1, 0, 0));
+    oblique(v, plane.setComponents(0, 1, 0, -y));
     for (const m of this.hideInReflection) m.visible = false;
     r.setRenderTarget(this.refl);
     r.clear();
@@ -340,7 +354,7 @@ export class Pipeline {
     // en un corte de cámara no hay movimiento que desenfocar
     const cut = cam.position.distanceTo(this.prevPos) > 4.5 || dir.dot(this.prevDir) < 0.8;
     m.uShutter.value = cut ? 0 : this.shutter * Math.min(1, 1 / 60 / Math.max(dt, 0.004));
-    m.uRange.value.set(cam.near, cam.far);
+    m.uSmear.value = this.smear; m.uRange.value.set(cam.near, cam.far);
     this.prevPos.copy(cam.position); this.prevDir.copy(dir);
     if (!this.subject) return;
     const M = this.subject.matrixWorld; this.subject.updateMatrixWorld();
@@ -376,7 +390,7 @@ export class Pipeline {
       vu.uShadowOn.value = sm && L!.intensity > 0.01 ? 1 : 0; if (this.indoor) vu.uSunCol.value.setRGB(0, 0, 0);
       vu.uShadow.value = sm?.depthTexture ?? null;
       if (L) { vu.uShadowM.value.copy(L.shadow.matrix); vu.uSunCol.value.copy(L.color).multiplyScalar(L.intensity); }
-      vu.uHaze.value = this.haze; vu.uSpot.value = this.spot;
+      vu.uHaze.value = this.haze; vu.uSunHaze.value = this.sunHaze; vu.uSpot.value = this.spot;
       this.pass(this.volMat, this.vol);
       m.tVol.value = this.vol.texture; m.uVolTexel.value.set(1 / this.vol.width, 1 / this.vol.height);
     }
@@ -393,7 +407,7 @@ export class Pipeline {
       this.bloom.strength = this.bloomK.strength; this.bloom.threshold = this.bloomK.threshold;
       this.bloom.render(r, this.hdr, this.hdr, dt, false);
     }
-    f.tColor.value = this.hdr.texture; f.toneMappingExposure.value = exposure;
+    f.tColor.value = this.hdr.texture; f.uTexel.value.set(1 / this.hdr.width, 1 / this.hdr.height); f.toneMappingExposure.value = exposure;
     f.uTime.value = (f.uTime.value + dt) % 100; f.uFlash.value = this.flash;
     this.pass(this.finMat, null);
   }

@@ -112,7 +112,7 @@ export class Traffic {
     const pm = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uNight: U.uNight }, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
       vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position,1.0); }',
-      fragmentShader: 'uniform float uNight; varying vec2 v; void main(){ float x = abs(v.x-.5)*2.; float w = mix(.32,.95,v.y); float a = smoothstep(w,w*.3,x)*pow(1.-v.y,1.6)*smoothstep(0.,.08,v.y); gl_FragColor = vec4(vec3(1.,.9,.72)*a*.34*uNight,1.); }',
+      fragmentShader: 'uniform float uNight; varying vec2 v; void main(){ float x = abs(v.x-.5)*2.; float w = mix(.32,.95,v.y); float a = (1.-smoothstep(w*.3,w,x))*pow(1.-v.y,1.6)*smoothstep(0.,.08,v.y); gl_FragColor = vec4(vec3(1.,.9,.72)*a*.34*uNight,1.); }',
     });
     this.pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(7, 15).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0.03, 9.6), pm, NPCS);
     this.pools.frustumCulled = false; this.pools.renderOrder = 2; this.pools.count = 0;

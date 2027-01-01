@@ -20,11 +20,11 @@ void main() {
   p += side * position.x * (0.0045 + 0.0011 * dist) + ax * position.y * len;
   vec3 lm = texture2D(uLightMap, (p.xz - uLmRect.xy) * uLmRect.zw).rgb * uNight * exp(-max(p.y - 6.0, 0.0) * 0.35);
   vC = uTint + lm * 2.2;
-  vA = step(fract(seed.y * 91.7 + seed.x * 13.1), uAmount) * smoothstep(0.5, 2.2, dist) * smoothstep(${(BOX / 2).toFixed(1)}, 9.0, dist);
+  vA = step(fract(seed.y * 91.7 + seed.x * 13.1), uAmount) * smoothstep(0.5, 2.2, dist) * (1.0 - smoothstep(9.0, ${(BOX / 2).toFixed(1)}, dist));
   vQ = position.xy;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
-const RAIN_FRAG = 'varying float vA; varying vec2 vQ; varying vec3 vC; void main(){ float a = vA * (1. - abs(vQ.x) * 1.4) * smoothstep(-.5, .3, vQ.y) * smoothstep(.5, .42, vQ.y) * .46; if (a < .004) discard; gl_FragColor = vec4(vC, a); }';
+const RAIN_FRAG = 'varying float vA; varying vec2 vQ; varying vec3 vC; void main(){ float a = vA * (1. - abs(vQ.x) * 1.4) * smoothstep(-.5, .3, vQ.y) * (1.0 - smoothstep(.42, .5, vQ.y)) * .46; if (a < .004) discard; gl_FragColor = vec4(vC, a); }';
 
 export class Weather {
   mode: WeatherMode = 'variable';
@@ -52,7 +52,7 @@ export class Weather {
       transparent: true, depthWrite: false, uniforms: { uTint: this.mat.uniforms.uTint, uScale: { value: 600 }, uNight: U.uNight, uLightMap: U.uLightMap, uLmRect: U.uLmRect },
       vertexShader: 'attribute float age; uniform float uScale, uNight; uniform vec3 uTint; uniform sampler2D uLightMap; uniform vec4 uLmRect; varying float a; varying vec3 c; void main(){ a = age; c = uTint + texture2D(uLightMap, (position.xz - uLmRect.xy) * uLmRect.zw).rgb * uNight * 2.2; vec4 m = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * m; gl_PointSize = min(.13 * uScale / max(-m.z, .5), 60.); }',
       // anillo tumbado que se abre y chorrito central
-      fragmentShader: 'varying float a; varying vec3 c; void main(){ vec2 p = vec2(gl_PointCoord.x - .5, 1. - gl_PointCoord.y) * 2.; float r = length(vec2(p.x, (p.y - .35) * 3.)), s = smoothstep(.16, .0, abs(r - a * .85)) * .7 + smoothstep(.1, .0, abs(p.x)) * smoothstep(.35 + 1.1 * a, .3, p.y) * step(.3, p.y) * (1. - a); float k = min(s, 1.) * (1. - a) * .55; if (k < .01) discard; gl_FragColor = vec4(c, k); }',
+      fragmentShader: 'varying float a; varying vec3 c; void main(){ vec2 p = vec2(gl_PointCoord.x - .5, 1. - gl_PointCoord.y) * 2.; float r = length(vec2(p.x, (p.y - .35) * 3.)), s = (1.0 - smoothstep(.0, .16, abs(r - a * .85))) * .7 + (1.0 - smoothstep(.0, .1, abs(p.x))) * (1.0 - smoothstep(.3, .35 + 1.1 * a, p.y)) * step(.3, p.y) * (1. - a); float k = min(s, 1.) * (1. - a) * .55; if (k < .01) discard; gl_FragColor = vec4(c, k); }',
     }));
     for (const o of [this.drops, this.splash]) { o.frustumCulled = false; o.renderOrder = 6; o.layers.set(1); o.visible = false; scene.add(o); }
   }

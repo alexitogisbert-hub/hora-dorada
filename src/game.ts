@@ -673,11 +673,14 @@ export class Game {
     const P = this.pipe;
     cullDetails(this.camera.position, P.detail);
     if (this.ride) { this.rideBox.position.set(c.x, c.y, c.z); this.rideBox.rotation.y = c.heading; P.follow(this.rideBox, RIDE_BOX[0], RIDE_BOX[1]); } else if (this.inCar) P.follow(m.root, CAR_BOX[0], CAR_BOX[1]); else P.follow(this.person.root, MAN_BOX[0], MAN_BOX[1]);
-    P.shutter = !playing ? 0.3 : this.inCar ? 0.55 + (c.nitroOn ? 0.3 : 0) : 0.32;
-    P.haze = 0.011 + 0.01 * night + 0.02 * wx.rain;
+    // a pie, casi nítido aunque se gire la cámara; en coche el desenfoque llega con la velocidad
+    const rush = this.inCar && playing ? smoothstep(11, 46, c.speed) : 0;
+    P.shutter = 0.07 + rush * 0.4 + (rush && c.nitroOn ? 0.2 : 0); P.smear = 0.012 + 0.04 * rush;
+    P.haze = 0.004 + 0.017 * night + 0.02 * wx.rain; P.sunHaze = (this.scene.fog as THREE.FogExp2).density * 0.85;
+    { const y = this.ground(who.x, who.z, who.y); P.mirror = y < 0.5 ? 0 : y; }
     P.spot = this.inCar ? lights * (0.3 + 0.7 * night) * 1.2 : 0;
     P.spotPos.copy(this.spotL.position); P.spotDir.copy(this.spotL.target.position).sub(P.spotPos).normalize();
-    P.bloomK.strength = 0.22 + 0.16 * night + 0.1 * wx.rain; P.bloomK.threshold = 1.25 - 0.3 * night;
+    P.bloomK.strength = 0.13 + 0.17 * night + 0.07 * wx.rain; P.bloomK.threshold = 1.25 - 0.3 * night;
     P.grade(gradeFor(sky.elevation, wx.rain));
     this.pipe.flash = damp(this.pipe.flash, 0, 5, dt);
 
@@ -709,7 +712,7 @@ export class Game {
     this.pipe.before = () => { if (!indoor.peek(this.camera)) return; [U.uNight.value, U.uWet.value, U.uRain.value] = real; cullDetails(out.position, this.pipe.detail); indoor.paint(this.scene, sky.exposure); U.uNight.value = U.uWet.value = U.uRain.value = 0; };
     U.uNight.value = U.uWet.value = U.uRain.value = 0;
     if (this.person.animate(playing ? dt : 0, this.walk, !(this.rig.footView === 1 && playing && !this.hero.down), this.rig.yaw, this.rig.pitch) && playing) this.audio.step(this.walk.speed > 4, false);
-    this.indoor.update(dt); P.follow(this.person.root, MAN_BOX[0], MAN_BOX[1]); P.shutter = 0.3; P.haze = 0; P.spot = 0; P.bloomK.strength = 0.16; P.bloomK.threshold = 1.5; P.grade(INDOOR); P.flash = 0;
+    this.indoor.update(dt); P.follow(this.person.root, MAN_BOX[0], MAN_BOX[1]); P.shutter = 0.07; P.smear = 0.012; P.haze = P.sunHaze = 0; P.spot = 0; P.bloomK.strength = 0.16; P.bloomK.threshold = 1.5; P.grade(INDOOR); P.flash = 0;
     this.audio.frame({ rpm: 900, throttle: 0, speed: 0, slip: 0, nitro: false, inCar: false, distance: 99, rain: this.weather.rain * 0.3, wet: 0 }); this.audio.siren(null);
     if (playing) this.updateHud(dt, d);
   }

@@ -11,7 +11,7 @@ float pAo = 1.0, pEye = 0.0, pSkin = 0.0;`;
 const LIGHTS = ShaderChunk.lights_physical_pars_fragment
   .replace('vec3 irradiance = dotNL * directLight.color;', /* glsl */ `
 	float rawNL = dot( geometryNormal, directLight.direction );
-	vec3 bleed = vec3( 0.2, 0.052, 0.022 ) * ( pSkin * ( 1.0 - pEye ) ) * smoothstep( -0.35, 0.12, rawNL ) * smoothstep( 0.75, 0.05, rawNL );
+	vec3 bleed = vec3( 0.2, 0.052, 0.022 ) * ( pSkin * ( 1.0 - pEye ) ) * smoothstep( -0.35, 0.12, rawNL ) * (1.0 - smoothstep(0.05, 0.75, rawNL ));
 	vec3 irradiance = ( dotNL * mix( 1.0, pAo, 0.45 ) + bleed ) * directLight.color;`)
   .replace('reflectedLight.directSpecular += irradiance * specularBRDF', /* glsl */ `
 	#ifdef PELO
@@ -42,7 +42,7 @@ export function person(kind: PersonKind, f: string, v: string): [string, string]
     ${hair ? 'diffuseColorLum = clamp(dot(diffuseColor.rgb, vec3(0.333)) * 4.0, 0.0, 1.0); pAo = mix(pAo, 1.0, 0.25);' : ''}
     ${kind === 'piel' ? 'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.8, 0.79, 0.8), pEye);' : ''}`);
   f = f.replace('#include <roughnessmap_fragment>', /* glsl */ `#include <roughnessmap_fragment>
-    ${hair ? 'roughnessFactor = 0.62;' : /* glsl */ `{ float pore = (h12(floor(vMapUv * 1100.0)) - 0.5) * smoothstep(4.0, 0.8, vFogDepth);
+    ${hair ? 'roughnessFactor = 0.62;' : /* glsl */ `{ float pore = (h12(floor(vMapUv * 1100.0)) - 0.5) * (1.0 - smoothstep(0.8, 4.0, vFogDepth));
       roughnessFactor = mix(max(roughnessFactor, 0.62), clamp(roughnessFactor * 0.92 + pore * 0.2, 0.3, 1.0), pSkin);
       roughnessFactor = mix(roughnessFactor, 0.07, pEye) * (1.0 - 0.3 * uWet); }`}`);
   // la lluvia oscurece la tela

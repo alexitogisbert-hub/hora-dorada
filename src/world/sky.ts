@@ -45,7 +45,7 @@ void main() {
     if (uStars > 0.01) {
       vec3 g = d * 260.0, c = floor(g);
       float h = h13(c);
-      float st = step(0.9975, h) * smoothstep(0.45, 0.0, length(fract(g) - 0.5));
+      float st = step(0.9975, h) * (1.0 - smoothstep(0.0, 0.45, length(fract(g) - 0.5)));
       col += st * uStars * (1.0 - cov) * (0.5 + 1.8 * fract(h * 913.0)) * vec3(0.9, 0.95, 1.1);
     }
   }
@@ -59,9 +59,9 @@ void main() {
   // sierra lejana en el horizonte
   float a = atan(d.z, d.x);
   float ridge = 0.012 + 0.034 * texture2D(uNoise2, vec2(a * 0.32, 0.37)).r + 0.012 * texture2D(uNoise2, vec2(a * 1.7, 0.71)).g;
-  float hill = smoothstep(ridge + 0.002, ridge - 0.002, d.y);
+  float hill = 1.0 - smoothstep(ridge - 0.002, ridge + 0.002, d.y);
   col = mix(col, mix(uHor * 0.72 + uZen * 0.12, uHor + uGlow * pow(az, 6.0) * 0.4, 0.45), hill * 0.75);
-  if (d.y < 0.0) col = mix(col, uEnv > 0.5 ? uHor * 0.3 : uHor, smoothstep(0.0, -0.05, d.y));
+  if (d.y < 0.0) col = mix(col, uEnv > 0.5 ? uHor * 0.2 + uSunCol * vec3(0.3, 0.26, 0.2) * (smoothstep(-0.02, 0.25, uSunDir2.y) * (1.0 - 0.8 * uOver)) : uHor, (1.0 - smoothstep(-0.05, 0.0, d.y)));
   gl_FragColor = vec4(col, 1.0);
 }`;
 
