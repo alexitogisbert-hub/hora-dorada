@@ -26,6 +26,7 @@ npm run dev
 | Clic o Q | Pegar | |
 | C | Cambiar de vista | Cambiar de vista |
 | G | Taller; en casa, reformas | Taller |
+| M | Mapa de la isla | Mapa de la isla |
 
 `npm run build` genera la versión de producción en `dist/`.
 

@@ -83,6 +83,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .sw button.sel { outline: 2px solid var(--ink); outline-offset: 2px; }
 .sw button[data-none] { background: linear-gradient(to top right, transparent 48%, #a5a39d 48%, #a5a39d 52%, transparent 52%) !important; }
 .pause { align-items: center; justify-content: center; background: rgba(12, 13, 14, .6); }
+.atlas { flex-direction: column; background: var(--panel); z-index: 2; }
+.atlas > canvas { flex: 1; min-height: 0; width: 100%; cursor: grab; touch-action: none; } .atlas > canvas:active { cursor: grabbing; }
+.atlas .foot { display: flex; align-items: center; gap: 24px; padding: 12px 24px; font-size: 14px; }
+.atlas .key { flex: 1; display: flex; flex-wrap: wrap; gap: 6px 18px; } .atlas .key span { display: flex; align-items: center; gap: 7px; white-space: nowrap; } .atlas .key canvas { width: 22px; height: 22px; }
+.atlas .foot small { font-size: 14px; color: var(--dim); max-width: 17ch; }
 .card { width: min(400px, 92vw); padding: 26px 28px; background: var(--panel); display: grid; gap: 14px; }
 .card label { display: grid; grid-template-columns: 1fr 170px; align-items: center; gap: 12px; }
 .card select { padding: 8px 8px 6px; border: 1px solid #77797b; border-radius: 0; background: var(--panel); color: var(--ink); }

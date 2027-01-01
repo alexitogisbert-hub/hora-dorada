@@ -8,7 +8,7 @@ import { CASES } from '../gameplay/missions';
 const el = (cls: string, html = '', tag = 'div') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; return e; };
 const KEYS: [string, string][] = [
   ['W A S D', 'Conducir y andar'], ['Espacio', 'Freno de mano, saltar'], ['Shift', 'Turbo, correr'], ['F', 'Coches y puertas'], ['Clic, Q', 'Pegar'],
-  ['C', 'Cambiar de cámara'], ['G', 'Garaje'], ['R', 'Volver a la calzada'], ['H', 'Ver u ocultar esta lista'], ['Esc', 'Pausa'],
+  ['C', 'Cambiar de cámara'], ['G', 'Garaje'], ['M', 'Mapa'], ['R', 'Volver a la calzada'], ['H', 'Ver u ocultar esta lista'], ['Esc', 'Pausa'],
 ];
 const keyList = () => `<dl class="keys">${KEYS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 const CREDITS = `<p>Peatones y animaciones: Microsoft Rocketbox, © 2020 Microsoft, licencia MIT. Saltos y golpes: mocap.cs.cmu.edu, base de datos creada con fondos de NSF EIA-0196217.</p>
@@ -104,7 +104,7 @@ export class Hud {
 
   // ---------------------------------------------------------------- pantallas
   close() { this.overlay?.remove(); this.overlay = null; }
-  private open(e: HTMLElement) { this.close(); this.overlay = e; this.root.append(e); return e; }
+  open(e: HTMLElement) { this.close(); this.overlay = e; this.root.append(e); return e; }
 
   title(onPlay: () => void) {
     const e = this.open(el('screen title', `<div class="front"><h1>BUNJI</h1>

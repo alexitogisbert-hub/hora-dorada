@@ -24,7 +24,7 @@ import { U, patchScene } from './render/materials';
 import { gradeFor, type Grade } from './render/grading';
 import { Pipeline } from './render/pipeline';
 import { Hud } from './ui/hud';
-import { Minimap } from './ui/minimap';
+import { Minimap, type MapState } from './ui/minimap';
 import { cliffs, SEA } from './world/relief';
 import { buildCity, cullDetails, roadMeshes, type City } from './world/city';
 import type { P } from './world/geo';
@@ -199,14 +199,21 @@ export class Game {
     this.hud.close(); this.hud.show(true);
     this.input.enabled = true; this.input.clear(); this.input.lock();
     if (this.state !== 'pause') this.rig.cut();
-    this.state = 'play';
+    this.state = 'play'; this.mapOpen = false;
     if (first) this.hud.announce('Avenida Central', 'Conduce hasta una marca € del mapa para coger un encargo', 'var(--ink)', 5);
   }
-  pause() {
-    if (this.state !== 'play') return;
+  /** Detiene la partida para enseñar una pantalla encima. */
+  private hold() {
     this.state = 'pause';
     this.input.enabled = false; this.input.clear(); this.input.unlock();
     this.audio.suspend(true); writeSave(this.save);
+  }
+  /** Mapa de la isla; la partida espera mientras se mira. */
+  private openMap() { this.hold(); this.mapOpen = true; this.hud.open(this.map.full(this.shown!, () => this.play())); }
+  private mapOpen = false; private shown: MapState | null = null;
+  pause() {
+    if (this.state !== 'play') return;
+    this.hold();
     this.hud.pause(this.save, {
       resume: () => this.play(),
       quality: (q) => { this.save.quality = q; this.pipe.setQuality(q); writeSave(this.save); },
@@ -455,7 +462,7 @@ export class Game {
     if (this.state === 'play') this.updatePlay(dt);
     else if (this.state === 'garage') { if (i.hit('KeyG', 'Escape')) this.play(); }
     else if (this.state === 'shop') { if (i.hit('Escape')) this.play(); }
-    else if (this.state === 'pause') { if (i.hit('Escape')) this.play(); }
+    else if (this.state === 'pause') { if (i.hit('Escape') || (this.mapOpen && i.hit('KeyM'))) this.play(); }
 
     if (this.state === 'garage') { this.orbit += dt * 0.22; this.rig.orbit(dt, this.own, this.orbit, 6, 1.3, 1.35); }
     else if (this.state === 'title') { this.orbit += dt * 0.07; this.rig.orbit(dt, this.car, this.car.heading + 0.5 + Math.sin(this.orbit) * 0.4, 5.4, 0.95, -1.5); }
@@ -468,6 +475,7 @@ export class Game {
     const { input: i, car: c } = this, inside = this.indoor.now;
     if (this.busy) return;
     if (i.hit('Escape')) { this.pause(); return; }
+    if (i.hit('KeyM') && this.shown) { this.openMap(); return; }
     if (i.hit('KeyG')) { if (!inside) { this.openGarage(); return; } if (this.indoor.home) { this.openHome(); return; } }
     if (i.hit('KeyH')) { this.save.showHelp = !this.save.showHelp; this.hud.setHelp(this.save.showHelp); }
     if (i.hit('KeyC')) {
@@ -712,7 +720,7 @@ export class Game {
       money: this.save.money, clock: this.sky.clock, cases: this.missions.cases, combo: this.combo, firstPerson: !this.inCar && this.rig.footView === 1,
       job: job ? { title: job.target.name, sub: `${Math.round(Math.hypot(job.target.x - who.x, job.target.z - who.z))} m, ${formatMoney(job.pay)}`, time: Math.max(0, job.time) } : null, prompt,
     });
-    this.map.draw({ x: who.x, z: who.z, heading: this.inCar ? c.heading : this.rig.yaw, speed: this.inCar ? c.speed : 0, car: this.inCar && !this.ride ? null : this.own, inCar: this.inCar, missions: this.missions, home: this.plan.home, shops: this.inCar ? none : this.plan.doors, route: job ? this.path : null, police: this.indoor.now ? none : this.police.blips });
+    this.shown = { x: who.x, z: who.z, heading: this.inCar ? c.heading : this.rig.yaw, speed: this.inCar ? c.speed : 0, car: this.inCar && !this.ride ? null : this.own, inCar: this.inCar, missions: this.missions, home: this.plan.home, shops: this.inCar ? none : this.plan.doors, route: job ? this.path : null, police: this.indoor.now ? none : this.police.blips }; this.map.draw(this.shown);
   }
 }
 const tmpV = new THREE.Vector3();
