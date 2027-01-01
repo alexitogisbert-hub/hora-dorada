@@ -140,10 +140,28 @@ const INTERIOR = /* glsl */ `
 }
 `;
 
+/** Asfalto: dos copias de la textura giradas y mezcladas a manchas para que no se vea la cuadrícula, y el árido más fino solo de cerca. */
+const ASPHALT = /* glsl */ `
+vec2 rwp = vFogRay.xz + cameraPosition.xz, rA = vec2(rwp.x, -rwp.y) / 2.7, rB = mat2(0.788, 0.616, -0.616, 0.788) * vec2(rwp.x, -rwp.y) / 3.7 + 0.37;
+float rMix = smoothstep(0.42, 0.58, texture2D(uNoise, rwp * 0.031).b), rNear = 1.0 - smoothstep(2.5, 11.0, vFogDepth);
+vec3 alb = mix(texture2D(map, rA).rgb, texture2D(map, rB).rgb, rMix), rOrm = mix(texture2D(roughnessMap, rA).rgb, texture2D(roughnessMap, rB).rgb, rMix);
+alb *= mix(1.0, clamp(texture2D(map, rA * 3.7 + 0.13).g / 0.06, 0.5, 1.7), 0.4 * rNear) * (0.55 + 0.45 * rOrm.r);
+// edad del firme: zonas más lavadas y más cerradas, a escala de decenas de metros
+float age = texture2D(uNoise, rwp * 0.0043 + 0.21).g; alb *= mix(vec3(0.86, 0.87, 0.9), vec3(1.16, 1.13, 1.07), smoothstep(0.3, 0.7, age));
+diffuseColor.rgb *= alb;`;
+/** Losas: cada una con su tono y su brillo; alguna repuesta, y juntas con tierra y verdín. */
+const SLABS = /* glsl */ `
+#include <map_fragment>
+vec2 rwp = vFogRay.xz + cameraPosition.xz, sg = vMapUv * 8.0; float sRow = floor(sg.y); sg.x -= mod(sRow, 2.0) < 0.5 ? 0.5 : 0.0;
+vec2 sId = vec2(floor(sg.x), sRow), sf = abs(fract(sg) - 0.5); float sh = h12(sId + 3.1), sh2 = h12(sId.yx * 1.3 + 17.7), sFar = 1.0 - smoothstep(22.0, 60.0, vFogDepth);
+float sNew = step(0.965, sh2) - step(sh2, 0.03); // losas repuestas: más claras o más oscuras
+diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.92, 0.92, 0.93), vec3(1.07, 1.05, 1.01), sh) * (1.0 + 0.14 * sNew), sFar);
+float joint = smoothstep(0.462, 0.492, max(sf.x, sf.y)) * sFar, jn = texture2D(uNoise, rwp * 0.13).g;
+diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.085, 0.072, 0.055), vec3(0.04, 0.055, 0.022), smoothstep(0.52, 0.7, jn)), joint * smoothstep(0.3, 0.75, jn) * 0.75);`;
+
 /** Suelo: manchas de humedad y charcos que crecen con la lluvia. */
 const GROUND_SURFACE = (road: boolean) => /* glsl */ `
-#include <map_fragment>
-vec2 rwp = vFogRay.xz + cameraPosition.xz;
+${road ? ASPHALT : SLABS}
 float rn1 = texture2D(uNoise, rwp * 0.0071).r;
 float rn2 = texture2D(uNoise, rwp * 0.043).g;
 float rn3 = texture2D(uNoise, rwp * 0.21).b;
@@ -192,6 +210,32 @@ if (uReflOn > 0.5) {
 }
 #include <opaque_fragment>`;
 
+/**
+ * Rodadura: una franja por calle que MULTIPLICA lo ya dibujado, sin volver a iluminar. Da a cada calle su tono, marca las
+ * roderas y el aceite de los carriles y ensucia los bordes. uv = (metros al eje, metros recorridos); el color lleva
+ * (media calzada y tono, eje del carril 1, eje del carril 2; en negativo si no hay bordillo) y normal.x la longitud.
+ */
+export const wearMaterial = () => new THREE.ShaderMaterial({
+  uniforms: U as unknown as Record<string, THREE.IUniform>, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, fog: false, toneMapped: false,
+  blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+  vertexShader: 'attribute vec3 color; varying vec2 vR; varying vec3 vC, vW; varying float vL; void main(){ vR = uv; vC = color; vL = normal.x; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: /* glsl */ `
+uniform sampler2D uNoise; uniform float uWet; varying vec2 vR; varying vec3 vC, vW; varying float vL;
+float bell(float x, float w) { x /= w; return exp(-x * x); }
+void main() {
+  float far = distance(vW, cameraPosition), k = (1.0 - smoothstep(60.0, 125.0, far)) * (1.0 - 0.55 * uWet); if (k <= 0.0) discard;
+  float o = abs(vR.x), halfW = floor(vC.r) * 0.1, tone = fract(vC.r), d = min(abs(o - abs(vC.g)), vC.b > 0.0 ? abs(o - vC.b) : 99.0);
+  vec3 a = texture2D(uNoise, vR * vec2(0.11, 0.017) + tone).rgb, b = texture2D(uNoise, vW.xz * 0.19).rgb;
+  float ends = smoothstep(0.0, 7.0, min(vR.y, vL - vR.y));
+  float rut = bell(d - 0.8, 0.3) * smoothstep(0.25, 0.7, a.r), oil = bell(d, 0.36) * smoothstep(0.3, 0.75, a.g) * (0.55 + 0.6 * b.r);
+  vec3 f = vec3(mix(1.0, 0.86 + 0.28 * tone, ends)) * (1.0 + (0.14 * rut - 0.26 * oil) * ends);
+  // bordes: tierra y arenilla que el tráfico barre hacia los lados, con un límite irregular
+  float e = halfW - o, dust = 1.0 - smoothstep(0.05, 0.35 + 1.1 * a.b * b.g, e + (b.b - 0.5) * 0.35);
+  f *= mix(vec3(1.0), vC.g < 0.0 ? vec3(1.5, 1.36, 1.12) * (0.75 + 0.5 * b.r) : vec3(0.74, 0.71, 0.66) * (0.8 + 0.45 * b.r), dust * 0.8);
+  gl_FragColor = vec4(mix(vec3(1.0), f, k), 1.0);
+}`,
+});
+
 /** Añade a un material la atmósfera común y el efecto pedido. Idempotente. */
 export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain'): T {
   if (mat.userData.patched) return mat;
@@ -214,8 +258,13 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
     }
     if (ground) {
       f = f.replace('#include <map_fragment>', GROUND_SURFACE(kind === 'road'));
-      f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, mix(0.55, 0.24, uWet), dampK), 0.05 + 0.07 * rn3, puddle);');
-      f = f.replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+      f = f.replace('#include <roughnessmap_fragment>', (kind === 'road' ? 'float roughnessFactor = clamp(rOrm.g * (0.78 + 0.4 * rn2), 0.3, 1.0);' : '#include <roughnessmap_fragment>\nroughnessFactor *= mix(1.0, 0.86 + 0.22 * sh2, sFar);') + '\nroughnessFactor = mix(mix(roughnessFactor, mix(0.55, 0.24, uWet), dampK), 0.05 + 0.07 * rn3, puddle);');
+      f = f.replace('#include <normal_fragment_maps>', /* glsl */ `${kind === 'road' ? /* glsl */ `
+        { // la calzada mira hacia arriba: el relieve se monta directamente en ejes del mundo
+          vec2 nA = texture2D(normalMap, rA).xy * 2.0 - 1.0, nB = (texture2D(normalMap, rB).xy * 2.0 - 1.0) * mat2(0.788, 0.616, -0.616, 0.788), nC = texture2D(normalMap, rA * 3.7 + 0.13).xy * 2.0 - 1.0;
+          vec2 q = (mix(nA, nB, rMix) + nC * 0.55 * rNear) * normalScale;
+          normal = normalize(normal + (viewMatrix * vec4(q.x, 0.0, -q.y, 0.0)).xyz);
+        }` : '#include <normal_fragment_maps>'}
         normal = normalize(mix(normal, nonPerturbedNormal, max(puddle * 0.96, dampK * (0.35 + 0.3 * uWet))));
         if (uRain > 0.01 && vFogDepth < 38.0) {
           vec2 rip = ripples(rwp) * (uRain * (0.25 + 0.75 * puddle) * dampK * (1.0 - vFogDepth / 38.0));

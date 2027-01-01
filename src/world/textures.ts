@@ -49,12 +49,13 @@ export function tileNoise(size: number, freq: number, octaves: number, seed: num
   return out;
 }
 
-export function normalFromHeight(h: Float32Array, size: number, strength: number): HTMLCanvasElement {
-  const [c, ctx] = canvas(size);
-  const img = ctx.createImageData(size, size);
+/** `rows`: alto en píxeles; si no es cuadrada, no se repite en vertical. */
+export function normalFromHeight(h: Float32Array, size: number, strength: number, rows = size): HTMLCanvasElement {
+  const [c, ctx] = canvas(size, rows);
+  const img = ctx.createImageData(size, rows);
   const d = img.data, m = size - 1;
-  for (let y = 0; y < size; y++) {
-    const yu = ((y - 1) & m) * size, yd = ((y + 1) & m) * size, y0 = y * size;
+  for (let y = 0; y < rows; y++) {
+    const yu = ((y - 1 + rows) % rows) * size, yd = ((y + 1) % rows) * size, y0 = y * size;
     for (let x = 0; x < size; x++) {
       const dx = (h[y0 + ((x - 1) & m)] - h[y0 + ((x + 1) & m)]) * strength;
       const dy = (h[yd + x] - h[yu + x]) * strength;
@@ -91,14 +92,14 @@ function bakeAO(ctx: Ctx, size: number, ao: Float32Array) {
   ctx.putImageData(img, 0, 0);
 }
 
-const readHeight = (ctx: Ctx, size: number) => {
-  const d = ctx.getImageData(0, 0, size, size).data;
-  const h = new Float32Array(size * size);
+const readHeight = (ctx: Ctx, size: number, rows = size) => {
+  const d = ctx.getImageData(0, 0, size, rows).data;
+  const h = new Float32Array(size * rows);
   for (let i = 0; i < h.length; i++) h[i] = d[i * 4] / 255;
   return h;
 };
 
-export const normalOf = (ctx: Ctx, size: number, strength: number) => normalFromHeight(readHeight(ctx, size), size, strength);
+export const normalOf = (ctx: Ctx, size: number, strength: number, rows = size) => normalFromHeight(readHeight(ctx, size, rows), size, strength, rows);
 
 /** Multiplica el color de un canvas por un campo de ruido. */
 function modulate(ctx: Ctx, size: number, fields: [Float32Array, number][]) {
@@ -114,66 +115,50 @@ function modulate(ctx: Ctx, size: number, fields: [Float32Array, number][]) {
 
 // ---------------------------------------------------------------- suelo
 
+/** Aglomerado: áridos sueltos de varios tamaños asomando en el betún. Las grietas y los parches van aparte, como decals. */
 export function asphalt(): Pbr {
-  const N = 1024;
-  const rng = makeRng(11);
-  const big = tileNoise(N, 6, 4, 1);
-  const fine = tileNoise(N, 256, 2, 5);
-  const [c, ctx] = canvas(N);
-  const [co, octx] = canvas(N);
-  const img = ctx.createImageData(N, N), orm = octx.createImageData(N, N);
-  const h = new Float32Array(N * N);
-  for (let i = 0; i < N * N; i++) {
-    const g = rng();
-    const stone = g > 0.93 ? (g - 0.93) * 9 : 0; // árido claro
-    const pit = g < 0.05 ? 0.25 : 0;
-    const v = 50 + (big[i] - 0.5) * 24 + (fine[i] - 0.5) * 34 + stone * 48 - pit * 60;
-    img.data[i * 4] = v * 1.02; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v * 1.0; img.data[i * 4 + 3] = 255;
-    h[i] = fine[i] * 0.75 + stone * 0.35 - pit;
-    orm.data[i * 4 + 1] = clamp(188 + (big[i] - 0.5) * 60 - stone * 40, 0, 255); orm.data[i * 4 + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  octx.putImageData(orm, 0, 0);
-  bakeAO(octx, N, cavity(h, N, 5, 1.5));
-  // grietas y juntas selladas con betún
-  for (let k = 0; k < 9; k++) {
-    let x = rng.range(0, N), y = rng.range(0, N), a = rng.range(0, 6.28);
-    ctx.lineWidth = k < 3 ? rng.range(3, 5) : rng.range(0.8, 1.6);
-    ctx.strokeStyle = k < 3 ? 'rgba(14,14,16,.75)' : 'rgba(10,10,10,.65)';
-    octx.lineWidth = ctx.lineWidth; octx.strokeStyle = k < 3 ? 'rgb(255,95,0)' : 'rgb(70,235,0)'; // el betún brilla; la grieta ocluye
-    for (let s = 0; s < 45; s++) {
-      a += rng.range(-0.55, 0.55);
-      const nx = x + Math.cos(a) * 13, ny = y + Math.sin(a) * 13;
-      for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) {
-        for (const q of [ctx, octx]) { q.beginPath(); q.moveTo(x + ox, y + oy); q.lineTo(nx + ox, ny + oy); q.stroke(); }
-      }
-      x = nx; y = ny;
+  const N = 1024, rng = makeRng(11), big = tileNoise(N, 5, 4, 1), fine = tileNoise(N, 256, 2, 5);
+  const h = new Float32Array(N * N), v = new Float32Array(N * N), rough = new Float32Array(N * N), m = N - 1;
+  for (let i = 0; i < N * N; i++) { h[i] = fine[i] * 0.35 + big[i] * 0.1; v[i] = 64 + (fine[i] - 0.5) * 26 + (big[i] - 0.5) * 12; rough[i] = 226 + (big[i] - 0.5) * 40; }
+  for (let k = 0; k < 80000; k++) {
+    const x = rng() * N, y = rng() * N, r = 0.9 + rng() * rng() * 2.9, q = 0.6 + rng() * 0.75, t = 52 + rng() * 44, R = Math.ceil(r), shine = rng() * 55, flat = 0.35 + rng() * 0.3;
+    for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) {
+      const d = (a * a * q + (b * b) / q) / (r * r); if (d > 1) continue; const i = ((y + b) & m) * N + ((x + a) & m), top = flat + (1 - d) * 0.3;
+      if (top > h[i]) { h[i] = top; v[i] = t + (fine[i] - 0.5) * 14; rough[i] = 205 - shine; }
     }
   }
-  return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, N, 1.7), false), orm: toTexture(co, false) };
+  const [c, ctx] = canvas(N), [co, octx] = canvas(N), img = ctx.createImageData(N, N), orm = octx.createImageData(N, N), ao = cavity(h, N, 4, 1.5);
+  for (let i = 0; i < N * N; i++) {
+    img.data[i * 4] = v[i] * 1.02; img.data[i * 4 + 1] = v[i]; img.data[i * 4 + 2] = v[i] * 0.97; img.data[i * 4 + 3] = 255;
+    orm.data[i * 4] = ao[i] * 255; orm.data[i * 4 + 1] = clamp(rough[i], 0, 255); orm.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0); octx.putImageData(orm, 0, 0);
+  return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, N, 1.5), false), orm: toTexture(co, false) };
 }
 
 export function paving(): Pbr {
   const N = 1024, cells = 8, s = N / cells;
   const rng = makeRng(21);
   const [c, ctx] = canvas(N), [ch, hctx] = canvas(N), [co, octx] = canvas(N);
-  hctx.fillStyle = '#404040'; hctx.fillRect(0, 0, N, N);
-  ctx.fillStyle = '#4b4844'; ctx.fillRect(0, 0, N, N);
+  hctx.fillStyle = '#585858'; hctx.fillRect(0, 0, N, N);
+  ctx.fillStyle = '#5f5a52'; ctx.fillRect(0, 0, N, N);
   octx.fillStyle = 'rgb(0,210,0)'; octx.fillRect(0, 0, N, N);
   for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
     const off = j % 2 ? s / 2 : 0;
-    const v = rng.range(118, 146), w = rng.range(-4, 6);
+    const v = rng.range(125, 141), w = rng.range(-4, 6);
     ctx.fillStyle = `rgb(${v + w + 4},${v + w},${v - 5})`;
     const hh = rng.range(170, 205) | 0;
     hctx.fillStyle = `rgb(${hh},${hh},${hh})`;
     octx.fillStyle = `rgb(0,${rng.range(165, 215) | 0},0)`;
+    // cantos gastados: cada losa pierde un poco de esquina y de filo
+    const q = Array.from({ length: 4 }, () => rng.range(1, 6)), g = Array.from({ length: 4 }, () => rng.range(1.2, 2.3));
     for (const ox of [0, -N]) {
-      const X = i * s + off + ox + 2.5, Y = j * s + 2.5, W = s - 5;
-      ctx.fillRect(X, Y, W, W); hctx.fillRect(X, Y, W, W); octx.fillRect(X, Y, W, W);
+      const X = i * s + off + ox + g[0], Y = j * s + g[1], W = s - g[0] - g[2], H = s - g[1] - g[3];
+      for (const c of [ctx, hctx, octx]) { c.beginPath(); c.roundRect(X, Y, W, H, q); c.fill(); }
     }
   }
-  const grime = tileNoise(N, 5, 5, 31), fine = tileNoise(N, 256, 1, 32);
-  modulate(ctx, N, [[grime, 0.34], [fine, 0.12]]);
+  const grime = tileNoise(N, 5, 5, 31), fine = tileNoise(N, 256, 1, 32), pit = tileNoise(N, 128, 2, 33);
+  modulate(ctx, N, [[grime, 0.2], [fine, 0.14], [pit, 0.12]]);
   const h = readHeight(hctx, N);
   for (let i = 0; i < h.length; i++) h[i] += (fine[i] - 0.5) * 0.12;
   bakeAO(octx, N, cavity(h, N, 7, 1.6));

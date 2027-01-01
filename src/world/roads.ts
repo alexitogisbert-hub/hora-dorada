@@ -19,7 +19,7 @@ function along(p: CityPlan, e: Edge, s0: number, s1: number, o0: number, o1: num
 }
 
 export function roadSurface(p: CityPlan, B: Batcher, group: THREE.Group, asphalt: Pbr, earth: Pbr, each: (m: THREE.Mesh) => void) {
-  const road = patch(new THREE.MeshStandardMaterial({ map: asphalt.map, normalMap: asphalt.normalMap, roughnessMap: asphalt.orm, aoMap: asphalt.orm, roughness: 1, normalScale: new THREE.Vector2(0.9, 0.9) }), 'road');
+  const road = patch(new THREE.MeshStandardMaterial({ map: asphalt.map, normalMap: asphalt.normalMap, roughnessMap: asphalt.orm, roughness: 1, normalScale: new THREE.Vector2(0.9, 0.9) }), 'road');
   // los cascos se cortan en losas para que la interpolación de la niebla sea precisa y se descarten fuera de cámara
   const T = 96, tiles = new Map<string, { q: P[]; y: number[] | null }[]>(), put = (q: P[], y: number[] | null = null, dirt = false) => { const cx = q.reduce((s, v) => s + v[0], 0) / q.length, cz = q.reduce((s, v) => s + v[1], 0) / q.length, k = `${Math.floor(cx / T / 2)},${Math.floor(cz / T / 2)}${dirt ? 't' : ''}`; tiles.has(k) ? tiles.get(k)!.push({ q, y }) : tiles.set(k, [{ q, y }]); };
   for (const O of p.towns) {
@@ -38,6 +38,14 @@ export function roadSurface(p: CityPlan, B: Batcher, group: THREE.Group, asphalt
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx); g.computeBoundingSphere();
     const m = new THREE.Mesh(g, key.endsWith('t') ? dirt : road); m.receiveShadow = true; m.matrixAutoUpdate = false; group.add(m); if (m.material === road) roadMeshes.push(m); each(m);
   }
+
+  // rodadura: una franja por calle, de bordillo a bordillo
+  p.net.edges.forEach((e, i) => {
+    if (e.kind === 'pista') return; const s0 = e.sa, s1 = e.len - e.sb, h = e.w / 2, L = s1 - s0; if (L < 6) return;
+    const tone = ((Math.sin(i * 12.9898 + 4.1) * 43758.5453) % 1 + 1) % 1, [c1, c2] = e.oneway ? [0.001, 0] : e.kind === 'autopista' ? [2.1, 5.6] : e.lanes === 2 ? [1.95, 5.6] : [Math.min(1.9, h / 2), 0];
+    const col = new THREE.Color().setRGB(Math.round(h * 10) + Math.min(0.98, tone), e.out || outside(e) ? -c1 : c1, c2, THREE.LinearSRGBColorSpace);
+    along(p, e, s0, s1, -h, h, 8, (a, b, c, d, s, y0, y1) => { const q = s - s0, r = q + dist(a, d); B.get('rodada', a[0], a[1]).quad([a[0], y0 + 0.004, a[1]], [d[0], y1 + 0.004, d[1]], [c[0], y1 + 0.004, c[1]], [b[0], y0 + 0.004, b[1]], [L, 0, 0], [-h, q, -h, r, h, r, h, q], col); });
+  });
 
   // manzanas: losa y bordillo
   const kerb = C(0xb9b5ac);

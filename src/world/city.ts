@@ -1,7 +1,7 @@
 /** Convierte el plano en mallas: suelo, marcas viales, edificios, mobiliario, mar y mapa de luz. */
 import * as THREE from 'three';
 import { makeRng } from '../core/util';
-import { U, patch } from '../render/materials';
+import { U, patch, wearMaterial } from '../render/materials';
 import { facesOf, walls } from './alleys';
 import { Batcher, type Batch } from './batch';
 import { LANDING, STAIR_GAP, STAIR_LANE, STEPS, STEP_RUN } from './core';
@@ -61,7 +61,8 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const earth = Tex.dirtPath(), sea = seaMesh(plan.land, group);
   const mats: Record<string, THREE.Material> = {
     paving: patch(pbr(paving), 'ground'),
-    lot: patch(pbr(asphalt), 'ground'),
+    lot: patch(std(asphalt, { metalnessMap: null, metalness: 0 }), 'road'),
+    rodada: wearMaterial(),
     concrete: patch(pbr(concrete)),
     gravel: patch(pbr(Tex.gravelRoof())),
     grass: patch(pbr(Tex.grass()), 'soil'),
@@ -99,7 +100,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   placeDecals(plan, B);
   await tick('Fundiendo geometría');
   B.build(mats, group, {
-    paint: { cast: false, order: 1 }, decal: { cast: false, order: 0.5, layer: 1 }, paving: { cast: false }, grass: { cast: false }, path: { cast: false }, lot: { cast: false }, piscina: { cast: false }, 'concrete+': { layer: 1 }, 'rail+': { layer: 1 }, 'metal+': { layer: 1 },
+    paint: { cast: false, order: 1 }, decal: { cast: false, order: 0.5, layer: 1 }, rodada: { cast: false, receive: false, order: 0.3, layer: 1 }, paving: { cast: false }, grass: { cast: false }, path: { cast: false }, lot: { cast: false }, piscina: { cast: false }, 'concrete+': { layer: 1 }, 'rail+': { layer: 1 }, 'metal+': { layer: 1 },
   }, (m, key) => details.push({ m, far: REACH[key] ?? 1300, near: 0 }));
   // las fachadas se guardan con nombre f0..f5
   await tick('Encendiendo farolas');
@@ -450,7 +451,7 @@ function instances(list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material,
 interface Detail { m: THREE.Mesh; far: number; near: number; /** Lote grande que la sustituye de lejos. */ up?: THREE.Mesh }
 const details: Detail[] = [];
 /** Metros a los que deja de dibujarse cada material: lo que ya no se distingue o se come la bruma. */
-const REACH: Record<string, number> = { 'concrete+': 210, 'rail+': 210, 'metal+': 210, decal: 240, rail: 380, paint: 430, piscina: 480, path: 480, hedge: 520, warm: 600, metal: 650, grass: 750, sign: 800, lot: 800, paving: 900, gravel: 900 };
+const REACH: Record<string, number> = { 'concrete+': 210, 'rail+': 210, 'metal+': 210, rodada: 130, decal: 240, rail: 380, paint: 430, piscina: 480, path: 480, hedge: 520, warm: 600, metal: 650, grass: 750, sign: 800, lot: 800, paving: 900, gravel: 900 };
 export function cullDetails(cam: THREE.Vector3, k: number) {
   for (const { m, far, near, up } of details) { if (up?.visible) { m.visible = false; continue; } const s = m instanceof THREE.InstancedMesh ? m.boundingSphere! : m.geometry.boundingSphere!, d = s.center.distanceTo(cam) - s.radius; m.visible = d < far * k && (!near || d >= near * k); }
 }

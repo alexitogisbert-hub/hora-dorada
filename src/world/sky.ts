@@ -62,6 +62,8 @@ void main() {
   float hill = 1.0 - smoothstep(ridge - 0.002, ridge + 0.002, d.y);
   col = mix(col, mix(uHor * 0.72 + uZen * 0.12, uHor + uGlow * pow(az, 6.0) * 0.4, 0.45), hill * 0.75);
   if (d.y < 0.0) col = mix(col, uEnv > 0.5 ? uHor * 0.2 + uSunCol * vec3(0.3, 0.26, 0.2) * (smoothstep(-0.02, 0.25, uSunDir2.y) * (1.0 - 0.8 * uOver)) : uHor, (1.0 - smoothstep(-0.05, 0.0, d.y)));
+  // la luz ambiental de un cielo azul llega ya mezclada con la que rebota en las fachadas
+  if (uEnv > 0.5) col = mix(vec3(dot(col, vec3(0.3, 0.59, 0.11))), col, 0.62);
   gl_FragColor = vec4(col, 1.0);
 }`;
 
