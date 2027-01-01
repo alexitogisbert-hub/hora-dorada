@@ -136,7 +136,7 @@ export class Game {
 
   /** Avenida Central, mirando al mar y a la puesta de sol. */
   private spawn() {
-    this.car = this.own; this.ride = null; this.onLane(51, -187.3, -Math.PI / 2);
+    this.car = this.own; this.ride = null; const H = this.plan.home; this.onLane(H.x + H.nx * 10, H.z + H.nz * 10, 0); // delante de casa
     this.rig.snapBehind(this.car.heading);
     this.traffic.clear(this.car.x, this.car.z, 28); // despejar la salida
   }
