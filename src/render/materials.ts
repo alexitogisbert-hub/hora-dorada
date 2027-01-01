@@ -70,7 +70,7 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
   gl_FragColor.rgb = mix(gl_FragColor.rgb, fogCol, fogFactor);
 #endif`;
 
-export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'land' | 'sea' | 'paint' | 'trim' | 'plate' | PersonKind;
+export type PatchKind = 'plain' | 'facade' | 'office' | 'shop' | 'road' | 'ground' | 'foliage' | 'night' | 'soil' | 'land' | 'sea' | 'paint' | 'trim' | 'plate' | PersonKind | 'vitrina' | 'cristal';
 
 const PARS = /* glsl */ `
 uniform sampler2D uLightMap; uniform vec4 uLmRect; uniform float uNight; uniform float uLit; uniform float uTime;
@@ -160,6 +160,8 @@ if (fNear > 0.0) {
   float gr = texture2D(uNoise, fQ * 4.7).b * 0.5 + texture2D(uNoise, fQ.yx * 13.0).r * 0.5, blot = texture2D(uNoise, fQ * 0.11).g;
   diffuseColor.rgb *= mix(1.0, mix(0.86 + 0.28 * gr, 1.0, GLASS(o0)), fGrain) * mix(1.0, 0.88 + 0.24 * blot, fNear * (1.0 - GLASS(o0)));
 }`;
+/** De cerca el escaparate deja de ser un dibujo: el muro se abre y detrás está la vitrina (`vitrina.ts`). Tramado para que no salte; la vitrina no se recorta nunca, la tapa el muro. */
+const OPEN_NEAR = 'float gone = smoothstep(32.5, 35.0, vFogDepth) + (1.0 - uFine); bool shown = gone < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) + 0.001;';
 const JAMB_ROUGH = '#include <roughnessmap_fragment>\ntexelRoughness.r *= 1.0 - jamb; roughnessFactor = mix(roughnessFactor, 0.85, jamb);';
 const JAMB_METAL = '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - jamb;';
 
@@ -282,6 +284,7 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
     }
     if (kind === 'shop') {
       emissive = emissive + '\ntotalEmissiveRadiance *= 1.0 - 0.85 * jamb;';
+      f = f.replace('#include <map_fragment>', `${OPEN_NEAR}\nif (shown && texture2D(roughnessMap, vMapUv).r > 0.5) discard;\n#include <map_fragment>`);
       f = f.replace('#include <map_fragment>', RECESS('vec2(8.0, 4.75)', '5.0', '(1.0 - smoothstep(0.2, 0.32, (o).g))', '0.16')).replace('#include <roughnessmap_fragment>', JAMB_ROUGH).replace('#include <metalnessmap_fragment>', JAMB_METAL);
     }
     if (ground) {
@@ -445,6 +448,15 @@ if (wR > 0.01) {
       emissive += /* glsl */ `
         { float back = pow(max(dot(normalize(vFogRay), uSunDir), 0.0), 4.0);
           totalEmissiveRadiance += diffuseColor.rgb * uFogSun * back * uFogSunAmt * 0.55; }`;
+    }
+    if (kind === 'vitrina') { // la luz de los focos va cocida en el color; de noche manda y de día solo acompaña
+      emissive += '\ntotalEmissiveRadiance += diffuseColor.rgb * mix(0.16, 0.62, smoothstep(0.0, 0.5, uLit));';
+    }
+    if (kind === 'cristal') { // solo el reflejo, que crece de canto, y una película mínima de polvo
+      f = f.replace('#include <opaque_fragment>', `vec3 gR = reflect(normalize(vFogRay), inverseTransformDirection(normal, viewMatrix)); // lo de enfrente: cielo arriba, edificios en sombra abajo
+        float gN = texture2D(uNoise, vec2(atan(gR.x, gR.z) * 0.22, 0.31)).r, gF = 0.07 + 0.72 * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0), gS = mix(0.22, 1.0, smoothstep(-0.02, 0.05, gR.y - 0.1 - 0.5 * floor(gN * 7.0) / 7.0));
+        #include <opaque_fragment>
+        gl_FragColor = vec4(min(reflectedLight.directSpecular + reflectedLight.indirectSpecular * gS * 2.0, vec3(1.6)), gF);`);
     }
     if (kind === 'shop' || kind === 'night') {
       // rótulos y escaparates: se encienden al caer la tarde

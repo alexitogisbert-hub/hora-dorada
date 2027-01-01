@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { clamp, makeRng } from '../core/util';
 import { U, patch, wearMaterial } from '../render/materials';
 import { facesOf, walls } from './alleys';
-import { Batcher, type Batch } from './batch';
+import { Batcher, Batch } from './batch';
 import { LANDING, STAIR_GAP, STAIR_LANE, STEPS, STEP_RUN } from './core';
 import { decalAtlas, placeDecals } from './decals';
 import { area, hash, signed, toWorld } from './geo';
@@ -13,10 +13,11 @@ import { caravan, churches, container, dockCranes, greens, houses, launch, paras
 import * as Props from './props';
 import * as Flora from './flora';
 import { markings, roadMeshes, roadSurface, trafficSignals, type SignalFn } from './roads';
-import { homeFront, SHOP_N, shopDoorAt, shopfronts } from './shopfronts';
+import { homeFront, SHOP_N, shopDoorAt, shopfronts, shopInfo } from './shopfronts';
 import { landMeshes, photo, seaMesh } from './terrain';
 import * as Tex from './textures';
 import { facadeRelief, type ShopAt } from './windows';
+import { hasShowcase, panes, showcase } from './vitrina';
 import { meadow, pine, pineFar, wildMeshes } from './wildMesh';
 import { CELL_SIZE, CURB, SHOP_H, Style, type Building, type CityPlan, type PropAt, type Rect } from './plan';
 
@@ -121,7 +122,18 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   // piezas de superficie dura: una geometría por modelo, miles de copias
   const K = (list: PropAt[], g: THREE.BufferGeometry, far: number, tints?: number[]) => scatter(group, list, g, kit, true, tints, far);
   K(roofs.units, Kit.rooftopUnit(), 150, [0xffffff, 0xe8e2d4, 0xc9d0d4]); K(roofs.vents, Kit.roofVent(), 150); K(roofs.ducts, Kit.duct(), 150); K(roofs.dishes, Kit.dish(), 150); K(roofs.solar, Kit.solar(), 150);
-  facadeRelief(plan, shopAt, (b) => stoneOf(b).getHex(), (list, g, mat, far, cast) => scatter(group, list, g, mat === 'stone' ? mats.concrete : furniture, cast, undefined, far));
+  const pane = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, metalness: 0.35 })), paneLit = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, metalness: 0.35, emissive: 0xffc58a, emissiveIntensity: 0.9 }), 'night');
+  facadeRelief(plan, shopAt, (b) => stoneOf(b).getHex(), withBalcony, (list, g, mat, far, cast, size) => scatter(group, list, g, mat === 'stone' ? mats.concrete : mat === 'vidrio' ? pane : mat === 'luz' ? paneLit : furniture, cast, undefined, far, size));
+  {
+    const canvas = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide }));
+    for (const striped of [true, false]) { const g = awning(striped), own = awnings.filter((a) => (hash(Math.round(a.x * 3), Math.round(a.z * 3)) < 0.5) === striped); scatter(group, own, g.cloth, canvas, true, undefined, 250, 96); scatter(group, own.map((a) => ({ ...a, c: undefined })), g.rest, canvas, true, undefined, 250, 96); }
+  }
+  { // vitrinas: una por negocio, con su género, y los cristales delante
+    const inside = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }), 'vitrina'), glass = patch(new THREE.MeshStandardMaterial({ color: 0x0b0f12, roughness: 0.04, metalness: 0, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }), 'cristal');
+    const at = (f: (a: ShopAt) => boolean) => shopAt.filter(f).map((a) => ({ x: a.x, z: a.z, y: 0, r: a.r, s: 1, w: a.w }));
+    for (let k = 0; k < SHOP_N * SHOP_N; k++) { const own = at((a) => a.k === k); if (own.length && hasShowcase(k)) scatter(group, own, showcase(k), inside, false, undefined, 46); }
+    for (const d of [0, 1, 2] as const) scatter(group, at((a) => shopInfo(a.k).door === d && hasShowcase(a.k)), panes(d), glass, false, undefined, 46);
+  }
   const { alley, street } = plan, lamp = Kit.wallLamp(), stop = Kit.busShelter();
   K(alley.doors, Kit.serviceDoor(), 75, [0x3d5a52, 0x6e2b24, 0x47525c, 0x7a6a45]); K(alley.shutters, Kit.shutter(), 75, [0x9aa1a5, 0x5b7280, 0x8a4a35, 0x586b4c]); K(alley.acs, Kit.wallAC(), 75, [0xffffff, 0xe6decb]);
   K(alley.dumpsters, Kit.dumpster(), 90, [0x2f6b46, 0x2c4f7c, 0x8a5a24, 0x4b5054]); K(alley.lamps, lamp.body, 75);
@@ -158,6 +170,9 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   // las superficies que usan el reflejo no pueden dibujarse dentro de él
   for (const o of group.children) if (o.name === 'paving' || o.name === 'lot') roadMeshes.push(o as THREE.Mesh);
 
+  // La ciudad no se mueve: sin esto, three repasa las matrices de decenas de miles de mallas en cada fotograma.
+  group.updateMatrixWorld(true); const fixed = new Set(group.children.filter((o) => (o as THREE.InstancedMesh).isInstancedMesh || !o.matrixAutoUpdate)), count = group.children.length, alive = group.children.filter((o) => !fixed.has(o));
+  group.updateMatrixWorld = (force) => { for (const o of alive) o.updateMatrixWorld(force); for (let k = count; k < group.children.length; k++) group.children[k].updateMatrixWorld(force); };
   return {
     group,
     setSignals: signals,
@@ -187,7 +202,7 @@ const tintOf = (b: Building) => { const t = b.tiled && b.style === Style.Stucco 
 
 /** Piedra de cornisas, alféizares y jambas. */
 const stoneOf = (b: Building) => C(0xd8d2c6).lerp(tintOf(b), 0.6);
-const shopAt: ShopAt[] = [];
+const shopAt: ShopAt[] = [], awnings: PropAt[] = [];
 
 const faces = (r: Rect): [number, number, number, number][] => [
   [r.x0, r.z1, r.x1, r.z1], [r.x1, r.z0, r.x0, r.z0], [r.x1, r.z1, r.x1, r.z0], [r.x0, r.z0, r.x0, r.z1],
@@ -242,10 +257,16 @@ function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeo
       shop.wall(x0, z0, x1, z1, 0, SHOP_H + CURB, u + e, v + e, u + q - e, v + q - e, WHITE);
       { const [x, z] = out((x0 + x1) / 2, (z0 + z1) / 2); shopAt.push({ x, z, r: F.a + Math.atan2(nx, nz), k: s, w: len / n / 8 }); }
       const [qx, qz] = p((i + shopDoorAt(s)) / n); { const [wx, wz] = out(qx + nx * 0.75, qz + nz * 0.75), [vx, vz] = out(qx + nx * 1.25, qz + nz * 1.25), shut = plan.buildings.some((o) => o !== b && Math.abs(o.f.x - wx) < 90 && Math.abs(o.f.z - wz) < 90 && signed([toWorld(o.f, o.x0, o.z0), toWorld(o.f, o.x1, o.z0), toWorld(o.f, o.x1, o.z1), toWorld(o.f, o.x0, o.z1)], vx, vz) < 0.3); if (!shut) plan.doors.push({ x: wx, z: wz, nx: nx * F.c + nz * F.s, nz: nz * F.c - nx * F.s, shop: s }); }
+      if (shopInfo(s).goods !== 'cerrado' && shopInfo(s).goods !== 'tapado') { // el rótulo es un cajón que sobresale, no pintura en el muro
+        const box = shopInfo(s).sign === 'cajon', X0 = box ? 40 : 20, d = shopInfo(s).sign === 'pintado' ? 0.07 : 0.15, Y = (v: number) => ((475 - v) / 475) * (SHOP_H + CURB), U = (a: number) => u + (a / 800) * q, V = (a: number) => v + (1 - a / 475) * q, at = (a: number, o: number): [number, number] => { const t = (i + a / 800) / n; return [ax + (bx - ax) * t + nx * o, az + (bz - az) * t + nz * o]; }, top = box ? 14 : 8, [ex, ez] = at(X0, d), [fx, fz] = at(800 - X0, d), [hx, hz] = at(X0, 0), [jx, jz] = at(800 - X0, 0), rim = new THREE.Color(shopInfo(s).frame).lerp(C(0x808080), 0.15);
+        shop.wall(ex, ez, fx, fz, Y(88), Y(top), U(X0), V(88), U(800 - X0), V(top), WHITE);
+        con.wall(hx, hz, ex, ez, Y(88), Y(top), 0, 0, 0.1, 0.3, rim); con.wall(fx, fz, jx, jz, Y(88), Y(top), 0, 0, 0.1, 0.3, rim);
+        con.quad([hx, Y(88), hz], [jx, Y(88), jz], [fx, Y(88), fz], [ex, Y(88), ez], [0, -1, 0], [0, 0, 3, 0, 3, 0.1, 0, 0.1], rim); con.quad([ex, Y(top), ez], [fx, Y(top), fz], [jx, Y(top), jz], [hx, Y(top), hz], [0, 1, 0], [0, 0, 3, 0, 3, 0.1, 0, 0.1], rim);
+      }
       // pilastra entre locales
       if (i > 0) con.box(x0 - 0.17, 0, z0 - 0.17, x0 + 0.17, SHOP_H, z0 + 0.17, 0.4, stone, false);
       // toldo
-      if (rng.chance(0.4)) awning(B.get('concrete+', cx, cz), x0, z0, x1, z1, C(rng.pick([0x9c2b25, 0x23513f, 0x1f3d63, 0xb9812d, 0xd9d2c2])));
+      if (rng.chance(0.4)) { const a = shopAt[shopAt.length - 1]; awnings.push({ x: a.x, z: a.z, y: 0, r: a.r, s: 1, w: a.w, c: rng.pick([0x9c2b25, 0x23513f, 0x1f3d63, 0xb9812d, 0xd9d2c2]) }); }
     }
   });
   const o = 0.16 + b.tint * 0.17;
@@ -270,6 +291,8 @@ function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeo
       const e = o * 1.7; // cornisa moldurada
       moulding(trim, t, y0 - 0.55, fine ? [[0, 0], [e * 0.25, 0.03], [e * 0.3, 0.14], [e * 0.62, 0.24], [e * 0.7, 0.36], [e, 0.42], [e, 0.56], [e * 0.88, 0.62], [0, 0.66]] : [[0, 0], [e * 0.4, 0.2], [e, 0.42], [e, 0.6], [0, 0.66]], stone);
     }
+    // impostas: marcan la primera planta y la última, o cada tres
+    if (!b.stairs && (b.style === Style.Brick || b.style === Style.Deco || b.style === Style.Concrete)) { const ch = CELL_SIZE[b.style][1], rows = Math.round((t.y1 - t.y0) / ch), each = b.seed % 3; for (let q = 1; q < rows; q++) if (each === 0 ? q === rows - 1 : each === 1 ? q === 1 || q === rows - 1 : q % 3 === 0) moulding(trim, t, t.y0 + q * ch - 0.07, [[0, 0], [0.09, 0.03], [0.12, 0.09], [0.12, 0.15], [0, 0.18]], stone); }
     if (last && !b.stairs) rooftop(t, y0, B, rng, b, roofs);
   });
   if (b.stairs) stairs(b, B);
@@ -302,14 +325,22 @@ function moulding(con: Batch, r: Rect, y: number, prof: [number, number][], col:
   }
 }
 
-function awning(con: ReturnType<Batcher['get']>, ax: number, az: number, bx: number, bz: number, col: THREE.Color) {
-  const l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l, nx = -tz, nz = tx, m = 0.3, d = 1.25;
-  const A = [ax + tx * m, az + tz * m], E = [bx - tx * m, bz - tz * m], y0 = 3.02, y1 = 3.62;
-  const n = [nx * 0.42, 0.9, nz * 0.42];
-  const p = (q: number[], y: number, k: number) => [q[0] + nx * k, y, q[1] + nz * k];
-  con.quad(p(A, y0, d), p(E, y0, d), p(E, y1, 0.02), p(A, y1, 0.02), n, [0, 0, 2, 0, 2, 1, 0, 1], col);
-  con.quad(p(E, y0, d), p(A, y0, d), p(A, y1, 0.02), p(E, y1, 0.02), [0, -1, 0], [0, 0, 2, 0, 2, 1, 0, 1], col);
-  con.quad(p(A, y0 - 0.22, d), p(E, y0 - 0.22, d), p(E, y0, d), p(A, y0, d), [nx, 0, nz], [0, 0, 2, 0, 2, 0.2, 0, 0.2], col);
+/** Toldo de brazos de un local de 8 m: lona abombada por su peso, a rayas o lisa, con faldón de ondas, barra de carga y los dos brazos. `cloth` toma el color de cada copia; `rest`, no. */
+function awning(striped: boolean) {
+  const d = 1.3, y0 = 3.0, y1 = 3.66, h = 3.66, n = 30, pale = C(0xe9e2d2), iron = C(0x2c2e30), cloth = new Batch(), rest = new Batch(), prof = [[0.03, y1], [0.45, y1 - 0.17], [0.9, y1 - 0.4], [d, y0]], F = [0, 0, 1, 0, 1, 1, 0, 1], X = (i: number) => (i / n) * 2 * h - h;
+  const own = (i: number): [Batch, THREE.Color] => (striped && i % 2 ? [rest, pale] : [cloth, WHITE]), dim = (c: THREE.Color, k: number) => c.clone().multiplyScalar(k);
+  for (let i = 0; i < n; i += striped ? 1 : n) {
+    const a = X(i), e = X(striped ? i + 1 : n), [q, c] = own(i);
+    for (let k = 0; k < 3; k++) { const [o0, h0] = prof[k], [o1, h1] = prof[k + 1], L = Math.hypot(o1 - o0, h1 - h0); q.quad([a, h1, o1], [e, h1, o1], [e, h0, o0], [a, h0, o0], [0, (o1 - o0) / L, (h0 - h1) / L], F, c); q.quad([e, h1 - 0.012, o1], [a, h1 - 0.012, o1], [a, h0 - 0.012, o0], [e, h0 - 0.012, o0], [0, -1, 0], F, dim(c, 0.5)); }
+  }
+  for (let i = 0; i < n; i++) { // faldón: cada onda, un trapecio que cae algo suelto
+    const a = X(i), b = X(i + 1), m = (b - a) * 0.22, k = d + 0.015, [q, c] = own(i);
+    q.quad([a + m, y0 - 0.25, k + 0.02], [b - m, y0 - 0.25, k + 0.02], [b, y0 - 0.17, k], [a, y0 - 0.17, k], [0, 0, 1], F, c); q.quad([a, y0 - 0.17, k], [b, y0 - 0.17, k], [b, y0, d], [a, y0, d], [0, 0.1, 1], F, c); q.quad([b, y0 - 0.2, k - 0.01], [a, y0 - 0.2, k - 0.01], [a, y0, d - 0.01], [b, y0, d - 0.01], [0, 0, -1], F, dim(c, 0.6));
+  }
+  rest.quad([-h, y0 - 0.045, d - 0.05], [h, y0 - 0.045, d - 0.05], [h, y0 - 0.045, d], [-h, y0 - 0.045, d], [0, -1, 0], F, iron);
+  for (const t of [-h + 0.5, h - 0.5]) for (const s of [-1, 1]) rest.quad([t, y1 - 0.5, 0.02], [t, y1 - 0.56, 0.02], [t, y0 - 0.045, d - 0.03], [t, y0 + 0.015, d - 0.03], [s, 0, 0], F, iron);
+  rest.quad([-h, y1 - 0.06, 0.16], [h, y1 - 0.06, 0.16], [h, y1 + 0.1, 0.16], [-h, y1 + 0.1, 0.16], [0, 0, 1], F, pale); rest.quad([-h, y1 + 0.1, 0.16], [h, y1 + 0.1, 0.16], [h, y1 + 0.1, 0], [-h, y1 + 0.1, 0], [0, 1, 0], F, pale);
+  return { cloth: cloth.geometry(), rest: rest.geometry() };
 }
 
 function rooftop(t: Rect, y: number, B: Batcher, rng: ReturnType<typeof makeRng>, b: Building, roofs: Roofs) {
@@ -347,6 +378,7 @@ function lobby(b: Building, B: Batcher, fi: number, [ax, az, bx, bz]: [number, n
 }
 const lobbies: { b: Building; w: [number, number, number, number, number, number, number, number, number, number]; tint: THREE.Color }[] = [];
 
+const withBalcony = new Set<string>();
 function balconies(b: Building, B: Batcher, rng: ReturnType<typeof makeRng>) {
   const [cw, ch] = CELL_SIZE[Style.Stucco], cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
   const con = B.get('concrete+', cx, cz), rail = B.get('rail+', cx, cz), dark = C(0x26282b), slab = C(0xe6dccb);
@@ -355,6 +387,7 @@ function balconies(b: Building, B: Batcher, rng: ReturnType<typeof makeRng>) {
     const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / cw)), tx = (bx - ax) / len, tz = (bz - az) / len, nx = -tz, nz = tx;
     for (let c = 0; c < n; c++) {
       if (!rng.chance(b.core ? 0.5 : b.side[fi] !== 'calle' ? 0.1 : b.pastel && b.h > 24 ? 0.72 : 0.42)) continue;
+      withBalcony.add(`${b.seed},${b.f.x | 0},${b.x0 | 0},${fi},${c}`);
       const m = ((c + 0.5) / n) * len, w = 1.15, dep = 0.85;
       for (let y = b.tiers[0].y0; y < b.h - 1; y += ch) {
         const P = (t: number, o: number): [number, number] => [ax + tx * (m + t) + nx * o, az + tz * (m + t) + nz * o];
@@ -469,8 +502,8 @@ export function cullDetails(cam: THREE.Vector3, k: number) {
 }
 const sectors = (list: PropAt[], size: number) => { const by = new Map<string, PropAt[]>(); for (const a of list) { const k = `${Math.floor(a.x / size)},${Math.floor(a.z / size)}`; by.has(k) ? by.get(k)!.push(a) : by.set(k, [a]); } return by.values(); };
 /** Reparte instancias por sectores para que se descarten fuera de cámara. */
-function scatter(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, tints?: number[], far = 0) {
-  const small = far > 0 && far < 600; for (const l of sectors(list, small ? 48 : 200)) { const m = instances(l, g, mat, tints); m.castShadow = cast; m.receiveShadow = cast || small; group.add(m); if (far) { if (small) m.layers.set(1); details.push({ m, far, near: 0 }); } }
+function scatter(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, cast: boolean, tints?: number[], far = 0, size = 48) {
+  const small = far > 0 && far < 600; for (const l of sectors(list, small ? size : 200)) { const m = instances(l, g, mat, tints); m.castShadow = cast; m.receiveShadow = cast || small; group.add(m); if (far) { if (small) m.layers.set(1); details.push({ m, far, near: 0 }); } }
 }
 /** Una planta en sus tres detalles; `near` y `far` son opcionales. */
 interface Shape { near?: [THREE.BufferGeometry, THREE.Material][]; mid: [THREE.BufferGeometry, THREE.Material][]; far: THREE.BufferGeometry | null }
