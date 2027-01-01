@@ -1,21 +1,25 @@
 /** El terreno en una malla de alturas (monte, playas, cauces y desmontes de las carreteras) y la altura exacta del suelo en cualquier punto. */
 import { lerp as mix, smoothstep } from '../core/util';
 import { inside, segDist, signed, smooth, type P } from './geo';
-import { COAST } from './map';
-import { isHilly, isOut, type Network } from './network';
+import { COAST, ISLES, LINES, PADS } from './map';
+import { isHilly, isOut, type Edge, type Network } from './network';
 import type { Outskirts } from './outskirts';
-import { channel, FIELD, lakeDist, natural, profile, riverAt, SEA } from './relief';
+import { channel, FIELD, natural, profile, SEA, waterAt, type Water } from './relief';
 import type { Block } from './town';
 
 export { FIELD, SEA };
 const CURB = 0.15;
-export const STEP = 8, OX = -760, OZ = -1760, NX = 650, NZ = 416;
+export const STEP = 8, OX = -80, OZ = -120, NX = 664, NZ = 612;
 const CELL = 24;
 /** Metros de arcén a cada lado que quedan a la altura de la carretera. */
 const HARD = 11.5;
 type Walk = { a: P; b: P; c: P; d: P };
 /** Rampa de salto: marco en su arranque, media anchura, largo y altura. */
 export interface Kick { x: number; z: number; c: number; s: number; w: number; l: number; h: number; y: number }
+
+const SHORES: P[][] = [smooth(COAST, true, 6), ...ISLES.map(([x, z, rx, rz, a]) => Array.from({ length: 48 }, (_, k): P => { const t = (k / 48) * 6.28319, q = 1 + 0.07 * Math.sin(t * 3 + x) + 0.05 * Math.sin(t * 5 + z), u = Math.cos(t) * rx * q, v = Math.sin(t) * rz * q; return [x + u * Math.cos(a) - v * Math.sin(a), z + u * Math.sin(a) + v * Math.cos(a)]; }))];
+/** Metros tierra adentro, exactos. Para consultas sueltas antes de que haya malla. */
+export const ashore = (x: number, z: number) => { let d = -1e9; for (const s of SHORES) d = Math.max(d, -signed(s, x, z)); return d; };
 
 export class Land {
   /** Altura de cada nudo de la malla, metros tierra adentro y si cae dentro de un casco urbano (2), en su borde (1) o fuera (0). */
@@ -24,7 +28,8 @@ export class Land {
   readonly road = new Float32Array(NX * NZ).fill(230);
   /** Metros hasta el agua dulce (con tope); negativo dentro. */
   readonly fresh = new Float32Array(NX * NZ).fill(200);
-  readonly shore: P[] = smooth(COAST, true, 6);
+  /** Costa del continente y de las islas. */
+  readonly shores: P[][] = SHORES;
   readonly kicks: Kick[] = [];
   /** Tablas sobre el agua: por ahí sí se puede pasar. */
   readonly piers: { x: number; z: number; c: number; s: number; w: number; l: number }[] = [];
@@ -38,17 +43,22 @@ export class Land {
       const i0 = Math.max(0, Math.ceil((Math.min(a[0], b[0]) - R - OX) / STEP)), i1 = Math.min(NX - 1, Math.floor((Math.max(a[0], b[0]) + R - OX) / STEP)), j0 = Math.max(0, Math.ceil((Math.min(a[1], b[1]) - R - OZ) / STEP)), j1 = Math.min(NZ - 1, Math.floor((Math.max(a[1], b[1]) + R - OZ) / STEP)), dx = b[0] - a[0], dz = b[1] - a[1], q = dx * dx + dz * dz || 1;
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const ex = OX + i * STEP - a[0], ez = OZ + j * STEP - a[1], t = Math.max(0, Math.min(1, (ex * dx + ez * dz) / q)); f(j * NX + i, Math.hypot(ex - dx * t, ez - dz * t), t); }
     };
-    for (const e of net.edges) if (!e.out && isOut(e) && !isHilly(e)) for (let i = 1; i < e.pts.length; i++) around(e.pts[i - 1], e.pts[i], 215, (k, d) => { d -= e.w / 2; if (d < flat[k]) flat[k] = d; });
+    const near = (to: Float32Array, e: Edge) => { for (let i = 1; i < e.pts.length; i++) around(e.pts[i - 1], e.pts[i], 215, (k, d) => { d -= e.w / 2; if (d < to[k]) to[k] = d; }); };
+    for (const e of net.edges) if (!e.out && isOut(e) && !isHilly(e)) near(flat, e);
     road.set(flat);
-    // las distancias a costa y cascos cambian despacio: se calculan cada dos nudos y se interpolan
-    const MX = (NX >> 1) + 1, MZ = (NZ >> 1) + 1, wide = (f: (x: number, z: number) => number) => { const c = new Float32Array(MX * MZ); for (let j = 0; j < MZ; j++) for (let i = 0; i < MX; i++) c[j * MX + i] = f(OX + i * 2 * STEP, OZ + j * 2 * STEP); return (i: number, j: number) => { const a = i >> 1, b = j >> 1, k = b * MX + a, u = (i & 1) / 2, v = (j & 1) / 2; return (c[k] * (1 - u) + c[k + (u ? 1 : 0)] * u) * (1 - v) + (c[k + (v ? MX : 0)] * (1 - u) + c[k + (v ? MX : 0) + (u ? 1 : 0)] * u) * v; }; };
-    const coast = wide((x, z) => -signed(this.shore, x, z)), town = wide((x, z) => { let d = 1e9; for (const t of towns) d = Math.min(d, signed(t, x, z)); return d; }), dry = new Float32Array(NX * NZ);
+    // las sierras se apartan de las carreteras, salvo de las que están para subirlas
+    const pass = new Float32Array(NX * NZ).fill(230); for (const e of net.edges) if (isHilly(e) && !e.high && !LINES[e.line]?.steep) near(pass, e);
+    /** Distancia con signo a unos contornos (positiva dentro), con tope. */
+    const field = (to: Float32Array, rings: P[][], R: number) => {
+      to.fill(R); for (const q of rings) for (let i = 0; i < q.length; i++) around(q[i], q[(i + 1) % q.length], R, (k, d) => { if (d < to[k]) to[k] = d; });
+      for (let j = 0; j < NZ; j++) { const z = OZ + j * STEP, odd = new Uint8Array(NX); for (const q of rings) { const xs: number[] = []; for (let i = 0, n = q.length - 1; i < q.length; n = i++) { const a = q[i], b = q[n]; if ((a[1] > z) !== (b[1] > z)) xs.push(((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]); } xs.sort((a, b) => a - b); for (let c = 0; c + 1 < xs.length; c += 2) for (let i = Math.max(0, Math.ceil((xs[c] - OX) / STEP)); i < NX && OX + i * STEP < xs[c + 1]; i++) odd[i] = 1; } for (let i = 0; i < NX; i++) if (!odd[i]) to[j * NX + i] *= -1; }
+    };
+    const dry = new Float32Array(NX * NZ), wet: Water[] = []; field(this.inland, this.shores, 280); field(dry, towns, 260);
     for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-      const x = OX + i * STEP, z = OZ + j * STEP, k = j * NX + i, sea = coast(i, j); let dt = town(i, j); if (Math.abs(dt) < 24) { dt = 1e9; for (const t of towns) dt = Math.min(dt, signed(t, x, z)); }
-      this.inland[k] = sea; this.town[k] = dt < -14 ? 2 : dt < 14 ? 1 : 0; dry[k] = dt; h[k] = natural(x, z, sea, flat[k], dt);
-      if (x > 2300 && x < 3200 && z > -700) { let f = lakeDist(x, z); if (z > -420) f = Math.min(f, riverAt(x, z).d); fresh[k] = Math.min(200, f); }
+      const x = OX + i * STEP, z = OZ + j * STEP, k = j * NX + i, sea = this.inland[k], dt = (dry[k] = -dry[k]), water = waterAt(x, z);
+      this.town[k] = dt < -14 ? 2 : dt < 14 ? 1 : 0; fresh[k] = water.d; if (water.d < 26) wet[k] = water; h[k] = natural(x, z, { sea, flat: flat[k], town: dt, road: pass[k], water });
     }
-    profile(net, this.height, (x, z) => { let d = 1e9; for (const t of towns) d = Math.min(d, signed(t, x, z)); return d; });
+    profile(net, this.height, (x, z) => { let d = 1e9; for (const t of towns) d = Math.min(d, signed(t, x, z)); return d; }, this.coast);
 
     // desmontes y terraplenes: junto a la carretera el terreno copia su altura y luego vuelve al monte
     const sum = new Float32Array(NX * NZ), wy = new Float32Array(NX * NZ), low = new Float32Array(NX * NZ).fill(1e9), under = new Float32Array(NX * NZ).fill(1e9), nd = new Float32Array(NX * NZ).fill(1e9), R = 170;
@@ -75,8 +85,10 @@ export class Land {
       around([q.x, q.z], [q.x, q.z], 34, (k, d) => { if (d < pad[k]) { pad[k] = d; py[k] = q.y!; } });
     }
     for (let k = 0; k < h.length; k++) if (pad[k] < 34 && low[k] > 1e8) h[k] = mix(py[k] - 0.1, h[k], smoothstep(13, 34, pad[k]));
+    // explanadas de los campos de fútbol y demás: a la altura que tenga el centro
+    for (const [x, z, r] of PADS) { if (this.zone(x, z)) continue; const y = Math.max(FIELD, this.height(x, z)); around([x, z], [x, z], r + 46, (k, d) => { if (low[k] > 1e8 && pad[k] > 20) h[k] = mix(y, h[k], Math.max(smoothstep(r + 4, r + 46, d), smoothstep(40, HARD, road[k]) * 0.999)); }); }
     // el cauce manda sobre los terraplenes de los puentes
-    for (let k = 0; k < h.length; k++) if (fresh[k] < 26 && h[k] > SEA) { const x = OX + (k % NX) * STEP, z = OZ + Math.floor(k / NX) * STEP; if (z > -420 && lakeDist(x, z) > -4) h[k] = Math.min(h[k], channel(riverAt(x, z), Math.max(h[k], 0))); }
+    wet.forEach((w, k) => { if (h[k] > SEA) h[k] = Math.min(h[k], channel(w, Math.max(h[k], 0))); });
   }
 
   /** Interpola con los mismos triángulos que dibuja la malla. */
@@ -94,7 +106,7 @@ export class Land {
     const push = (f: (x: number, z: number) => number, d: number) => { const gx = f(o.x + 4, o.z) - f(o.x - 4, o.z), gz = f(o.x, o.z + 4) - f(o.x, o.z - 4), l = Math.hypot(gx, gz) || 1, nx = gx / l, nz = gz / l; o.x += nx * d; o.z += nz * d; const v = o.vx * nx + o.vz * nz; if (v < 0) { o.vx -= nx * v; o.vz -= nz * v; } };
     const dry = () => this.piers.some((q) => { const dx = o.x - q.x, dz = o.z - q.z, f = dx * q.s + dz * q.c; return f > -1 && f < q.l + 0.1 && Math.abs(dx * q.c - dz * q.s) < q.w + 0.1; });
     const c = this.coast(o.x, o.z) + 5; if (c < 0 && !dry()) push(this.coast, -c);
-    if (o.x > 2300 && o.x < 3200) { const w = this.water(o.x, o.z); if (w < 0.5 && !this.paved(o.x, o.z) && !dry()) push(this.water, 0.5 - w); }
+    { const w = this.water(o.x, o.z); if (w < 0.5 && !this.paved(o.x, o.z) && !dry()) push(this.water, 0.5 - w); }
   }
   fromRoad = (x: number, z: number) => this.lerp(this.road, x, z);
   private zone(x: number, z: number) { const i = Math.round((x - OX) / STEP), j = Math.round((z - OZ) / STEP); return i < 0 || j < 0 || i >= NX || j >= NZ ? 0 : this.town[j * NX + i]; }
@@ -130,7 +142,7 @@ export class Land {
   ground = (x: number, z: number, y?: number): number => {
     const c = this.cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL));
     if (c) {
-      for (const b of c.k) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) { if (x > b.x0 + 14 && x < b.x1 - 14 && z > b.z0 + 14 && z < b.z1 - 14 && b.core) return CURB; const d = signed(b.kerb, x, z); if (d < 0) return CURB * smoothstep(0, -0.3, d); }
+      for (const b of c.k) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) { const d = signed(b.kerb, x, z); if (d < 0) return CURB * smoothstep(0, -0.3, d); }
       for (const w of c.w) if (inside([w.a, w.b, w.c, w.d], x, z)) return CURB * smoothstep(0, 0.3, segDist(x, z, w.a, w.b));
     }
     if (this.inTown(x, z)) return 0;

@@ -368,12 +368,13 @@ if (wR > 0.01) {
       f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uCoast; uniform vec4 uCoastRect;');
       f = f.replace('#include <map_fragment>', /* glsl */ `
         vec2 rwp = vFogRay.xz + cameraPosition.xz;
-        float off = texture2D(uCoast, (rwp - uCoastRect.xy) * uCoastRect.zw).r * 90.0; float pond = (1.0 - smoothstep(230.0, 330.0, distance(rwp, vec2(2860.0, 1085.0)))); off = mix(off, max(off, 7.0 + 4.0 * texture2D(uNoise, rwp * 0.004).r), pond);
+        vec3 cst = texture2D(uCoast, (rwp - uCoastRect.xy) * uCoastRect.zw).rgb; float off = cst.r * 90.0, pond = max(cst.g, cst.b); off = mix(off, max(off, 7.0 + 4.0 * texture2D(uNoise, rwp * 0.004).r), pond);
         float s1 = texture2D(uNoise, rwp * 0.011 + uTime * 0.002).r, s2 = texture2D(uNoise, rwp * 0.09 - uTime * 0.006).g;
         diffuseColor.rgb = mix(vec3(0.055, 0.2, 0.2), diffuseColor.rgb, smoothstep(2.0, 60.0, off + (s1 - 0.5) * 24.0));
         float w = fract(off / 11.0 + uTime * 0.075 + s1 * 1.4);
         float foam = smoothstep(0.86, 0.97, w) * (1.0 - smoothstep(0.975, 1.0, w)) * (1.0 - smoothstep(8.0, 34.0, off)) * smoothstep(0.38, 0.6, s2) + (1.0 - smoothstep(0.4, 2.6, off + s2 * 1.5)) * 0.6;
-        diffuseColor.rgb *= 1.0 - pond * vec3(0.35, 0.55, 0.6);
+        diffuseColor.rgb *= 1.0 - cst.b * vec3(0.35, 0.55, 0.6);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.1, 0.42, 0.42), vec3(0.04, 0.27, 0.32), s1), cst.g);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.85, 0.87), clamp(foam * (1.0 - pond), 0.0, 0.85));`);
       f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.7, clamp(foam, 0.0, 1.0));');
     } else if (kind === 'paint') {

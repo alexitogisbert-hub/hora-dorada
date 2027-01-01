@@ -7,10 +7,9 @@ import { wooded, type Crop } from './country';
 import { frame, hash, toWorld } from './geo';
 import { shrub } from './flora';
 import * as Kit from './kit';
-import { LAKE, onCove } from './map';
 import type { CityPlan, PropAt } from './plan';
 import * as Props from './props';
-import { lakeRim, marsh, quarryAt, river } from './relief';
+import { dune, FLOWS, marsh, mesa, POOLS, quarryAt } from './relief';
 import * as Tex from './textures';
 
 const C = (h: number) => new THREE.Color(h), V = THREE.Vector3;
@@ -48,7 +47,7 @@ const strip = (w: number, h: number, both: boolean) => { const one = () => { con
 
 export function wildMeshes(p: CityPlan, B: Batcher, scatter: Scatter, add: Add, rockP: Tex.Pbr, leafMat: THREE.Material, water: THREE.Texture, kit: THREE.Material) {
   const W = p.wild, card = (t: THREE.Texture, a = 0.4) => patch(new THREE.MeshStandardMaterial({ map: t, alphaTest: a, side: THREE.DoubleSide, roughness: 0.85 }), 'foliage');
-  guards(p, B); piers(p, B); fields(p, add); jumps(p, B); lighthouse(p, B); signs(p, B, add);
+  guards(p, B); piers(p, B); fields(p, add); jumps(p, B); for (const l of p.wild.lights) lighthouse(l, B); signs(p, B, add);
   const stone = patch(new THREE.MeshStandardMaterial({ map: rockP.map, normalMap: rockP.normalMap, roughness: 0.95, color: 0xd8d2c8 })); scatter(W.rocks, rock(), stone, 420, true);
   scatter(W.bushes, bush(), leafMat, 150, false); scatter(W.reeds, strip(1.7, 1.7, true), card(Tex.cropRow('junco')), 160, false);
   const crop: [Crop, 'trigo' | 'girasol' | 'vid', number, number][] = [['trigo', 'trigo', 3.3, 1.05], ['girasol', 'girasol', 3.3, 1.85], ['vid', 'vid', 2.05, 1.5]];
@@ -95,8 +94,8 @@ function jumps(p: CityPlan, B: Batcher) {
   }
   B.frame = null;
 }
-function lighthouse(p: CityPlan, B: Batcher) {
-  const { x, z, y } = p.wild.light, N = 24; B.frame = { x, z, y, c: 1, s: 0, a: 0 }; const con = B.get('concrete', 0, 0), metal = B.get('metal', 0, 0), warm = B.get('warm', 0, 0);
+function lighthouse({ x, z, y }: { x: number; z: number; y: number }, B: Batcher) {
+  const N = 24; B.frame = { x, z, y, c: 1, s: 0, a: 0 }; const con = B.get('concrete', 0, 0), metal = B.get('metal', 0, 0), warm = B.get('warm', 0, 0);
   const ring = (b: typeof con, y0: number, r0: number, y1: number, r1: number, col: THREE.Color) => { for (let i = 0; i < N; i++) { const a = (i / N) * 6.28319, c = ((i + 1) / N) * 6.28319, q = (t: number, r: number, h: number) => [Math.sin(t) * r, h, Math.cos(t) * r]; b.quad(q(a, r0, y0), q(c, r0, y0), q(c, r1, y1), q(a, r1, y1), [Math.sin((a + c) / 2), 0.05, Math.cos((a + c) / 2)], [(i * 1.2) / 3, y0 / 3, ((i + 1) * 1.2) / 3, y0 / 3, ((i + 1) * 1.2) / 3, y1 / 3, (i * 1.2) / 3, y1 / 3], col); } };
   const R = (h: number) => 3 - h * 0.052; ring(con, -3, 4, 0.5, 4, C(0xb8b2a6)); ring(con, 0.5, 4, 0.5, 0, C(0xb8b2a6)); for (let k = 0; k < 5; k++) ring(con, 0.5 + k * 4.6, R(0.5 + k * 4.6), 0.5 + (k + 1) * 4.6, R(0.5 + (k + 1) * 4.6), C(k % 2 ? 0xb23a2c : 0xf3f0e8));
   ring(con, 23.3, 1.8, 23.5, 3, C(0xe6e2d8)); ring(con, 23.5, 3, 23.8, 3, C(0xe6e2d8)); ring(con, 23.8, 3, 23.8, 0, C(0xd2cdc2)); for (let i = 0; i < 16; i++) { const a = (i / 16) * 6.283; metal.box(Math.sin(a) * 2.85 - 0.03, 23.8, Math.cos(a) * 2.85 - 0.03, Math.sin(a) * 2.85 + 0.03, 24.9, Math.cos(a) * 2.85 + 0.03, 1, C(0x2c2f33), false); } ring(metal, 24.85, 2.88, 24.92, 2.88, C(0x2c2f33));
@@ -119,19 +118,19 @@ export function meadow(p: CityPlan, group: THREE.Group): (x: number, z: number, 
     const edge = [-60, -30, 0, 30, 60].some((u) => [-60, -30, 0, 30, 60].some((v) => L.inTown(x + u, z + v)));
     if (y - L.height(x, z) < 45) for (let j = Math.floor((z - R) / CELL); j <= (z + R) / CELL; j++) for (let i = Math.floor((x - R) / CELL); i <= (x + R) / CELL && n < MAX; i++) {
       const a = hash(i, j), b = hash(j + 7, i - 3), px = (i + a) * CELL, pz = (j + b) * CELL, d = Math.hypot(px - x, pz - z), k = hash(i + 31, j - 11); if (d > R || k > 0.72) continue;
-      if (L.fromRoad(px, pz) < 4 || L.inTown(px, pz) || L.water(px, pz) < 9 || L.coast(px, pz) < 48 || onCove(px, pz)) continue; const h = L.height(px, pz); if (Math.abs(L.height(px + 2, pz) - h) + Math.abs(L.height(px, pz + 2) - h) > 1.1 || wooded(px, pz, h) > 0.45 || quarryAt(px, pz) < 1.12 || marsh(px, pz) > 0.3) continue;
+      if (L.fromRoad(px, pz) < 4 || L.inTown(px, pz) || L.water(px, pz) < 9 || L.coast(px, pz) < 48 || dune(px, pz).k > 0.2 || mesa(px, pz) > 0.5) continue; const h = L.height(px, pz); if (Math.abs(L.height(px + 2, pz) - h) + Math.abs(L.height(px, pz + 2) - h) > 1.1 || wooded(px, pz, h) > 0.45 || quarryAt(px, pz) < 1.12 || marsh(px, pz) > 0.3) continue;
       if (near.some((f) => { const dx = px - f.f.x, dz = pz - f.f.z; return Math.abs(dx * f.f.c - dz * f.f.s) < f.w / 2 && Math.abs(dx * f.f.s + dz * f.f.c) < f.d / 2; })) continue;
       if (L.block(px, pz) || (!edge && L.paved(px, pz)) || (edge && spots.some(([u, v]) => L.paved(px + u, pz + v) || L.block(px + u, pz + v) || L.inTown(px + u, pz + v)))) continue; const s = (0.55 + k * 0.9) * Math.min(1, (R - d) / 9); M.compose(A.set(px, h - 0.04, pz), Q.setFromAxisAngle(Y, a * 6.28), S.set(s, s * (0.8 + b * 0.5), s)); m.setMatrixAt(n, M); m.setColorAt(n++, c.setRGB(1.12 + b * 0.35, 1.2, 0.95 - b * 0.2));
     }
     m.count = n; m.visible = n > 0; m.instanceMatrix.needsUpdate = true; m.instanceColor!.needsUpdate = true;
   };
 }
-/** Lámina del lago y del río; la misma ondulación que el mar, a otra escala. */
+/** Láminas de ríos y lagos; la misma ondulación que el mar, a otra escala. Cada uno con el color de su agua. */
 function fresh(normal: THREE.Texture, add: Add): THREE.Texture {
-  const t = normal.clone(); t.repeat.set(1, 1); t.needsUpdate = true; const mat = patch(new THREE.MeshStandardMaterial({ color: 0x17363a, roughness: 0.09, metalness: 0.12, normalMap: t, normalScale: new THREE.Vector2(0.4, 0.4), transparent: true, opacity: 0.93 }));
-  const make = (pos: number[], idx: number[]) => { const g = new THREE.BufferGeometry(), n = pos.length / 3, nor = new Float32Array(n * 3), uv = new Float32Array(n * 2); for (let i = 0; i < n; i++) { nor[i * 3 + 1] = 1; uv[i * 2] = pos[i * 3] / 11; uv[i * 2 + 1] = -pos[i * 3 + 2] / 11; } g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx); g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; add(m, 1400); };
-  const N = 72, pos = [LAKE.x, LAKE.y, LAKE.z], idx: number[] = []; for (let i = 0; i < N; i++) { const a = (i / N) * 6.28319, r = lakeRim(a) * 1.06; pos.push(LAKE.x + Math.cos(a) * LAKE.rx * r, LAKE.y, LAKE.z + Math.sin(a) * LAKE.rz * r); idx.push(0, ((i + 1) % N) + 1, i + 1); } make(pos, idx);
-  const n = river.length, C0 = 46; for (let s = 0; s < n - 1; s += C0) { const P: number[] = [], I: number[] = []; for (let i = s; i <= Math.min(n - 1, s + C0); i++) { const a = river[Math.max(0, i - 1)].p, b = river[Math.min(n - 1, i + 1)].p, l = Math.hypot(b[0] - a[0], b[1] - a[1]), tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l, w = river[i].w + 3, q = river[i], y = q.y - 0.02; P.push(q.p[0] + tz * w, y, q.p[1] - tx * w, q.p[0] - tz * w, y, q.p[1] + tx * w); if (i > s) { const k = (i - s) * 2; I.push(k - 2, k - 1, k, k, k - 1, k + 1); } } make(P, I); }
+  const t = normal.clone(); t.repeat.set(1, 1); t.needsUpdate = true; const mats = new Map<number, THREE.Material>();
+  const water = (tint: number) => { let m = mats.get(tint); if (!m) mats.set(tint, (m = patch(new THREE.MeshStandardMaterial({ color: tint, roughness: 0.09, metalness: 0.12, normalMap: t, normalScale: new THREE.Vector2(0.4, 0.4), transparent: true, opacity: 0.94, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 8 })))); return m; };
+  const make = (pos: number[], idx: number[], tint: number, name: string) => { const g = new THREE.BufferGeometry(), n = pos.length / 3, nor = new Float32Array(n * 3), uv = new Float32Array(n * 2); for (let i = 0; i < n; i++) { nor[i * 3 + 1] = 1; uv[i * 2] = pos[i * 3] / 11; uv[i * 2 + 1] = -pos[i * 3 + 2] / 11; } g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx); g.computeBoundingSphere(); const m = new THREE.Mesh(g, water(tint)); m.name = name; m.receiveShadow = true; m.matrixAutoUpdate = false; add(m, 1600); };
+  for (const l of POOLS) { const o = l.q.map(([x, z], i) => { const a = l.q[(i + l.q.length - 1) % l.q.length], b = l.q[(i + 1) % l.q.length], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return new THREE.Vector2(x - ((b[1] - a[1]) / d) * 3, z + ((b[0] - a[0]) / d) * 3); }), pos = o.flatMap((v) => [v.x, l.y - 0.01, v.y]), idx = THREE.ShapeUtils.triangulateShape(o, []).flatMap(([a, b, c]) => ((o[b].x - o[a].x) * (o[c].y - o[a].y) - (o[b].y - o[a].y) * (o[c].x - o[a].x) < 0 ? [a, b, c] : [a, c, b])); make(pos, idx, l.tint, l.name); }
+  for (const f of FLOWS) { const river = f.pts, n = river.length, C0 = 46; for (let s = 0; s < n - 1; s += C0) { const P: number[] = [], I: number[] = []; for (let i = s; i <= Math.min(n - 1, s + C0); i++) { const a = river[Math.max(0, i - 1)].p, b = river[Math.min(n - 1, i + 1)].p, l = Math.hypot(b[0] - a[0], b[1] - a[1]), tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l, w = river[i].w + 3, q = river[i], y = q.y - 0.02; P.push(q.p[0] + tz * w, y, q.p[1] - tx * w, q.p[0] - tz * w, y, q.p[1] + tx * w); if (i > s) { const k = (i - s) * 2; I.push(k - 2, k - 1, k, k, k - 1, k + 1); } } make(P, I, f.tint, f.name); } }
   return t;
 }
-

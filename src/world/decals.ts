@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { makeRng } from '../core/util';
 import type { Batcher } from './batch';
+import { toWorld } from './geo';
 import { CURB, SHOP_H, Style, type CityPlan } from './plan';
 import { walls } from './alleys';
 import type { Spot } from './network';
@@ -183,5 +184,5 @@ export function placeDecals(p: CityPlan, B: Batcher) {
     const L = Math.hypot(f.bx - f.ax, f.bz - f.az);
     for (let t = 3; t < L - 2.5; t += 5) { const k = rng(); if (k < 0.3) wall(rng.chance(0.5) ? D.TagA : D.TagB, f.ax, f.az, f.bx, f.bz, t, 3.2, 0.5, 2.9); else if (k < 0.5) wall(D.Poster, f.ax, f.az, f.bx, f.bz, t, 2.2, 0.8, 3.0); if (rng.chance(0.6)) wall(D.Moss, f.ax, f.az, f.bx, f.bz, t + 1, 4, CURB, 1.7); if (rng.chance(0.5)) wall(D.Leak, f.ax, f.az, f.bx, f.bz, t + 2, 3, 1.6, SHOP_H); }
   }
-  const g = p.garage.building; for (const [ax, az, bx, bz] of [[g.x0, g.z0, g.x0, g.z1], [g.x1, g.z1, g.x1, g.z0], [g.x1, g.z0, g.x0, g.z0]]) { const L = Math.hypot(bx - ax, bz - az); for (let t = 4; t < L - 2; t += 7) { wall(rng.pick([D.TagA, D.TagB, D.Poster]), ax, az, bx, bz, t, 3.4, 0.6, 3.2); wall(D.Leak, ax, az, bx, bz, t + 2, 4, 3, p.garage.h - 0.5); } }
+  for (const { building: g, f, h } of p.garages) for (const [a0, a1, b0, b1] of [[g.x0, g.z0, g.x0, g.z1], [g.x1, g.z1, g.x1, g.z0], [g.x1, g.z0, g.x0, g.z0]]) { const [ax, az] = toWorld(f, a0, a1), [bx, bz] = toWorld(f, b0, b1), L = Math.hypot(bx - ax, bz - az); for (let t = 4; t < L - 2; t += 7) { wall(rng.pick([D.TagA, D.TagB, D.Poster]), ax, az, bx, bz, t, 3.4, 0.6, 3.2); wall(D.Leak, ax, az, bx, bz, t + 2, 4, 3, h - 0.5); } }
 }

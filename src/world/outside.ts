@@ -32,12 +32,12 @@ function gable(B: Batcher, r: Rect, y: number, rise: number, e: number, wall: TH
   for (const s of [1, -1]) { const v = vm + s * (half + e), a = V(s * flip > 0 ? u0 : u1, y - drop, v), b = V(s * flip > 0 ? u1 : u0, y - drop, v), c = V(s * flip > 0 ? u1 : u0, H, vm), d = V(s * flip > 0 ? u0 : u1, H, vm); m.quad(a, b, c, d, V(0, ny, s * nv), [0, 0, L, 0, L, l * k, 0, l * k], tone); con.quad([b[0], b[1] - 0.1, b[2]], [a[0], a[1] - 0.1, a[2]], [d[0], d[1] - 0.1, d[2]], [c[0], c[1] - 0.1, c[2]], V(0, -ny, -s * nv), [0, 0, 1, 0, 1, 1, 0, 1], wall); con.quad([a[0], a[1] - 0.1, a[2]], [b[0], b[1] - 0.1, b[2]], b, a, V(0, 0, s), [0, 0, 1, 0, 1, 0.05, 0, 0.05], wall); }
   for (const s of [1, -1]) { const u = s > 0 ? u1 : u0, a = V(u, y, s * flip > 0 ? v1 : v0), b = V(u, y, s * flip > 0 ? v0 : v1), t = V(u, H, vm), w = (v1 - v0) * 0.4; con.quad(a, b, t, t, V(s, 0, 0), [0, 0, w, 0, w / 2, rise * 0.4, w / 2, rise * 0.4], wall); }
 }
-/** Cubierta de las casas de San Telmo, con su chimenea. */
+/** Cubierta de las casas coloniales, con su chimenea. */
 export function townRoof(B: Batcher, b: Building, y: number, wall: THREE.Color) {
   const rise = Math.min(3.2, (b.z1 - b.z0) * 0.2), t = 0.62 + (b.seed % 7) * 0.05; gable(B, b, y, rise, 0.45, wall, new THREE.Color(t, t * 1.12, t * 1.2)); if (b.seed % 3 === 0) return;
   const x = b.x0 + (b.x1 - b.x0) * (b.seed % 2 ? 0.25 : 0.72), z = b.z0 + (b.z1 - b.z0) * 0.3, con = B.get('concrete', x, z); con.box(x - 0.32, y, z - 0.32, x + 0.32, y + rise + 0.9, z + 0.32, 0.5, wall, false); con.box(x - 0.4, y + rise + 0.9, z - 0.4, x + 0.4, y + rise + 1.02, z + 0.4, 0.5, C(0x8f877a));
 }
-/** La iglesia de San Telmo, con torre, y las ermitas de los pueblos, con espadaña. */
+/** La iglesia del casco antiguo, con torre, y las ermitas de los pueblos, con espadaña. */
 export function churches(p: CityPlan, B: Batcher) {
   const dark = C(0x1b2026), wood = C(0x4a2e1c);
   for (const c of p.churches) {

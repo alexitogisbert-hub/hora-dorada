@@ -2,7 +2,7 @@
 import type { SaveData } from '../core/save';
 import { makeRng } from '../core/util';
 import { toLocal } from '../world/geo';
-import { cityOf, cove } from '../world/map';
+import { REGIONS, regionOf } from '../world/map';
 import { isHilly, laneOf, type Spot } from '../world/network';
 import { CURB, type CityPlan, type Strip } from '../world/plan';
 
@@ -30,10 +30,11 @@ export const CASE_SET_PAY = 600;
 export const MEDALS: [string, number, number][] = [['ORO', 9000, 800], ['PLATA', 4500, 380], ['BRONCE', 1800, 160]];
 const START_TARGET = 120;
 
-/** Parte a la que pertenece cada encargo en coche y a pie de los que hay a la vez. */
-const CARS = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2], WALKS = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2];
+/** Ciudad a la que pertenece cada encargo en coche y a pie de los que hay a la vez. */
+const CARS = REGIONS.flatMap((r, i) => Array<number>(r.cars).fill(i)), WALKS = REGIONS.flatMap((r, i) => Array<number>(r.walks).fill(i)), RIO = REGIONS.findIndex((r) => r.name === 'Rio de Janeiro');
+type Stop = { x: number; y: number; z: number };
 
-const CLIENTS = ['Bar Montoya', 'Farmacia Ortuño', 'Horno San Gil', 'Cafetería Nieves', 'Bodega La Parra', 'Óptica Miralles', 'Mei Hua', 'Floristería Amparo', 'Librería Cervera', 'Ferretería Cerdá'];
+const CLIENTS = ['Padaria Santa Clara', 'Farmácia Ipiranga', 'Boteco do Tonho', 'Açaí da Praia', 'Churrascaria Gaúcha', 'Ótica Moderna', 'Pastelaria Yamada', 'Floricultura Amélia', 'Livraria Machado', 'Mercadinho Oliveira'];
 
 export class Missions {
   readonly points: Point[] = [];
@@ -41,33 +42,34 @@ export class Missions {
   readonly zones: DriftZone[];
   job: Job | null = null;
   private rng = makeRng((Date.now() & 0xffffff) | 1);
-  private stops: { x: number; z: number }[] = [];
-  private packageSpots: { x: number; y: number; z: number; kind: string }[] = [];
+  /** Paradas y sitios de recogida a pie de cada ciudad. */
+  private stops: Stop[][] = REGIONS.map(() => []);
+  private packageSpots: Stop[][] = REGIONS.map(() => []);
   private prevCar = { x: 0, z: 0 };
   private grace = 0;
 
   constructor(private plan: CityPlan, private save: SaveData, private ev: MissionEvents) {
     // paradas: junto al bordillo, a mitad de cada tramo de calle
     const net = plan.net, S: Spot = { x: 0, z: 0, hx: 0, hz: 1 };
-    for (const e of net.edges) { if (e.dead || e.oneway || isHilly(e) || e.len - e.sa - e.sb < 44) continue; const m = (e.sa + e.len - e.sb) / 2; for (const s of [-1, 1]) { net.at(e, m + s * 9, s * laneOf(e, e.lanes - 1), S); this.stops.push({ x: S.x, z: S.z }); } }
+    for (const e of net.edges) { if (e.dead || e.oneway || isHilly(e) || e.len - e.sa - e.sb < 44) continue; const m = (e.sa + e.len - e.sb) / 2; for (const s of [-1, 1]) { net.at(e, m + s * 9, s * laneOf(e, e.lanes - 1), S); const r = regionOf(S.x, S.z); if (REGIONS[r].cars) this.stops[r].push({ x: S.x, y: 0, z: S.z }); } }
 
     // maletines y paquetes a pie: reparto fijo para que la partida guardada sea coherente
-    const by = (k: string, c = 0) => plan.footSpots.filter((f) => f.kind === k && (c ? cityOf(f.x) === c : f.x < 1165));
+    const by = (k: string) => plan.footSpots.filter((f) => f.kind === k && regionOf(f.x, f.z) === RIO);
     const roofs = by('azotea'), alleys = by('callejón'), step = Math.max(1, Math.floor(alleys.length / 8));
     const cases = [...roofs.filter((_, i) => i % 3 === 0).slice(0, 8), ...alleys.filter((_, i) => i % step === 0).slice(0, 6), ...by('parque').filter((_, i) => i % 3 === 0).slice(0, 4), ...by('plaza').slice(0, 1), ...by('paseo').slice(0, 1)];
     for (const f of [...by('parque'), ...alleys]) if (cases.length < CASES && !cases.includes(f)) cases.push(f);
     cases.slice(0, CASES).forEach((f, id) => this.points.push({ kind: 'case', x: f.x, y: f.y, z: f.z, r: 1.3, id, name: `Maletín (${f.kind})`, active: !save.cases.includes(id) }));
-    this.packageSpots = [...roofs, ...alleys, ...by('callejón', 1), ...plan.footSpots.filter((f) => cityOf(f.x) === 2)].filter((f) => !cases.includes(f));
+    for (const f of plan.footSpots) if (!cases.includes(f)) this.packageSpots[regionOf(f.x, f.z)].push(f);
 
     for (let i = 0; i < CARS.length; i++) { this.points.push({ kind: 'delivery', x: 0, y: 0, z: 0, r: 4.6, id: i, name: '', active: true }); }
     for (let i = 0; i < WALKS.length; i++) this.points.push({ kind: 'package', x: 0, y: 0, z: 0, r: 1.4, id: i, name: '', active: true });
     this.points.push({ kind: 'drop', x: 0, y: 0, z: 0, r: 5.2, id: 0, name: '', active: false });
-    this.points.push({ kind: 'garage', x: plan.garage.x, y: CURB, z: plan.garage.z, r: 4.5, id: 0, name: 'Talleres Ródenas', active: true });
+    plan.garages.forEach((g, id) => this.points.push({ kind: 'garage', x: g.x, y: CURB, z: g.z, r: 4.5, id, name: 'Auto Mecânica', active: true }));
     for (const p of this.points) if (p.kind === 'delivery' || p.kind === 'package') this.reroll(p);
 
     const radar = (x: number, z: number, name: string) => { const n = net.nearest(x, z, (e) => !e.oneway && !e.dead && !isHilly(e)); net.at(n.e, Math.max(n.e.sa + 8, Math.min(n.e.len - n.e.sb - 8, n.s)), 0, S); this.radars.push({ x: S.x, z: S.z, half: n.e.w / 2, heading: Math.atan2(S.hx, S.hz), name, cool: 0, side: 1 }); };
-    radar(-201, 60, 'Avenida del Puerto'); radar(193, 60, 'Gran Avenida'); radar(150, -187, 'Avenida Central'); radar(-20, 191, 'Avenida del Sol'); radar(-385, -20, 'Paseo Marítimo'); radar(745, -200, 'Ronda B-10');
-    radar(...cove(-45, 405), 'Avenida de los Hoteles'); radar(...cove(12, 640), 'Avenida de las Torres'); radar(3592, 850, 'Avenida de la Marina'); radar(1830, 325, 'Calle Mayor de San Telmo');
+    radar(2820, 3255, 'Avenida Paulista'); radar(2800, 3420, 'Avenida 23 de Maio'); radar(4150, 3330, 'Avenida Atlântica'); radar(3700, 2740, 'Avenida Brasil'); radar(4060, 2900, 'Avenida Presidente Vargas');
+    radar(3260, 2360, 'Avenida W3 Sul'); radar(4560, 1640, 'Avenida Sete de Setembro'); radar(1880, 760, 'Avenida Eduardo Ribeiro'); radar(3330, 845, 'Avenida Nazaré'); radar(2610, 1650, 'Avenida do CPA');
     this.zones = plan.driftZones.map((z) => ({ ...z, score: 0, inside: false, idle: 0, cool: 0 }));
   }
 
@@ -76,11 +78,10 @@ export class Missions {
 
   private reroll(p: Point) {
     const r = this.rng, city = (p.kind === 'delivery' ? CARS : WALKS)[p.id];
+    const all = (p.kind === 'delivery' ? this.stops : this.packageSpots)[city]; if (!all.length) { p.active = false; return; }
     for (let k = 0; k < 120; k++) {
-      const s = p.kind === 'delivery' ? { ...r.pick(this.stops), y: 0 } : r.pick(this.packageSpots);
-      if (cityOf(s.x) !== city) continue;
+      const s = r.pick(all); p.x = s.x; p.y = s.y; p.z = s.z;
       if (this.points.some((o) => o !== p && o.active && o.kind !== 'case' && Math.hypot(o.x - s.x, o.z - s.z) < (p.kind === 'delivery' ? 130 : 90))) continue;
-      p.x = s.x; p.y = s.y; p.z = s.z;
       break;
     }
     p.name = p.kind === 'delivery' ? `Encargo de ${r.pick(CLIENTS)}` : 'Paquete';
@@ -88,8 +89,7 @@ export class Missions {
 
   private startJob(p: Point) {
     const L = Math.min(this.save.deliveries, 14), foot = p.kind === 'package', want = 260 + L * 45;
-    let best = this.stops.find((s) => cityOf(s.x) === cityOf(p.x))!, bd = Infinity, len = 0;
-    const near = this.stops.filter((s) => cityOf(s.x) === cityOf(p.x));
+    const near = this.stops[regionOf(p.x, p.z)]; let best = near[0], bd = Infinity, len = 0;
     for (let k = 0; k < 40; k++) {
       const s = this.rng.pick(near), q = this.plan.net.route(p.x, p.z, s.x, s.z).length, e = Math.abs(q - want);
       if (e < bd && Math.hypot(s.x - p.x, s.z - p.z) > 120) { bd = e; best = s; len = q; }

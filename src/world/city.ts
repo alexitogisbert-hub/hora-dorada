@@ -4,11 +4,11 @@ import { clamp, makeRng } from '../core/util';
 import { U, patch, wearMaterial } from '../render/materials';
 import { facesOf, walls } from './alleys';
 import { Batcher, Batch } from './batch';
-import { LANDING, STAIR_GAP, STAIR_LANE, STEPS, STEP_RUN } from './core';
+import { LANDING, STAIR_GAP, STAIR_LANE, STEPS, STEP_RUN } from './stairs';
 import { decalAtlas, placeDecals } from './decals';
 import { area, hash, signed, toWorld } from './geo';
 import * as Kit from './kit';
-import { cityOf } from './map';
+import { HOME, regionOf } from './map';
 import { caravan, churches, container, dockCranes, greens, houses, launch, parasol, sailboat, sheds, townRoof } from './outside';
 import * as Props from './props';
 import * as Flora from './flora';
@@ -56,7 +56,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const sheet = Tex.paintedMetal();
   await tick('Envejeciendo la ciudad');
   const decalT = decalAtlas();
-  const gT = Tex.textSign('Talleres Ródenas', '#ffffff', '#1d4f86');
+  const gT = Tex.textSign('Auto Mecânica', '#ffffff', '#1d4f86');
   const railT = railTexture();
   const [grassP, sandP, rockP, leavesP, tileP, sheetP] = await Promise.all(['hierba', 'arena', 'roca', 'hojarasca', 'teja', 'chapa'].map(photo));
   await tick('Plantando árboles');
@@ -97,7 +97,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const roofs: Roofs = { units: [], vents: [], ducts: [], dishes: [], solar: [] };
   for (const b of plan.buildings) { B.frame = b.f; building(plan, b, B, rng, roofs); }
   B.frame = null;
-  garage(plan, B);
+  garages(plan, B);
   greens(plan, B, group); sheds(plan, B); dockCranes(plan, B);
   const late: (() => void)[] = [], flow = wildMeshes(plan, B, (list, g, m, far, cast = false, tints) => late.push(() => scatter(group, list, g, m, cast, tints, far)), (m, far) => { m.geometry.computeBoundingSphere(); group.add(m); details.push({ m, far, near: 0 }); }, rockP, leafMat, sea, kit);
   const FB = new Batcher(); houses(plan, B, FB); churches(plan, B);
@@ -166,7 +166,8 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   grassTufts(plan, group);
 
   const signals = trafficSignals(plan, group, metalMat, (l, g, m) => scatter(group, l, g, m, true));
-  const night = plan.lit.map((r, i) => lightMap(plan, r, i < 2 ? 3072 : 2048)), light = (x: number) => { const n = night[cityOf(x)]; if (U.uLightMap.value !== n.t) { U.uLightMap.value = n.t; U.uLmRect.value.copy(n.rect); } }; light(0);
+  // una textura de luz por comarca; se sube a la tarjeta la primera vez que se pisa
+  const night = plan.lit.map((r, i) => lightMap(plan, r, Math.min(2560, Math.round(Math.max(r.x1 - r.x0, r.z1 - r.z0) * (i < 9 ? 2.5 : 1.8))))), light = (x: number, z: number) => { const n = night[regionOf(x, z)]; if (U.uLightMap.value !== n.t) { U.uLightMap.value = n.t; U.uLmRect.value.copy(n.rect); } }; light(...HOME);
   // las superficies que usan el reflejo no pueden dibujarse dentro de él
   for (const o of group.children) if (o.name === 'paving' || o.name === 'lot') roadMeshes.push(o as THREE.Mesh);
 
@@ -176,7 +177,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   return {
     group,
     setSignals: signals,
-    update(dt, cam) { light(cam.x); grass(cam.x, cam.z, cam.y); sea.offset.x += dt * 0.006; sea.offset.y += dt * 0.004; flow.offset.x -= dt * 0.012; flow.offset.y += dt * 0.02; },
+    update(dt, cam) { light(cam.x, cam.z); grass(cam.x, cam.z, cam.y); sea.offset.x += dt * 0.006; sea.offset.y += dt * 0.004; flow.offset.x -= dt * 0.012; flow.offset.y += dt * 0.02; },
   };
 }
 
@@ -190,13 +191,13 @@ const TINTS: Record<number, number[]> = {
   [Style.Office]: [0xffffff, 0xe6d8c4, 0xcfcac4, 0xdfe6ea],
   [Style.Deco]: [0xffffff, 0xf2dfc2, 0xd9cbb9, 0xe9d2ba],
 };
-/** Mango Bay: rosas, cremas, turquesas y amarillos. */
+/** Playa y norte: rosas, cremas, turquesas y amarillos. */
 const PASTEL: Partial<Record<number, number[]>> = {
   [Style.Stucco]: [0xffc9cf, 0xffe3c2, 0xbfe9e2, 0xfff0b8, 0xffffff, 0xffb9a8, 0xcfdcf6, 0xf4d3ea],
   [Style.Deco]: [0xffffff, 0xffd3d6, 0xc6efe8, 0xffeec2, 0xe6dcf4],
   [Style.Concrete]: [0xffffff, 0xffe9d8, 0xdff0ec, 0xfbe3df],
 };
-/** Ocres, almagres y cremas de San Telmo. */
+/** Ocres, almagres y cremas de los cascos coloniales. */
 const EARTH = [0xffe2b0, 0xf0b878, 0xe09a6c, 0xfff0d4, 0xf6cf9a, 0xd98a66, 0xffffff];
 const tintOf = (b: Building) => { const t = b.tiled && b.style === Style.Stucco ? EARTH : (b.pastel && PASTEL[b.style]) || TINTS[b.style]; const c = C(t[Math.floor(b.tint * t.length * 0.999)]); return b.pastel && b.style !== Style.Glass && b.style !== Style.Office ? c.multiplyScalar(1.45) : c; };
 
@@ -220,9 +221,9 @@ function facade(b: Building, B: Batcher) {
 
 /** El portal más cercano al punto de salida: la casa del jugador. */
 function chooseHome(plan: CityPlan) {
-  const X = 33, Z = -187.3; let best = 1e9;
+  const [X, Z] = HOME; let best = 1e9;
   for (const { b, ax, az, bx, bz } of walls(plan, 'calle')) {
-    if (!b.core || b.stairs) continue;
+    if (!b.core || b.stairs || !b.shop) continue;
     const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / 8)), nx = -(bz - az) / len, nz = (bx - ax) / len;
     for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t, d = Math.hypot(x - X, z - Z); if (d < best) { best = d; plan.home = { x: x + nx * 0.75, z: z + nz * 0.75, nx, nz, shop: -1, h: Math.atan2(nx, nz) }; } }
   }
@@ -246,7 +247,8 @@ function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeo
     if (!b.shop) { lobby(b, B, fi, [ax, az, bx, bz], tint, stone, plan); return; }
     for (let i = 0; i < n; i++) {
       const nx = -(bz - az) / len, nz = (bx - ax) / len, H = plan.home, mx = ax + ((bx - ax) * (i + 0.5)) / n, mz = az + ((bz - az) * (i + 0.5)) / n;
-      if (Math.hypot(mx + nx * 0.75 - H.x, mz + nz * 0.75 - H.z) < 0.1) { // el portal de casa
+      const [ox, oz] = out(mx + nx * 0.75, mz + nz * 0.75);
+      if (Math.hypot(ox - H.x, oz - H.z) < 0.1) { // el portal de casa
         B.get('portal', cx, cz).wall(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n, ax + ((bx - ax) * (i + 1)) / n, az + ((bz - az) * (i + 1)) / n, 0, SHOP_H + CURB, 0, 0, 1, 1, WHITE);
         continue;
       }
@@ -438,8 +440,9 @@ function railTexture() {
   return Tex.toTexture(c, true);
 }
 
-function garage(p: CityPlan, B: Batcher) {
-  const { building: g, h } = p.garage, cx = (g.x0 + g.x1) / 2, cz = (g.z0 + g.z1) / 2;
+function garages(p: CityPlan, B: Batcher) { for (const g of p.garages) { B.frame = g.f; garage(g, B); } B.frame = null; }
+function garage({ building: g, h, yard }: CityPlan['garages'][number], B: Batcher) {
+  const cx = (g.x0 + g.x1) / 2, cz = (g.z0 + g.z1) / 2;
   const con = B.get('concrete', cx, cz), metal = B.get('metal', cx, cz), warm = B.get('warm', cx, cz);
   con.box(g.x0, 0, g.z0, g.x1, h, g.z1, 0.33, C(0xb7b2aa), false);
   con.box(g.x0 - 0.25, h - 0.5, g.z0 - 0.25, g.x1 + 0.25, h + 0.4, g.z1 + 0.25, 0.4, C(0x3b3f45));
@@ -455,7 +458,7 @@ function garage(p: CityPlan, B: Batcher) {
     } else for (let k = 0; k < 9; k++) metal.box(x - w * 0.37, 0.3 + k * 0.44, z + 0.07, x + w * 0.37, 0.34 + k * 0.44, z + 0.1, 1, C(0x5b6067));
   }
   B.get('garage', cx, cz).wall(cx - 9, g.z1 + 0.32, cx + 9, g.z1 + 0.32, 4.7, 7.2, 0, 0, 1, 1, WHITE);
-  B.get('lot', cx, cz).flat(g.x0, g.z1, g.x1, g.z1 + 17, CURB + 0.012, 1 / 9, C(0xf4f0ea));
+  B.get('lot', cx, cz).flat(g.x0, g.z1, g.x1, g.z1 + yard, CURB + 0.012, 1 / 9, C(0xf4f0ea));
 }
 
 /** Hierba de los parques: corros densos y calvas, más alta junto al borde, nunca sobre los paseos. */
@@ -565,7 +568,7 @@ function lightMap(p: CityPlan, L: Rect, N: number): { t: THREE.Texture; rect: TH
   }
   for (const n of neon) { const q = new THREE.Color(Tex.SIGNS[n.k][1]); blob(n.x, n.z, 11, [q.r * 255, q.g * 255, q.b * 255], 0.55); }
   for (const h of p.houses) { const [wx, wz] = toWorld(h.f, (h.path.x0 + h.path.x1) / 2, h.body.z1 + 1.6); blob(wx, wz, 7, [255, 190, 120], 0.34); }
-  const g = p.garage; for (const d of [-22, 0, 22]) blob(g.x + d, g.z - 4, 15, [70, 190, 255], 0.5);
+  for (const g of p.garages) for (const d of [-18, 0, 18]) blob(...toWorld(g.f, d, g.building.z1 + 4), 15, [70, 190, 255], 0.5);
   x.globalCompositeOperation = 'source-over';
   const t = Tex.toTexture(c, false, false);
   t.flipY = false; t.needsUpdate = true;

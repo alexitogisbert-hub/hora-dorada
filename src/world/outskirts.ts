@@ -1,7 +1,10 @@
 /** Carreteras de las afueras: se cruzan entre sí, con las ciudades y con los ramales de las urbanizaciones. */
 import { dist, hash, inside, resample, signed, smooth, type P } from './geo';
-import { COAST, LINES, RING, type Line, type Look } from './map';
+import { ashore } from './land';
+import { LINES, RINGS, WELDS, type Line, type Look } from './map';
 import type { Edge, Network, Node } from './network';
+import { smoothstep } from '../core/util';
+import { dune, marsh, waterAt } from './relief';
 import { type Block, makeBlock } from './town';
 
 /** Enlace de autopista: cruce (en planta) y los dos tramos que pasan uno sobre otro. */
@@ -45,36 +48,51 @@ function interchange(net: Network, line: number, L: number, out: Outskirts) {
 
 export function buildOutskirts(net: Network, towns: P[][], blocks: Block[]): Outskirts {
   const out: Outskirts = { links: [], bulbs: [], ends: [], houses: [], units: [] }, first = net.edges.length;
-  /** Engancha un punto a lo que haya ya construido. */
+  /** Engancha un punto a lo que haya ya construido; en el borde de una ciudad, solo a su ronda. */
   const attach = (p: P, r: number): number => {
-    let best = -1, bd = r; net.nodes.forEach((n) => { const d = Math.hypot(n.x - p[0], n.z - p[1]); if (d < bd) { bd = d; best = n.id; } });
+    const edge = towns.some((t) => Math.abs(signed(t, ...p)) < 24), ok = (e: Edge) => !edge || !!e.out;
+    let best = -1, bd = r; net.nodes.forEach((n) => { const d = Math.hypot(n.x - p[0], n.z - p[1]); if (d < bd && net.edges.some((e) => (e.a === n.id || e.b === n.id) && ok(e))) { bd = d; best = n.id; } });
     if (best >= 0 && bd < 24) return best;
-    let be: Edge | null = null, d0 = 22; for (const e of net.edges) for (let i = 1; i < e.pts.length; i++) { const a = e.pts[i - 1], b = e.pts[i], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t); if (d < d0) { d0 = d; be = e; } }
+    let be: Edge | null = null, d0 = 30; for (const e of net.edges) if (ok(e)) for (let i = 1; i < e.pts.length; i++) { const a = e.pts[i - 1], b = e.pts[i], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t); if (d < d0) { d0 = d; be = e; } }
     return be ? cut(net, be, ...p) : best;
   };
+  /** Un extremo que cae dentro de una ciudad se corta en su borde. */
+  const trim = (pts: P[]) => { const t = towns.find((o) => inside(o, ...pts[pts.length - 1])); if (!t) return; let last = pts[pts.length - 1]; while (pts.length > 2 && inside(t, ...pts[pts.length - 1])) last = pts.pop()!; const a = pts[pts.length - 1]; for (let k = 0, m = t.length - 1; k < t.length; m = k++) { const h = cross(a, last, t[m], t[k]); if (h) { pts.push(h); break; } } };
+  /** Lleva el último punto a `q` y reparte el tirón por los 90 m anteriores, para no dejar un quiebro. */
+  const bend = (pts: P[], q: P) => { const e = pts[pts.length - 1], dx = q[0] - e[0], dz = q[1] - e[1]; let s = 0, was = e; pts[pts.length - 1] = q; for (let k = pts.length - 2; k > 0; k--) { s += dist(was, pts[k]); was = pts[k]; if (s > 90) break; const w = 1 - smoothstep(0, 90, s); pts[k] = [pts[k][0] + dx * w, pts[k][1] + dz * w]; } while (pts.length > 2 && dist(pts[pts.length - 2], q) < 7) pts.splice(pts.length - 2, 1); };
   const xz = (n: number): P => [net.nodes[n].x, net.nodes[n].z];
   const lay = (pts: P[], spec: Partial<Edge> & { w: number }, shut = false, over = false): { a: number; b: number } => {
+    pts.reverse(); trim(pts); pts.reverse(); if (!shut) trim(pts);
     let a = attach(pts[0], 46), b = shut ? -1 : attach(pts[pts.length - 1], 46);
-    if (a >= 0) pts[0] = xz(a); else a = net.node(...pts[0]); if (b >= 0) pts[pts.length - 1] = xz(b); else b = net.node(...pts[pts.length - 1]);
+    if (a >= 0) { pts.reverse(); bend(pts, xz(a)); pts.reverse(); } else a = net.node(...pts[0]); if (b >= 0) bend(pts, xz(b)); else b = net.node(...pts[pts.length - 1]);
     // cruces con otras carreteras ya trazadas
     const hits: { i: number; t: number; n: number }[] = [];
     for (let i = 1; i < pts.length; i++) for (const e of net.edges.slice(first)) if (!(over && e.kind === 'autopista')) for (let k = 1; k < e.pts.length; k++) {
       const h = cross(pts[i - 1], pts[i], e.pts[k - 1], e.pts[k]); if (!h || dist(h, pts[0]) < 25 || dist(h, pts[pts.length - 1]) < 25 || hits.some((q) => dist(xz(q.n), h) < 25)) continue;
       hits.push({ i, t: dist(pts[i - 1], h), n: cut(net, e, ...h) }); break;
     }
+    // carreteras que terminaban justo por donde pasa esta
+    const uses = new Map<number, Edge[]>(); for (const e of net.edges.slice(first)) for (const n of [e.a, e.b]) uses.set(n, [...(uses.get(n) ?? []), e]);
+    for (const n of net.nodes) if (uses.get(n.id)?.length === 1 && net.edges.every((e, i) => i >= first || (e.a !== n.id && e.b !== n.id)) && n.id !== a && n.id !== b && dist(xz(n.id), pts[0]) > 25 && dist(xz(n.id), pts[pts.length - 1]) > 25 && hits.every((q) => q.n !== n.id)) for (let i = 1; i < pts.length; i++) { const p = xz(n.id), u = pts[i - 1], v = pts[i], dx = v[0] - u[0], dz = v[1] - u[1], t = ((p[0] - u[0]) * dx + (p[1] - u[1]) * dz) / (dx * dx + dz * dz || 1); if (t >= 0 && t <= 1 && Math.hypot(p[0] - u[0] - dx * t, p[1] - u[1] - dz * t) < 34) { const e = uses.get(n.id)![0], q: P = [u[0] + dx * t, u[1] + dz * t]; if (e.a === n.id) { e.pts.reverse(); bend(e.pts, q); e.pts.reverse(); } else bend(e.pts, q); n.x = q[0]; n.z = q[1]; hits.push({ i, t: dist(u, q), n: n.id }); break; } }
     hits.sort((p, q) => p.i - q.i || p.t - q.t); let from = a, line: P[] = [pts[0]], i = 1;
     for (const h of hits) { while (i < h.i) line.push(pts[i++]); while (line.length > 1 && dist(line[line.length - 1], xz(h.n)) < 6) line.pop(); line.push(xz(h.n)); net.edge(from, h.n, line, { ...spec }); from = h.n; line = [xz(h.n)]; while (i < pts.length - 1 && dist(pts[i], xz(h.n)) < 6) i++; }
     while (i < pts.length) line.push(pts[i++]);
     const last = net.edge(from, b, line, { ...spec, dead: shut || undefined } as Partial<Edge> & { w: number }); if (shut) { const p = line[line.length - 1], q = line[line.length - 2], l = dist(p, q); out.ends.push({ x: p[0], z: p[1], hx: (p[0] - q[0]) / l, hz: (p[1] - q[1]) / l, w: spec.w }); }
     void last; return { a, b };
   };
+  // ---- ciudades pegadas: sus rondas comparten un cruce
+  for (const p of WELDS) {
+    const [A, B] = towns.map((t, i) => [Math.abs(signed(t, ...p)), i]).sort((a, b) => a[0] - b[0]).map((q) => q[1]), on = (i: number) => { let be: Edge | null = null, d0 = 1e9; for (const e of net.edges) if (e.out) { const r = resample(e.pts, 4), m = r[r.length >> 1], own = towns.map((t) => signed(t, ...m)); if (own[i] === Math.min(...own)) for (const q of r) { const d = dist(q, p); if (d < d0) { d0 = d; be = e; } } } return cut(net, be!, ...p); };
+    const a = on(A), b = on(B); for (const e of net.edges) { if (e.a === b) { e.a = a; e.pts[0] = xz(a); } if (e.b === b) { e.b = a; e.pts[e.pts.length - 1] = xz(a); } }
+  }
   LINES.forEach((L, line) => {
     const pts = resample(smooth(L.pts), L.kind === 'barrio' ? 9 : L.kind === 'pista' ? 8 : 12), as = (k: Line['kind']) => ({ ...SPEC[k], kind: k, line, high: L.high }); if (!L.then) { lay(pts, as(L.kind), L.shut, !!L.over); return; }
     const k = pts.reduce((b, q, i) => (dist(q, L.then!.at) < dist(pts[b], L.then!.at) ? i : b), 0); lay(pts.slice(0, k + 1), as(L.kind)); lay(pts.slice(k), as(L.then.kind), L.shut);
   });
   LINES.forEach((L, line) => { if (L.over) interchange(net, line, L.over, out); });
 
-  // ---- rotonda de la A-1
+  // ---- rotondas
+  for (const RING of RINGS) {
   const c = net.nodes.reduce((a, b) => (Math.hypot(b.x - RING[0], b.z - RING[1]) < Math.hypot(a.x - RING[0], a.z - RING[1]) ? b : a)), r = 33, m: P = [c.x, c.z], ring: { n: number; g: number }[] = [];
   for (const e of net.edges.filter((q) => q.a === c.id || q.b === c.id)) {
     if (e.a === c.id) e.pts.reverse(); let p = e.pts[e.pts.length - 1]; while (e.pts.length > 1 && dist(e.pts[e.pts.length - 1], m) < r) p = e.pts.pop()!;
@@ -84,13 +102,15 @@ export function buildOutskirts(net: Network, towns: P[][], blocks: Block[]): Out
   ring.sort((a, b) => b.g - a.g);
   ring.forEach((q, i) => { const t = ring[(i + 1) % ring.length]; let d = t.g - q.g; if (d >= 0) d -= 2 * Math.PI; const n = Math.ceil(-d / 0.14); net.edge(q.n, t.n, Array.from({ length: n + 1 }, (_, k): P => [m[0] + Math.cos(q.g + (d * k) / n) * r, m[1] + Math.sin(q.g + (d * k) / n) * r]), { w: 12.4, lanes: 1, oneway: true, kind: 'ronda' }); });
   const isle: P[] = Array.from({ length: 40 }, (_, k): P => { const a = (-k / 40) * 2 * Math.PI; return [m[0] + Math.cos(a) * (r - 6.2), m[1] + Math.sin(a) * (r - 6.2)]; }), I = makeBlock(blocks.length, 'P', isle, 1.2); I.isle = true; blocks.push(I);
+  }
 
   // ---- ramales sin salida de las urbanizaciones
   const tiny = new Set(LINES.map((l, i) => (l.tiny ? i : -1)));
   const samples = (e: Edge, st: number) => resample(e.pts, st), roads = net.edges.slice(first).flatMap((e) => samples(e, 8).map((p) => ({ p, e }))); let side = 1, sn = 0;
-  const shore = smooth(COAST, true, 6), sea = (x: number, z: number, d: number) => signed(shore, x, z) > -d;
+  /** Sitio donde no se puede construir: agua, humedal o dunas a menos de `d` metros. */
+  const sea = (x: number, z: number, d: number) => ashore(x, z) < d || waterAt(x, z).d < d * 0.45 || marsh(x, z) > 0.5 || dune(x, z).k > 0.3;
   const inTown = (x: number, z: number, d: number) => towns.some((t) => inside(t, x, z) || signed(t, x, z) < d);
-  for (const base of net.edges.slice(first).filter((e) => e.kind === 'barrio')) {
+  for (const base of net.edges.slice(first).filter((e) => e.kind === 'barrio' && !LINES[e.line].bare)) {
     const main = samples(base, 8), cuts: P[] = [];
     const mini = tiny.has(base.line); for (let k = mini ? 3 : 5; k < main.length - (mini ? 2 : 5); k += mini ? 5 : 7) {
       const a = main[k - 1], b = main[k + 1], L = dist(a, b) || 1;
@@ -104,7 +124,7 @@ export function buildOutskirts(net: Network, towns: P[][], blocks: Block[]): Out
   }
   // ---- parcelas con casa a los dos lados
   const near = roads.map((q) => [q.p, q.e.w / 2] as const);
-  for (const e of net.edges.slice(first)) if (e.kind === 'barrio') {
+  for (const e of net.edges.slice(first)) if (e.kind === 'barrio' && !LINES[e.line].bare) {
     const q = samples(e, 4), mini = tiny.has(e.line), list = mini ? out.units : out.houses;
     for (const sd of [-1, 1]) for (let k = 3; k < q.length - (mini ? 1 : 2); k++) {
       const l = dist(q[k - 1], q[k + 1]) || 1, tx = (q[k + 1][0] - q[k - 1][0]) / l, tz = (q[k + 1][1] - q[k - 1][1]) / l, nx = -tz * sd, nz = tx * sd, of = mini ? 10.5 : 17.5, x = q[k][0] + nx * of, z = q[k][1] + nz * of;

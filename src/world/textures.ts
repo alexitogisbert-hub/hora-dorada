@@ -424,7 +424,7 @@ export function adPanel(): THREE.Texture {
   // velero recortado en papel
   x.fillStyle = '#f2e8d2'; x.beginPath(); x.moveTo(134, 48); x.lineTo(134, 196); x.lineTo(212, 196); x.fill(); x.fillStyle = '#1f3f57'; x.beginPath(); x.moveTo(124, 72); x.lineTo(124, 196); x.lineTo(60, 196); x.fill();
   x.beginPath(); x.moveTo(44, 208); x.lineTo(222, 208); x.lineTo(196, 236); x.lineTo(72, 236); x.fill(); x.fillStyle = '#e8dfc9'; for (let k = 0; k < 9; k++) { x.beginPath(); x.arc(k * 32, 268, 16, Math.PI, 0); x.fill(); }
-  x.fillStyle = '#1f3f57'; x.font = '400 58px "Bebas Neue"'; x.fillText('SAN TELMO', 20, 338); x.font = '600 17px Overpass'; x.fillText('Regata y fiestas del puerto', 20, 366); x.fillText('Del 12 al 16 de abril', 20, 388);
+  x.fillStyle = '#1f3f57'; x.font = '400 58px "Bebas Neue"'; x.fillText('PELOURINHO', 20, 338); x.font = '600 17px Overpass'; x.fillText('Festa de Iemanjá', 20, 366); x.fillText('2 de fevereiro', 20, 388);
   x.font = '400 13px Overpass'; x.fillText('Concejalía de Fiestas', 20, 428);
   return toTexture(c, true, false);
 }

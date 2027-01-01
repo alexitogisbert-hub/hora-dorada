@@ -150,8 +150,8 @@ export class Hud {
   garage(s: SaveData, workshop: boolean, cb: { buy(k: UpgradeKey, cost: number): void; color(i: number, cost: number): void; neon(i: number, cost: number): void; close(): void }) {
     const off = workshop ? 1 - WORKSHOP_DISCOUNT : 1, price = (n: number) => Math.round((n * off) / 10) * 10;
     const cc = price(COLOR_COST), nc = price(NEON_COST);
-    const e = this.open(el('screen', `<div class="panel"><h2>${workshop ? 'Talleres Ródenas' : 'Garaje'}</h2><div class="cash">${formatMoney(s.money)}</div>
-      <p class="note">${workshop ? `Precios de taller, con el ${WORKSHOP_DISCOUNT * 100} % ya descontado.` : `En Talleres Ródenas (T en el mapa) todo sale un ${WORKSHOP_DISCOUNT * 100} % más barato.`}</p>
+    const e = this.open(el('screen', `<div class="panel"><h2>${workshop ? 'Auto Mecânica' : 'Garaje'}</h2><div class="cash">${formatMoney(s.money)}</div>
+      <p class="note">${workshop ? `Precios de taller, con el ${WORKSHOP_DISCOUNT * 100} % ya descontado.` : `En las mecánicas (T en el mapa) todo sale un ${WORKSHOP_DISCOUNT * 100} % más barato.`}</p>
       <h3>Mecánica</h3>${UPGRADES.map((u) => { const l = s[u.key], max = l >= MAX_LEVEL, c = max ? 0 : price(COSTS[l]);
         return `<div class="up"><b>${u.name}</b><small>${u.desc}. Nivel ${l} de ${MAX_LEVEL}</small><span class="val">${u.stat(l)}${max ? '' : ` <i>pasaría a ${u.stat(l + 1)}</i>`}</span><button class="btn" data-u="${u.key}" data-c="${c}" ${max || s.money < c ? 'disabled' : ''}>${max ? 'Al máximo' : formatMoney(c)}</button></div>`; }).join('')}
       <h3>Pintura <span>${formatMoney(cc)}</span></h3><div class="sw">${COLORS.map((c, i) => `<button data-col="${i}" class="${i === s.color ? 'sel' : ''}" title="${c.name}" aria-label="${c.name}" style="background:#${c.hex.toString(16).padStart(6, '0')}"></button>`).join('')}</div>

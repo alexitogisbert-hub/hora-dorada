@@ -3,13 +3,13 @@ import { SHOPS } from '../gameplay/shops';
 import type { ShopDoor } from '../world/plan';
 import { KIND_COLOR } from '../gameplay/markers';
 import type { Missions } from '../gameplay/missions';
-import { LAKE, onCove, PLACES } from '../world/map';
-import { lakeRim, river } from '../world/relief';
+import { PLACES, REGIONS } from '../world/map';
+import { biome, dune, FLOWS, mesa, POOLS } from '../world/relief';
 import { toWorld, type Frame, type P } from '../world/geo';
 import { NX, NZ, OX, OZ, STEP } from '../world/land';
 import type { CityPlan, Rect } from '../world/plan';
 
-/** Píxeles por metro de la ciudad y del resto de la isla. */
+/** Píxeles por metro de la ciudad y del resto del mapa. */
 const FINE = 1.25, WIDE = 0.62;
 interface Sheet { c: HTMLCanvasElement; ox: number; oz: number; px: number }
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
@@ -39,8 +39,8 @@ const LEGEND: [string, string, string][] = [
   [hex(KIND_COLOR.delivery), '€', 'Encargo en coche'], [hex(KIND_COLOR.package), 'P', 'Paquete a pie'], [hex(KIND_COLOR.drop), 'o', 'Entrega en curso'], [hex(KIND_COLOR.garage), WORKSHOP, 'Taller'],
   [DEST, 'pin', 'Tu destino'], [HOME, 'casa', 'Casa'], ['#ffffff', 'C', 'Tu coche'], [hex(KIND_COLOR.radar), 'R', 'Radar'], [hex(KIND_COLOR.drift), 'D', 'Zona de derrapes'],
 ];
-/** Rótulos que se ven siempre; los demás sitios aparecen al acercarse. */
-const CITIES = [{ name: 'Benji City', x: 60, z: -60 }, { name: 'Mango Bay', x: 3620, z: 430 }], TOWNS = ['San Telmo', 'Las Eras', 'Cala Chica', 'Villa Roca', 'Pico Bunji', 'Lago Grande', 'Bosque del Lince', 'Faro', 'Manglar', 'Cantera'];
+/** Rótulos que se ven siempre, las ciudades más grandes; los demás sitios aparecen al acercarse. */
+const CITIES = PLACES.filter((q) => q.big && REGIONS.some((r) => r.cars && r.name === q.name)), TOWNS = PLACES.filter((q) => q.big && !CITIES.includes(q));
 
 export class Minimap {
   readonly el = document.createElement('canvas');
@@ -51,8 +51,19 @@ export class Minimap {
   constructor(private p: CityPlan) {
     this.el.className = 'map'; this.el.width = this.el.height = 412;
     this.ctx = this.el.getContext('2d')!;
-    this.sheets = [this.sheet(p, p.limit, WIDE), ...p.lit.map((r) => this.sheet(p, r, FINE))];
+    this.ground = this.relief(p); this.sheets = [this.sheet(p, p.limit, WIDE), ...p.lit.map((r) => this.sheet(p, r, FINE))];
   }
+  /** Relieve: arena, selva, cerrado, mesetas y dunas, a partir de la malla del terreno. */
+  private relief(p: CityPlan): HTMLCanvasElement {
+    const t = document.createElement('canvas'); t.width = NX; t.height = NZ; const x = t.getContext('2d')!, img = x.createImageData(NX, NZ), { h, inland } = p.land, col = [0, 0, 0], to = (r: number, g: number, b: number, k: number) => { col[0] += (r - col[0]) * k; col[1] += (g - col[1]) * k; col[2] += (b - col[2]) * k; };
+    for (let i = 0; i < NX * NZ; i++) {
+      const d = inland[i]; if (d < -6) continue; const X = OX + (i % NX) * STEP, Z = OZ + Math.floor(i / NX) * STEP, b = biome(X, Z), s = 1 + ((h[i] - (h[i - 1] ?? h[i])) + (h[i] - (h[i - NX] ?? h[i]))) * 0.03;
+      col[0] = 74; col[1] = 78; col[2] = 46; to(98, 82, 54, b.dry); to(62, 84, 46, b.pampa); to(32, 62, 42, Math.max(b.rain, b.coast * 0.8)); to(116, 104, 92, Math.min(1, Math.max(0, h[i] - 150) / 130)); to(122, 74, 52, mesa(X, Z) * 0.8); const q = dune(X, Z); to(q.white ? 196 : 168, q.white ? 192 : 142, q.white ? 178 : 98, q.k); to(132, 118, 86, 1 - Math.max(0, Math.min(1, (d - 22) / 18)));
+      img.data.set([col[0] * s, col[1] * s, col[2] * s, Math.max(0, Math.min(1, (d + 4) / 8)) * 255], i * 4);
+    }
+    x.putImageData(img, 0, 0); return t;
+  }
+  private ground: HTMLCanvasElement;
   /** Dibuja una parte del plano a una escala. */
   private sheet(p: CityPlan, L: Rect, PX: number): Sheet {
     const M = 40, ox = L.x0 - M, oz = L.z0 - M, base = document.createElement('canvas'); base.width = (L.x1 - L.x0 + 2 * M) * PX; base.height = (L.z1 - L.z0 + 2 * M) * PX;
@@ -60,21 +71,18 @@ export class Minimap {
     const X = (x: number) => (x - ox) * PX, Z = (z: number) => (z - oz) * PX, poly = (q: P[], col: string) => { c.fillStyle = col; c.beginPath(); q.forEach(([x, z], i) => (i ? c.lineTo(X(x), Z(z)) : c.moveTo(X(x), Z(z)))); c.fill(); };
     const R = (r: Rect, col: string, f?: Frame) => { const q: P[] = [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]]; poly(f ? q.map(([x, z]) => toWorld(f, x, z)) : q, col); };
     const line = (q: P[], w: number, col: string) => { c.strokeStyle = col; c.lineWidth = w * PX; c.lineCap = c.lineJoin = 'round'; c.beginPath(); q.forEach(([x, z], i) => (i ? c.lineTo(X(x), Z(z)) : c.moveTo(X(x), Z(z)))); c.stroke(); };
-    c.fillStyle = SEA_COLOR; c.fillRect(0, 0, base.width, base.height);
-    // relieve: arena, campo y monte, a partir de la malla del terreno
-    const t = document.createElement('canvas'); t.width = NX; t.height = NZ; const x = t.getContext('2d')!, img = x.createImageData(NX, NZ), { h, inland } = p.land;
-    for (let i = 0; i < NX * NZ; i++) { const d = inland[i], k = Math.min(1, Math.max(0, h[i]) / 120), s = 1 + ((h[i] - (h[i - 1] ?? h[i])) + (h[i] - (h[i - NX] ?? h[i]))) * 0.025, m = onCove(OX + (i % NX) * STEP, OZ + Math.floor(i / NX) * STEP) ? 0 : Math.max(0, Math.min(1, (d - 26) / 20)); img.data.set([(118 + (44 + 34 * k - 118) * m) * s, (104 + (64 + 16 * k - 104) * m) * s, (76 + (48 + 14 * k - 76) * m) * s, Math.max(0, Math.min(1, (d + 4) / 8)) * 255], i * 4); }
-    x.putImageData(img, 0, 0); c.imageSmoothingQuality = 'high'; c.drawImage(t, X(OX - STEP / 2), Z(OZ - STEP / 2), NX * STEP * PX, NZ * STEP * PX);
+    c.fillStyle = SEA_COLOR; c.fillRect(0, 0, base.width, base.height); c.imageSmoothingQuality = 'high';
+    c.drawImage(this.ground, X(OX - STEP / 2), Z(OZ - STEP / 2), NX * STEP * PX, NZ * STEP * PX);
     // lago, río, bosque y parcelas
     const W = p.wild; c.fillStyle = 'rgba(28,58,34,.8)'; for (const t of W.pines) { c.beginPath(); c.arc(X(t.x), Z(t.z), 4.5 * PX, 0, 7); c.fill(); }
     for (const f of W.fields) R({ x0: -f.w / 2, x1: f.w / 2, z0: -f.d / 2, z1: f.d / 2 }, f.crop === 'surcos' ? '#54412e' : f.crop === 'pasto' ? '#56602f' : '#6d6236', f.f);
-    const N = 60, lake: P[] = Array.from({ length: N }, (_, i) => { const a = (i / N) * 6.28319, k = lakeRim(a); return [LAKE.x + Math.cos(a) * LAKE.rx * k, LAKE.z + Math.sin(a) * LAKE.rz * k]; }); poly(lake, '#1d5266'); for (let i = 1; i < river.length; i++) line([river[i - 1].p, river[i].p], river[i].w * 2, '#1d5266');
+    const web = (n: number) => '#' + [16, 8, 0].map((k) => Math.round(((n >> k) & 255) * 0.5 + [15, 42, 52][(16 - k) / 8]).toString(16).padStart(2, '0')).join(''); for (const l of POOLS) poly(l.q, web(l.tint)); for (const f of FLOWS) for (let i = 1; i < f.pts.length; i++) line([f.pts[i - 1].p, f.pts[i].p], f.pts[i].w * 2, web(f.tint));
     for (const q of p.towns) poly(q, '#8d9096'); for (const e of [...p.net.edges].sort((a, b) => (a.deck ? 1 : 0) - (b.deck ? 1 : 0))) line(e.pts, Math.max(e.w, PX < 1 ? 11 : 0) * (e.kind === 'pista' ? 0.6 : 1), e.dead ? '#6b6e74' : e.kind === 'pista' ? '#a08a66' : e.kind === 'autopista' ? '#c9a24a' : '#8d9096');
     for (const w of p.walks) poly([w.a, w.b, w.c, w.d], '#4a4840');
     for (const b of p.blocks) poly(b.kerb, b.type === 'P' || b.isle ? '#2f5236' : b.type === 'L' ? '#5c4f74' : b.type === 'Z' ? '#57544b' : '#363a42');
     for (const g of p.greens) if (!g.path) poly(g.q, '#2f5236');
     for (const b of p.buildings) R(b, '#24272e', b.f); for (const b of p.sheds) R(b, '#2c3036', b.f); for (const b of p.houses) { R(b.body, '#24272e', b.f); if (b.pool) R(b.pool, '#2d7c8c', b.f); }
-    R(p.garage.building, '#1f4a66'); return { c: base, ox, oz, px: PX };
+    for (const g of p.garages) R(g.building, '#1f4a66', g.f); return { c: base, ox, oz, px: PX };
   }
 
   draw(s: MapState) {
@@ -119,7 +127,7 @@ export class Minimap {
     c.fillStyle = '#fff'; c.font = '800 20px Overpass'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('N', nx, ny);
   }
 
-  /** Mapa de toda la isla a pantalla completa, con el norte arriba. La rueda acerca, arrastrar lo mueve y un clic marca destino (`choose` lo fija y devuelve su ruta). */
+  /** Mapa entero a pantalla completa, con el norte arriba. La rueda acerca, arrastrar lo mueve y un clic marca destino (`choose` lo fija y devuelve su ruta). */
   full(s: MapState, choose: (at: P | null) => Dest | null, close: () => void): HTMLElement {
     const e = document.createElement('div'), L = this.p.limit, v = { x: (L.x0 + L.x1) / 2, z: (L.z0 + L.z1) / 2, k: 0 }; e.className = 'screen atlas';
     e.innerHTML = `<canvas></canvas><div class="foot"><div class="key">${LEGEND.map(([, , name]) => `<span><canvas width="48" height="48"></canvas>${name}</span>`).join('')}</div><small>Clic para marcar destino o quitarlo. Rueda para acercar, arrastra para mover</small><button class="btn">Volver (M)</button></div>`;
@@ -144,7 +152,7 @@ export class Minimap {
       // rótulos, sin que se pisen
       const used: [number, number, number, number][] = s.dest ? [[X(s.dest.x), Z(s.dest.z) - 12, 12, 16]] : [], label = (name: string, x: number, z: number, px: number) => { c.font = `800 ${px}px Overpass`; const a = c.measureText(name).width / 2 + 5, b = px * 0.6, u = X(x), t = Z(z); if (used.some((q) => Math.abs(q[0] - u) < q[2] + a && Math.abs(q[1] - t) < q[3] + b)) return; used.push([u, t, a, b]); c.lineWidth = 4; c.lineJoin = 'round'; c.strokeStyle = 'rgba(10,12,16,.85)'; c.strokeText(name, u, t); c.fillStyle = '#f3f0e8'; c.fillText(name, u, t); };
       c.textAlign = 'center'; c.textBaseline = 'middle'; if (!near) for (const q of CITIES) label(q.name, q.x, q.z, 24);
-      for (const q of PLACES) if (near || TOWNS.includes(q.name)) label(q.name, q.x, q.z - (near ? 0 : 19 / k), near ? 17 : 14); // algo por encima, para no tapar las marcas
+      for (const q of near ? PLACES : TOWNS) label(q.name, q.x, q.z - (near ? 0 : 19 / k), near ? 17 : 14); // algo por encima, para no tapar las marcas
       if (s.dest) { mark(c, X(s.dest.x), Z(s.dest.z), DEST, 17, 'pin'); const km = s.dest.length / 1000, t = km < 1 ? `${Math.round(km * 100) * 10} m` : `${km.toFixed(1).replace('.', ',')} km`; c.font = '800 15px Overpass'; c.textAlign = 'left'; c.lineWidth = 4; c.strokeStyle = 'rgba(10,12,16,.85)'; c.strokeText(t, X(s.dest.x) + 17, Z(s.dest.z) - 22); c.fillStyle = DEST; c.fillText(t, X(s.dest.x) + 17, Z(s.dest.z) - 22); }
       // el jugador, encima de todo
       c.save(); c.translate(X(s.x), Z(s.z)); c.rotate(Math.PI - s.heading); c.beginPath(); c.moveTo(0, -15); c.lineTo(11, 12); c.lineTo(0, 6); c.lineTo(-11, 12); c.closePath(); c.fillStyle = s.inCar ? '#ff4a3d' : '#35e0c0'; c.fill(); c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); c.restore();

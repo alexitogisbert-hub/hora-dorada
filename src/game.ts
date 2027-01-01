@@ -29,7 +29,7 @@ import { Minimap, type Dest, type MapState } from './ui/minimap';
 import { cliffs, SEA } from './world/relief';
 import { buildCity, cullDetails, roadMeshes, type City } from './world/city';
 import type { P } from './world/geo';
-import { cityOf, PLACES } from './world/map';
+import { PLACES, REGIONS, regionOf } from './world/map';
 import { laneOf } from './world/network';
 import { createPlan, type CityPlan, type ShopDoor } from './world/plan';
 import { shopInfo } from './world/shopfronts';
@@ -202,7 +202,7 @@ export class Game {
     this.input.enabled = true; this.input.clear(); this.input.lock();
     if (this.state !== 'pause') this.rig.cut();
     this.state = 'play'; this.mapOpen = false;
-    if (first) this.hud.announce('Avenida Central', 'Conduce hasta una marca € del mapa para coger un encargo', 'var(--ink)', 5);
+    if (first) this.hud.announce('Rio de Janeiro', 'Conduce hasta una marca € del mapa para coger un encargo', 'var(--ink)', 5);
   }
   /** Detiene la partida para enseñar una pantalla encima. */
   private hold() {
@@ -210,7 +210,7 @@ export class Game {
     this.input.enabled = false; this.input.clear(); this.input.unlock();
     this.audio.suspend(true); writeSave(this.save);
   }
-  /** Mapa de la isla; la partida espera mientras se mira. */
+  /** Mapa grande; la partida espera mientras se mira. */
   private openMap() { this.hold(); this.mapOpen = true; this.hud.open(this.map.full(this.shown!, (at) => (this.dest = at && this.wayTo(...at)), () => this.play())); }
   /** Destino y camino hasta él desde donde está el jugador. En el mar se queda en la carretera más cercana. */
   private wayTo(x: number, z: number, from: { x: number; z: number } = this.shown!): Dest {
@@ -304,7 +304,7 @@ export class Game {
     draw();
   }
 
-  private get atWorkshop() { const g = this.plan.garage; return this.inCar && !this.ride && Math.hypot(this.car.x - g.x, this.car.z - g.z) < 5.5 && this.car.speed < 6; }
+  private get atWorkshop() { return this.inCar && !this.ride && this.car.speed < 6 && this.plan.garages.some((g) => Math.hypot(this.car.x - g.x, this.car.z - g.z) < 5.5); }
 
   openGarage() {
     const workshop = this.atWorkshop;
@@ -423,7 +423,7 @@ export class Game {
   private get suspect(): Suspect {
     const c = this.car, w = this.walk, b = this.inCar ? c : w; sus.x = b.x; sus.y = b.y; sus.z = b.z; sus.vx = b.vx; sus.vz = b.vz; sus.speed = b.speed; sus.inCar = this.inCar; sus.down = this.hero.down; sus.dead = this.hero.dead; sus.car = c; return sus;
   }
-  /** Detenido: multa, pierdes el coche robado y el encargo, y sales por la mañana delante de casa, en el paseo de Mango Bay o en la plaza de San Telmo. */
+  /** Detenido: multa, pierdes el coche robado y el encargo, y sales por la mañana delante de casa o del hospital más próximo. */
   private async jailed() {
     if (this.busy) return; this.busy = true; const h = this.base(), s = this.save, level = this.police.level, stolen = !!this.ride; this.board = null; this.exiting = false; this.audio.fail(); await this.dark(true); await new Promise((r) => setTimeout(r, 600));
     const fine = Math.min(s.money, Math.round((s.money * 0.15 + 150 * level) / 10) * 10); s.money -= fine; if (fine) this.hud.gain(-fine);
@@ -437,7 +437,7 @@ export class Game {
   private async wake() {
     this.busy = true; await this.dark(true); this.outside(); this.police.stash();
     const s = this.save, bill = Math.min(500, Math.round(s.money * 0.1)); s.money -= bill; if (bill) this.hud.gain(-bill);
-    const h = this.base(), where = h === this.plan.home ? 'llevado a casa' : h === this.plan.away[1] ? 'dejado en el paseo de Mango Bay' : 'dejado en la plaza de San Telmo'; this.hero.revive(this.hero.max); this.goTo(h);
+    const h = this.base(), where = 'name' in h ? `llevado al hospital de ${h.name}` : 'llevado a casa'; this.hero.revive(this.hero.max); this.goTo(h);
     this.hud.announce('Has perdido el conocimiento', bill ? `Te han atendido y ${where}. Factura: ${formatMoney(bill)}` : `Te han atendido y ${where}`, 'var(--ink)', 5); writeSave(s); this.busy = false; await this.dark(false);
   }
   /** Al pie de un acantilado no hay salida: se vuelve a la carretera más cercana. */
@@ -447,8 +447,8 @@ export class Game {
     c.w = 0; this.hud.pop('Te han sacado del agua'); this.busy = false; await this.dark(false);
   }
   private wetT = 0;
-  /** Adónde se vuelve tras una detención o un desmayo: a casa, al paseo de Mango Bay o a la plaza de San Telmo, lo que quede en esa parte de la isla. */
-  private base() { const c = cityOf(this.inCar ? this.car.x : this.walk.x); return c ? this.plan.away[c] : this.plan.home; }
+  /** Adónde se vuelve tras una detención o un desmayo: a casa o al hospital, lo que quede más cerca. */
+  private base() { const p = this.inCar ? this.car : this.walk, far = (q: { x: number; z: number }) => Math.hypot(q.x - p.x, q.z - p.z); return [this.plan.home, ...this.plan.hospitals].reduce((a, b) => (far(b) < far(a) ? b : a)); }
   private goTo(p: { x: number; z: number; h: number }) { this.walk.place(p.x, p.z); this.walk.heading = p.h; this.rig.yaw = p.h; this.rig.pitch = -0.1; this.rig.cut(1); this.person.put(this.walk); }
 
   /** Devuelve el coche a la calzada más cercana si se queda encajado. */
@@ -551,7 +551,7 @@ export class Game {
     const view = { x: who.x, z: who.z, fx: tmpV.x / fl, fz: tmpV.z / fl };
     this.traffic.update(dt, c, this.strays, this.ride ? o : null, view); this.police.update(dt, this.suspect, view); if (this.busy) return;
 
-    if (who.y < SEA + 0.3 && cliffs(who.z) > 0.2 && this.plan.land.coast(who.x, who.z) < 1) { if ((this.wetT += dt) > 2) { void this.rescue(); return; } } else this.wetT = 0;
+    if (who.y < SEA + 0.3 && cliffs(who.x, who.z) > 0.2 && this.plan.land.coast(who.x, who.z) < 1) { if ((this.wetT += dt) > 2) { void this.rescue(); return; } } else this.wetT = 0;
     if (this.inCar) this.scoreDriving(dt);
     this.combo.update(dt);
     this.missions.update(dt, { x: who.x, y: who.y, z: who.z, inCar: this.inCar, kmh: c.kmh });
@@ -565,7 +565,7 @@ export class Game {
 
     // aviso al entrar en un barrio
     const at = PLACES.find((q) => ((who.x - q.x) / q.rx) ** 2 + ((who.z - q.z) / q.rz) ** 2 < 1)?.name ?? null; this.placeT -= dt;
-    if (at && at !== this.where && this.placeT <= 0 && !this.police.level) { if (this.where !== '') { this.hud.announce(at, who.x < 1165 && who.z > -1000 ? 'Benji City' : who.x > 2780 && who.z > -640 ? 'Mango Bay' : 'Isla Bunji', 'var(--ink)', 2.6); this.placeT = 20; } this.where = at; } else if (this.where === '') this.where = at ?? 'fuera';
+    if (at && at !== this.where && this.placeT <= 0 && !this.police.level) { if (this.where !== '') { const r = REGIONS[regionOf(who.x, who.z)]; this.hud.announce(at, who.x > r.x0 && who.x < r.x1 && who.z > r.z0 && who.z < r.z1 && at !== r.name ? r.name : 'Brasil', 'var(--ink)', 2.6); this.placeT = 20; } this.where = at; } else if (this.where === '') this.where = at ?? 'fuera';
 
     if (this.inCar) this.rig.car(dt, c, i); else this.rig.foot(dt, this.walk, this.person, i);
   }

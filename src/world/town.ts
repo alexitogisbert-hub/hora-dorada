@@ -1,7 +1,8 @@
-/** Traza las ciudades: celdas de Voronoi con tramas distintas por barrio, avenidas curvas y una retícula central ya fija. */
+/** Traza las ciudades: celdas de Voronoi con tramas distintas por barrio y avenidas curvas. Brasília va aparte, con arcos y radios. */
 import { area, centroid, clip, dist, inside, resample, round, segDist, shrink, smooth, type P } from './geo';
 import { hash } from './geo';
-import type { BlockKind, Town, Zone } from './map';
+import { BRASILIA, BSB, type BlockKind, type Town, type Zone } from './map';
+import { ashore } from './land';
 import type { Edge, Network } from './network';
 
 export interface Block {
@@ -13,44 +14,26 @@ export interface Block {
   x0: number; z0: number; x1: number; z1: number;
   /** Ancho de la acera. */
   walk: number;
-  /** Manzana de la retícula central (se conserva tal cual). */
-  core: boolean;
   /** Ciudad a la que pertenece (las isletas de carretera, a ninguna). */
   town?: Town;
   /** Isleta de rotonda. */
   isle?: boolean;
 }
-export interface CoreGrid { xs: number[]; zs: number[]; wx: number[]; wz: number[]; has: (i: number, j: number) => boolean }
 
 const WIDTH = { st: 13.4, av: 20.4, pe: 15.2, old: 9.4, round: 12.4 };
 interface Cell { v: number[]; type: BlockKind; rnd: boolean }
 
-export function makeBlock(id: number, type: BlockKind, sharp: P[], walk: number, core = false): Block {
+export function makeBlock(id: number, type: BlockKind, sharp: P[], walk: number): Block {
   const kerb = round(sharp, 4), lot = shrink(sharp, () => walk), xs = kerb.map((p) => p[0]), zs = kerb.map((p) => p[1]);
-  return { id, type, kerb, lot, sharp, walk, core, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+  return { id, type, kerb, lot, sharp, walk, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
 }
 
-/** Puntos semilla junto a la retícula: simétricos respecto a su borde, para que la trama encaje cruce con cruce. */
-function rim(g: CoreGrid) {
-  const real: P[] = [], fake: P[] = [], { xs, zs } = g, mirror = (s0: number, n: number[]) => { const o = [s0]; for (const k of n) o.push(2 * k - o[o.length - 1]); return o; };
-  const dx = 58, dz = 60, X = mirror(xs[2] - dx, [xs[2], xs[3], xs[4], xs[5]]), Z = mirror(zs[2] - dz, [zs[2], zs[3], zs[4], zs[5]]);
-  const L = 2 * xs[1] - X[0], R = 2 * xs[6] - X[4], U = 2 * zs[1] - Z[0], D = 2 * zs[6] - Z[4];
-  const inn = (x: number, z: number) => { let i = 0, j = 0; while (i < 7 && x > xs[i + 1]) i++; while (j < 7 && z > zs[j + 1]) j++; return g.has(i, j); };
-  for (const x of [L, ...X, R]) for (const z of [U, ...Z, D]) (inn(x, z) ? fake : real).push([x, z]);
-  // franja del paseo marítimo, al otro lado de la avenida
-  for (const z of [U, ...Z, D]) real.push([2 * (xs[1] - 2 * (xs[1] - L)) - L, z]);
-  return { real, fake };
-}
-
-export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid | null, typ: (x: number, z: number, t: BlockKind, r: number) => BlockKind, coreType?: (i: number, j: number) => BlockKind) {
-  const n0 = (T.sharp ?? 1) - 1, loop = n0 ? [...T.out.slice(0, n0), ...smooth([...T.out.slice(n0), T.out[0]], false, 10)] : smooth(T.out, true, 10).concat([T.out[0]]);
-  const outline = resample(loop, 34).slice(0, -1), O = area(outline) > 0 ? outline : outline.reverse();
+export function buildTown(net: Network, T: Town, blocks: Block[], typ: (x: number, z: number, t: BlockKind, r: number) => BlockKind) {
+  const outline = resample(smooth(T.out, true, 10).concat([T.out[0]]), 34).slice(0, -1), O = area(outline) > 0 ? outline : outline.reverse();
   const R = (a: number, b: number) => hash(a + T.seed * 13.7, b - T.seed * 5.1), av = T.av.map((p) => smooth(p, false, 12)), avS = T.av.map((p) => resample(smooth(p, false, 12), 6));
-  const S: { p: P; t?: BlockKind; rnd?: boolean }[] = [], fake: P[] = [];
+  const S: { p: P; t?: BlockKind; rnd?: boolean }[] = [];
   const far = (q: Zone, x: number, z: number) => Math.hypot(q.c[0] - x, q.c[1] - z) / (q.w ?? 1), zone = (x: number, z: number): Zone => T.zones.reduce((a, b) => (far(b, x, z) < far(a, x, z) ? b : a));
-  const inCore = (x: number, z: number, m: number) => { if (!core) return false; for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) if (core.has(i, j) && x > core.xs[i] - m && x < core.xs[i + 1] + m && z > core.zs[j] - m && z < core.zs[j + 1] + m) return true; return false; };
-  if (core) { const r = rim(core); for (const p of r.real) if (inside(O, p[0], p[1])) S.push({ p }); fake.push(...r.fake); }
-  const add = (x: number, z: number, m: number) => { if (!inside(O, x, z) || inCore(x, z, 34) || T.set?.some((q) => Math.hypot(q.p[0] - x, q.p[1] - z) < q.r) || S.some((q) => (q.p[0] - x) ** 2 + (q.p[1] - z) ** 2 < m * m)) return; S.push({ p: [x, z] }); };
+  const add = (x: number, z: number, m: number) => { if (!inside(O, x, z) || T.set?.some((q) => Math.hypot(q.p[0] - x, q.p[1] - z) < q.r) || S.some((q) => (q.p[0] - x) ** 2 + (q.p[1] - z) ** 2 < m * m)) return; S.push({ p: [x, z] }); };
   for (const r of T.round ?? []) S.push({ p: r, t: 'Z', rnd: true });
   for (const q of T.set ?? []) S.push({ p: q.p, t: q.t });
   for (const p of avS) {
@@ -65,10 +48,8 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
   }
 
   // ---- celdas
-  const all = [...S.map((s) => s.p), ...fake], V: P[] = [], hashV = new Map<string, number[]>();
+  const all = S.map((s) => s.p), V: P[] = [], hashV = new Map<string, number[]>();
   const vid = (p: P) => { const i = Math.round(p[0] / 3), j = Math.round(p[1] / 3); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (const k of hashV.get(`${i + a},${j + b}`) ?? []) if (dist(V[k], p) < 1.6) return k; V.push(p); const key = `${i},${j}`; hashV.has(key) ? hashV.get(key)!.push(V.length - 1) : hashV.set(key, [V.length - 1]); return V.length - 1; };
-  const fixed = new Set<number>(), coreNode = new Map<string, number>();
-  if (core) for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) if ([[-1, -1], [0, -1], [-1, 0], [0, 0]].some(([a, b]) => core.has(i + a, j + b))) { const k = vid([core.xs[i], core.zs[j]]); fixed.add(k); coreNode.set(`${i},${j}`, k); }
   let cells: Cell[] = [];
   S.forEach((s, i) => {
     let q = O;
@@ -79,32 +60,27 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
   });
   const tidy = () => { for (const c of cells) c.v = c.v.filter((k, i) => k !== c.v[(i + 1) % c.v.length]); cells = cells.filter((c) => new Set(c.v).size > 2); };
   /** Mete en cada lado los cruces de los vecinos que caen encima. */
-  const split = () => { const used = [...new Set([...cells.flatMap((c) => c.v), ...fixed])]; for (const c of cells) { const o: number[] = []; c.v.forEach((a, i) => { const b = c.v[(i + 1) % c.v.length], A = V[a], B = V[b], l = dist(A, B); o.push(a); const on = used.filter((k) => k !== a && k !== b && !c.v.includes(k) && segDist(V[k][0], V[k][1], A, B) < 1.5).map((k) => [dist(A, V[k]), k]).filter(([d]) => d < l).sort((x, y) => x[0] - y[0]); for (const [, k] of on) o.push(k); }); c.v = o; } };
+  const split = () => { const used = [...new Set(cells.flatMap((c) => c.v))]; for (const c of cells) { const o: number[] = []; c.v.forEach((a, i) => { const b = c.v[(i + 1) % c.v.length], A = V[a], B = V[b], l = dist(A, B); o.push(a); const on = used.filter((k) => k !== a && k !== b && !c.v.includes(k) && segDist(V[k][0], V[k][1], A, B) < 1.5).map((k) => [dist(A, V[k]), k]).filter(([d]) => d < l).sort((x, y) => x[0] - y[0]); for (const [, k] of on) o.push(k); }); c.v = o; } };
   tidy(); split();
   // junta los cruces demasiado próximos
   const min = (p: P) => (zone(p[0], p[1]).t === 'O' ? 20 : 27);
   for (let guard = 0; guard < 4000; guard++) {
     let best = 1e9, x = -1, y = -1;
-    for (const c of cells) for (let i = 0; i < c.v.length; i++) { const a = c.v[i], b = c.v[(i + 1) % c.v.length], l = dist(V[a], V[b]) / min(V[a]); if (l < 1 && l < best && !(fixed.has(a) && fixed.has(b))) { best = l; x = a; y = b; } }
+    for (const c of cells) for (let i = 0; i < c.v.length; i++) { const a = c.v[i], b = c.v[(i + 1) % c.v.length], l = dist(V[a], V[b]) / min(V[a]); if (l < 1 && l < best) { best = l; x = a; y = b; } }
     if (x < 0) break;
-    if (fixed.has(y)) [x, y] = [y, x];
-    if (!fixed.has(x)) { const rim = (k: number) => +(O.some((p, i) => segDist(V[k][0], V[k][1], p, O[(i + 1) % O.length]) < 1)); const [rx, ry] = [rim(x), rim(y)], t = rx === ry ? 0.5 : rx ? 0 : 1; V[x] = [V[x][0] + (V[y][0] - V[x][0]) * t, V[x][1] + (V[y][1] - V[x][1]) * t]; }
+    { const rim = (k: number) => +(O.some((p, i) => segDist(V[k][0], V[k][1], p, O[(i + 1) % O.length]) < 1)); const [rx, ry] = [rim(x), rim(y)], t = rx === ry ? 0.5 : rx ? 0 : 1; V[x] = [V[x][0] + (V[y][0] - V[x][0]) * t, V[x][1] + (V[y][1] - V[x][1]) * t]; }
     for (const c of cells) c.v = c.v.map((k) => (k === y ? x : k)); tidy();
   }
   // rotondas: sus cruces, sobre una circunferencia
-  const arcs = new Map<string, P[]>(), key = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`), ringKeys = new Map<string, [number, number]>();
+  const arcs = new Map<string, P[]>(), ringKeys = new Map<string, [number, number]>();
   for (const c of cells) if (c.rnd) {
     const m = centroid(c.v.map((k) => V[k])), r = Math.max(30, c.v.reduce((s, k) => s + dist(V[k], m), 0) / c.v.length);
     for (const k of c.v) { const d = dist(V[k], m) || 1; V[k] = [m[0] + ((V[k][0] - m[0]) / d) * r, m[1] + ((V[k][1] - m[1]) / d) * r]; }
     if (area(c.v.map((k) => V[k])) < 0) c.v.reverse();
     c.v.forEach((a, i) => { const b = c.v[(i + 1) % c.v.length], p0 = Math.atan2(V[a][1] - m[1], V[a][0] - m[0]); let d = Math.atan2(V[b][1] - m[1], V[b][0] - m[0]) - p0; while (d > 0) d -= 2 * Math.PI; const n = Math.max(3, Math.ceil(-d / 0.16)); arcs.set(key(a, b), Array.from({ length: n + 1 }, (_, k): P => [m[0] + Math.cos(p0 + (d * k) / n) * r, m[1] + Math.sin(p0 + (d * k) / n) * r])); ringKeys.set(key(a, b), [a, b]); });
   }
-  if (core) for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) if (core.has(i, j)) cells.push({ v: [[i, j], [i, j + 1], [i + 1, j + 1], [i + 1, j]].map(([a, b]) => coreNode.get(`${a},${b}`)!), type: coreType!(i, j), rnd: false });
-
-  // ---- tramos
-  const E = new Map<string, { a: number; b: number; n: number }>();
-  for (const c of cells) c.v.forEach((a, i) => { const b = c.v[(i + 1) % c.v.length], k = key(a, b), e = E.get(k); if (e) e.n++; else E.set(k, { a, b, n: 1 }); });
-  const adj = new Map<number, number[]>(); for (const e of E.values()) for (const [a, b] of [[e.a, e.b], [e.b, e.a]]) adj.has(a) ? adj.get(a)!.push(b) : adj.set(a, [b]);
+  // ---- avenidas
+  const adj = links(tally(cells));
   const avenue = new Set<string>(), near = (p: P) => [...adj.keys()].reduce((x, y) => (dist(V[y], p) < dist(V[x], p) ? y : x));
   av.forEach((line, li) => {
     const pts = avS[li], dev = (p: P) => pts.reduce((m, q) => Math.min(m, dist(p, q)), 1e9), loop = dist(pts[0], pts[pts.length - 1]) < 2, stops = (loop ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1]).map((t) => near(pts[Math.round(t * (pts.length - 1))])); void line;
@@ -117,15 +93,24 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
   const width = (k: string, a: number, b: number, n: number): Partial<Edge> & { w: number } => {
     const m: P = [(V[a][0] + V[b][0]) / 2, (V[a][1] + V[b][1]) / 2], z = zone(m[0], m[1]);
     if (ringKeys.has(k)) return { w: WIDTH.round, lanes: 1, oneway: true, kind: 'avenida' };
-    if (core && fixed.has(a) && fixed.has(b)) { const vert = Math.abs(V[a][0] - V[b][0]) < 0.1, w = vert ? core.wx[core.xs.findIndex((x) => Math.abs(x - V[a][0]) < 0.1)] : core.wz[core.zs.findIndex((x) => Math.abs(x - V[a][1]) < 0.1)]; return w > 18 ? { w, lanes: 2, parking: true, kind: 'avenida' } : { w, lanes: 1, parking: true }; }
     if (T.small && n === 1) return { w: 11, lanes: 1, out: { side: 1, w: 3 } };
     if (T.small && avenue.has(k)) return { w: WIDTH.st, lanes: 1, parking: true };
     if (avenue.has(k)) return { w: WIDTH.av, lanes: 2, parking: true, kind: 'avenida' };
-    if (n === 1) { const sea = T.front?.(m[0], m[1]); return { w: WIDTH.pe, lanes: 2, kind: 'avenida', out: { side: 1, w: sea ? 11 : 4 } }; }
+    if (n === 1) { return { w: WIDTH.pe, lanes: 2, kind: 'avenida', out: { side: 1, w: T.front && ashore(m[0], m[1]) < 110 ? 11 : 4 } }; }
     if (z.t === 'O') return { w: WIDTH.old, lanes: 1 };
     return { w: WIDTH.st, lanes: 1, parking: z.t !== 'I' };
   };
-  const spec = new Map([...E].map(([k, e]) => [k, width(k, e.a, e.b, e.n)]));
+  layout(net, T, blocks, V, cells, width, arcs, ringKeys); return O;
+}
+
+const key = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
+/** Tramos entre celdas y a cuántas toca cada uno. */
+const tally = (cells: Cell[]) => { const E = new Map<string, { a: number; b: number; n: number }>(); for (const c of cells) c.v.forEach((a, i) => { const b = c.v[(i + 1) % c.v.length], k = key(a, b), e = E.get(k); if (e) e.n++; else E.set(k, { a, b, n: 1 }); }); return E; };
+const links = (E: ReturnType<typeof tally>) => { const adj = new Map<number, number[]>(); for (const e of E.values()) for (const [a, b] of [[e.a, e.b], [e.b, e.a]]) adj.has(a) ? adj.get(a)!.push(b) : adj.set(a, [b]); return adj; };
+
+/** Convierte las celdas en manzanas y sus lados en calles de la red. */
+function layout(net: Network, T: Town, blocks: Block[], V: P[], cells: Cell[], width: (k: string, a: number, b: number, n: number) => Partial<Edge> & { w: number }, arcs = new Map<string, P[]>(), ringKeys = new Map<string, [number, number]>()) {
+  const E = tally(cells), adj = links(E), spec = new Map([...E].map(([k, e]) => [k, width(k, e.a, e.b, e.n)]));
 
   // ---- manzanas
   for (const c of cells) {
@@ -133,7 +118,7 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
     const pts: P[] = [], d: number[] = [];
     v.forEach((a, i) => { const b = v[(i + 1) % v.length], k = key(a, b), w = spec.get(k)!.w / 2, arc = arcs.get(k); let q: P[] = [V[a], V[b]]; if (arc) q = dist(arc[0], V[a]) < 0.01 ? arc : arc.slice().reverse(); for (let s = 0; s < q.length - 1; s++) { pts.push(q[s]); d.push(w); } });
     const sharp = shrink(pts, (i) => d[i]); if (sharp.length < 3 || area(sharp) < 60) continue;
-    const old = c.type === 'O' || !!T.small, b = makeBlock(blocks.length, area(sharp) < (old ? 330 : 700) && c.type !== 'G' ? 'Z' : c.type, sharp, old ? 2.6 : 4, fixed.size > 0 && v.length === 4 && v.every((k) => fixed.has(k)));
+    const old = c.type === 'O' || !!T.small, b = makeBlock(blocks.length, area(sharp) < (old ? 330 : 700) && c.type !== 'G' ? 'Z' : c.type, sharp, old ? 2.6 : 4);
     b.town = T; if (c.rnd) b.isle = true; blocks.push(b);
   }
 
@@ -148,5 +133,32 @@ export function buildTown(net: Network, T: Town, blocks: Block[], core: CoreGrid
     if (s.out) { const own = cells.find((c) => c.v.some((x, i) => (x === e.a && c.v[(i + 1) % c.v.length] === e.b) || (x === e.b && c.v[(i + 1) % c.v.length] === e.a)))!, m = centroid(own.v.map((q) => V[q])), a = V[line[0]], b = V[line[1]]; if ((b[0] - a[0]) * (m[1] - a[1]) - (b[1] - a[1]) * (m[0] - a[0]) > 0) line.reverse(); }
     net.edge(idOf(line[0]), idOf(line[line.length - 1]), line.map((q) => V[q]), s);
   }
-  return O;
+}
+
+/**
+ * Brasília: dos alas de supermanzanas entre arcos, cortadas por radios, y el Eje Monumental de oeste a este.
+ * Devuelve el contorno del casco.
+ */
+export function buildBrasilia(net: Network, blocks: Block[]): P[] {
+  const [cx, cz] = BSB, RS = [336, 421, 506], AX = 28.5, ED = 72, XS = [3050, 3140], XE = [3500], V: P[] = [], cells: Cell[] = [];
+  const vid = (p: P) => { const k = V.findIndex((q) => dist(q, p) < 1); return k >= 0 ? k : V.push(p) - 1; }, deg = (a: number) => (a * Math.PI) / 180, on = (r: number, a: number): P => [cx + Math.cos(a) * r, cz + Math.sin(a) * r];
+  /** Trozo de arco, con un punto cada 3° como mucho. */
+  const arc = (r: number, a: number, b: number): P[] => { const n = Math.max(1, Math.ceil(Math.abs(b - a) / deg(3.2))); return Array.from({ length: n + 1 }, (_, k) => on(r, a + ((b - a) * k) / n)); };
+  const put = (type: BlockKind, ...sides: P[][]) => { const v = sides.flat().map(vid).filter((k, i, l) => k !== l[(i + 1) % l.length]); cells.push({ v, type, rnd: false }); };
+  for (const s of [-1, 1]) { // alas: la norte y la sur
+    const cut = (r: number) => [Math.asin(ED / r), deg(23.5), deg(34.2), deg(45)].map((a) => a * s), A = RS.map(cut);
+    for (let i = 0; i < 2; i++) for (let k = 0; k < 3; k++) put(s > 0 && i === 0 && k === 2 ? 'G' : (k + i) % 3 === 2 ? 'R' : 'S', arc(RS[i], A[i][k], A[i][k + 1]), arc(RS[i + 1], A[i + 1][k + 1], A[i + 1][k]));
+  }
+  // el eje: césped en medio y una franja edificada a cada lado
+  const lines = [...XS.map((x) => (z0: number, z1: number): P[] => [[x, cz + z0], [x, cz + z1]]), ...RS.map((r) => (z0: number, z1: number) => arc(r, Math.asin(z0 / r), Math.asin(z1 / r))), ...XE.map((x) => (z0: number, z1: number): P[] => [[x, cz + z0], [x, cz + z1]])];
+  for (let i = 1; i < lines.length; i++) for (const [z0, z1, t] of [[-ED, -AX, 'S'], [-AX, AX, 'E'], [AX, ED, 'S']] as [number, number, BlockKind][]) put(t, lines[i - 1](z0, z1), lines[i](z1, z0));
+  const out = (x: number, z: number) => Math.hypot(x - cx, z - cz);
+  layout(net, BRASILIA, blocks, V, cells, (_k, a, b, n) => {
+    const A = V[a], B = V[b], eixo = Math.abs(out(...A) - RS[1]) < 1 && Math.abs(out(...B) - RS[1]) < 1, axis = Math.abs(Math.abs(A[1] - cz) - AX) < 1 && Math.abs(A[1] - B[1]) < 1;
+    return eixo || axis ? { w: WIDTH.av, lanes: 2, kind: 'avenida' } : n === 1 ? { w: WIDTH.pe, lanes: 2, kind: 'avenida', out: { side: 1, w: 4 } } : { w: WIDTH.st, lanes: 1, parking: true };
+  });
+  // contorno: los lados que tocan a una sola celda, encadenados
+  const next = new Map<number, number>(), E = tally(cells); for (const c of cells) { const v = area(c.v.map((k) => V[k])) < 0 ? c.v.slice().reverse() : c.v; v.forEach((a, i) => { const b = v[(i + 1) % v.length]; if (E.get(key(a, b))!.n === 1) next.set(a, b); }); }
+  const first = next.keys().next().value!, loop = [first]; for (let k = next.get(first)!; k !== first && loop.length < 999; k = next.get(k)!) loop.push(k);
+  return loop.map((k) => V[k]);
 }

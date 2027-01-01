@@ -2,9 +2,10 @@
 import { within } from '../core/collision';
 import { clamp, type Rng } from '../core/util';
 import { centroid, clip, dist, frame, overlap, signed, toLocal, toWorld, type Frame, type P } from './geo';
-import { PLAZA, TELMO, type BlockKind } from './map';
+import { HOME, type BlockKind } from './map';
 import type { Edge } from './network';
 import { addBox, addPole, addTurned, bollardRow, CURB, lamp, makeBuilding, Style, type Building, type CityPlan, type PropAt, type Rect } from './plan';
+import { addStairs } from './stairs';
 import { addChurch } from './suburbs';
 import type { Block } from './town';
 
@@ -50,9 +51,9 @@ function free(lot: P[], taken: P[][], x: number, z: number, nx: number, nz: numb
 interface Mix { w: [number, number]; d: [number, number]; floors: [number, number]; shop: number; gap: number }
 const MIX: Record<string, Mix> = {
   R: { w: [13, 24], d: [12, 16], floors: [2, 5], shop: 0.3, gap: 0.45 }, B: { w: [17, 32], d: [14, 20], floors: [4, 9], shop: 0.8, gap: 0.3 },
-  T: { w: [28, 42], d: [22, 30], floors: [11, 20], shop: 1, gap: 0.5 }, M: { w: [14, 26], d: [12, 17], floors: [1, 6], shop: 0.45, gap: 0.4 }, H: { w: [26, 40], d: [17, 24], floors: [7, 15], shop: 1, gap: 0.5 }, O: { w: [7, 13], d: [8.5, 12], floors: [1, 3], shop: 0.45, gap: 0.2 },
+  T: { w: [28, 42], d: [22, 30], floors: [11, 20], shop: 1, gap: 0.5 }, S: { w: [38, 60], d: [11, 13], floors: [5, 6], shop: 0, gap: 0.9 }, M: { w: [14, 26], d: [12, 17], floors: [1, 6], shop: 0.45, gap: 0.4 }, H: { w: [26, 40], d: [17, 24], floors: [7, 15], shop: 1, gap: 0.5 }, O: { w: [7, 13], d: [8.5, 12], floors: [1, 3], shop: 0.45, gap: 0.2 },
 };
-const styles = (t: BlockKind) => (t === 'T' ? [Style.Glass, Style.Glass, Style.Office, Style.Deco] : t === 'R' ? [Style.Brick, Style.Stucco, Style.Stucco, Style.Deco] : t === 'M' ? [Style.Stucco, Style.Stucco, Style.Deco, Style.Concrete] : t === 'H' ? [Style.Stucco, Style.Stucco, Style.Deco] : t === 'O' ? [Style.Stucco, Style.Stucco, Style.Stucco, Style.Brick] : [Style.Brick, Style.Concrete, Style.Stucco, Style.Office, Style.Deco, Style.Glass]);
+const styles = (t: BlockKind) => (t === 'T' ? [Style.Glass, Style.Glass, Style.Office, Style.Deco] : t === 'R' ? [Style.Brick, Style.Stucco, Style.Stucco, Style.Deco] : t === 'M' ? [Style.Stucco, Style.Stucco, Style.Deco, Style.Concrete] : t === 'H' ? [Style.Stucco, Style.Stucco, Style.Deco] : t === 'S' ? [Style.Concrete, Style.Concrete, Style.Office, Style.Stucco] : t === 'O' ? [Style.Stucco, Style.Stucco, Style.Stucco, Style.Brick] : [Style.Brick, Style.Concrete, Style.Stucco, Style.Office, Style.Deco, Style.Glass]);
 
 export function fillBlock(p: CityPlan, b: Block, rng: Rng) {
   if (b.isle) return isle(p, b);
@@ -62,7 +63,9 @@ export function fillBlock(p: CityPlan, b: Block, rng: Rng) {
   if (b.type === 'L') return lot(p, b, rng);
   if (b.type === 'I') return yard(p, b, rng);
   if (b.type === 'C') return church(p, b);
-  const m = MIX[b.type] ?? MIX.B, S = styles(b.type), taken: P[][] = [], L = linesOf(b.lot).sort((a, c) => c.len - a.len), before = p.buildings.length; let gaps = 0;
+  if (b.type === 'G') return workshop(p, b);
+  if (b.type === 'E') { p.greens.push({ q: b.lot, path: false }); return; }
+  const m = MIX[b.type] ?? MIX.B, S = styles(b.type), taken: P[][] = [], L = linesOf(b.lot).sort((a, c) => c.len - a.len), before = p.buildings.length; let gaps = 0, climb = false;
   for (const { f, len } of L) {
     const nx = -f.s, nz = -f.c, D: number[] = [], n = Math.floor(len);
     for (let k = 0; k <= n; k++) { const [x, z] = toWorld(f, Math.min(len - 0.05, Math.max(0.05, k)), 0); D.push(free(b.lot, taken, x, z, nx, nz)); }
@@ -73,17 +76,17 @@ export function fillBlock(p: CityPlan, b: Block, rng: Rng) {
       let t = a, cut = e - a > 46 && gaps < 2 && rng.chance(m.gap) ? a + Math.floor((e - a) * rng.range(0.35, 0.65)) : -1;
       while (e - t >= m.w[0] * 0.6) {
         if (cut >= 0 && t >= cut) { // paso peatonal al patio
-          const [ax, az] = toWorld(f, t, -0.5), [bx, bz] = toWorld(f, t + 4, -0.5); bollardRow(p, ax, az, bx, bz); gaps++;
-          const [sx, sz] = toWorld(f, t + 2, -m.d[1] - 2.5); if (D[t + 2] > m.d[1] + 5) p.footSpots.push({ x: sx, z: sz, y: CURB, kind: 'callejón' });
-          t += 4; cut = -1; continue;
+          climb = b.type !== 'T' && b.type !== 'S' && b.type !== 'H' && rng.chance(0.6); const g = climb ? 6 : 4, [ax, az] = toWorld(f, t, -0.5), [bx, bz] = toWorld(f, t + g, -0.5); bollardRow(p, ax, az, bx, bz); gaps++;
+          const [sx, sz] = toWorld(f, t + 1.6, -m.d[1] - 2.5); if (D[t + 2] > m.d[1] + 5) p.footSpots.push({ x: sx, z: sz, y: CURB, kind: 'callejón' });
+          t += g; cut = -1; continue;
         }
         let w = Math.round(rng.range(m.w[0], m.w[1])), stop = cut >= 0 && cut > t ? cut : e; if (stop - t - w < m.w[0] * 0.75) w = stop - t;
         if (w < m.w[0] * 0.55) { if (stop === cut) { t = cut; continue; } break; }
         let d = rng.range(m.d[0], m.d[1]); for (let k = t; k <= t + w; k++) d = Math.min(d, D[k] - 0.02);
         const r: Rect = { x0: t, x1: t + w, z0: -d, z1: 0 }, q = quadOf(f, r);
         if (d >= min && !taken.some((o) => overlap(o, q, 0.12))) {
-          const tall = b.type === 'T' || (b.type === 'B' && w > 24 && d > 16 && rng.chance(0.16));
-          makeBuilding(p, r, tall ? (b.type === 'T' && b.town?.name === 'Mango Bay' ? rng.int(16, 31) : rng.int(10, 19)) : rng.int(...m.floors), rng.pick(tall ? styles('T') : S), rng, { f, block: b.id, tower: tall, shop: rng.chance(m.shop) }); taken.push(q);
+          const tall = b.type === 'T' || (!climb && b.type === 'B' && w > 24 && d > 16 && rng.chance(0.16));
+          const high = b.town?.tall ?? [9, 16], bd = makeBuilding(p, r, tall ? rng.int(...high) : climb ? rng.int(1, 3) : rng.int(...m.floors), rng.pick(tall ? styles('T') : S), rng, { f, block: b.id, tower: tall, shop: rng.chance(m.shop) }); taken.push(q); if (climb && d > 8.6) addStairs(p, bd, -1, rng); climb = false;
         }
         t += w;
       }
@@ -141,33 +144,35 @@ function plaza(p: CityPlan, b: Block) {
     const bz = big ? 10 : 5.6, bx = big ? 14 : 6; if (ok(bx * sx, bz * sz, 1)) bench(p, ...toWorld(g, bx * sx, bz * sz), g.a + (sz > 0 ? 0 : Math.PI));
     const [lx, lz] = big ? [9 * sx, 20 * sz] : [10 * sx, 3 * sz]; if (ok(lx, lz, 0.8) && (big || sx === sz)) { const [x, z] = toWorld(g, lx, lz); lamp(p, x, z, Math.atan2(cx - x, cz - z)); }
   }
-  for (const [x, z] of b.town === TELMO ? [[7, 9], [-8, -8]] : big ? [[24, 20], [-24, -26]] : []) if (ok(x, z, 1)) { const [wx, wz] = toWorld(g, x, z); p.footSpots.push({ x: wx, z: wz, y: CURB, kind: 'plaza' }); }
+  for (const [x, z] of b.town?.tiled ? [[7, 9], [-8, -8]] : big ? [[24, 20], [-24, -26]] : []) if (ok(x, z, 1)) { const [wx, wz] = toWorld(g, x, z); p.footSpots.push({ x: wx, z: wz, y: CURB, kind: 'plaza' }); }
 }
 
 function lot(p: CityPlan, b: Block, rng: Rng) {
-  const { f, hx, hz } = inner(b.lot, 0.4), name = b.town?.lots.find((n) => p.driftZones.every((z) => z.name !== n)); if (Math.min(hx, hz) < 14 || !name) return b.type === 'L' && Math.min(hx, hz) < 14 ? plaza(p, b) : park(p, b, rng);
+  const { f, hx, hz } = inner(b.lot, 0.4), name = b.town?.lots?.find((n) => p.driftZones.every((z) => z.name !== n)); if (Math.min(hx, hz) < 14 || !name) return b.type === 'L' && Math.min(hx, hz) < 14 ? plaza(p, b) : park(p, b, rng);
   p.driftZones.push({ f, x0: -hx, x1: hx, z0: -hz, z1: hz, name });
   // dos báculos centrales: obstáculos alrededor de los que derrapar
   for (const s of [-1, 1]) { const [x, z] = toWorld(f, s * Math.min(15, hx * 0.45), 0); p.lamps.push({ x, z, r: f.a - (s * Math.PI) / 2, s: 1.25, y: CURB }); addPole(p, x, z, 0.35, 8); }
   const [x, z] = toWorld(f, -hx + 1.5, rng.range(-hz + 4, hz - 4)); p.footSpots.push({ x, z, y: CURB, kind: 'callejón' });
 }
 
-/** La iglesia de San Telmo, mirando a la plaza. */
+/** La iglesia del casco antiguo, mirando a su plaza. */
 function church(p: CityPlan, b: Block) {
-  const { f, hx, hz } = inner(b.lot, 1), a = [0, 1, 2, 3].map((k) => f.a + (k * Math.PI) / 2).sort((u, v) => dist(toWorld(frame(f.x, f.z, u), 0, 20), PLAZA) - dist(toWorld(frame(f.x, f.z, v), 0, 20), PLAZA))[0], odd = Math.abs(Math.sin(a - f.a)) > 0.5, [w, d] = odd ? [hz, hx] : [hx, hz];
+  const PLAZA = b.town?.set?.find((q) => q.t === 'Z')?.p ?? HOME, { f, hx, hz } = inner(b.lot, 1), a = [0, 1, 2, 3].map((k) => f.a + (k * Math.PI) / 2).sort((u, v) => dist(toWorld(frame(f.x, f.z, u), 0, 20), PLAZA) - dist(toWorld(frame(f.x, f.z, v), 0, 20), PLAZA))[0], odd = Math.abs(Math.sin(a - f.a)) > 0.5, [w, d] = odd ? [hz, hx] : [hx, hz];
   p.churches.push({ f: frame(f.x, f.z, a), s: Math.min(1, w / 9.5, d / 13.5), big: true }); addChurch(p, p.churches[p.churches.length - 1]);
   for (const [u, v] of [[-0.82, 0.8], [-0.82, 0.1], [0.82, -0.3], [0.82, -0.85]]) { const [x, z] = toWorld(frame(f.x, f.z, a), u * w, v * d); if (signed(b.lot, x, z) > -1.2 || p.boxes.slice(-2).some((q) => within(q, x, z, 1.6))) continue; p.trees.push({ x, z, r: u * 9, s: 0.9, y: CURB }); addPole(p, x, z, 0.24, 4); }
+}
+
+/** Taller: la nave al fondo de la parcela y el aparcamiento delante. */
+function workshop(p: CityPlan, b: Block) {
+  const { f, hx, hz } = inner(b.lot, 1), w = Math.min(hx - 1, 27), r: Rect = { x0: -w, x1: w, z0: -hz, z1: -hz + Math.min(17, hz) }, [x, z] = toWorld(f, 0, r.z1 + Math.min(7.5, hz * 0.6));
+  p.garages.push({ x, z, f, building: r, h: 7.4, yard: hz - r.z1 }); addBox(p, r, 0, 7.4, 'wall', f);
+  const [sx, sz] = toWorld(f, w + 0.6, -hz + 3); if (hx - w > 1) p.footSpots.push({ x: sx, z: sz, y: CURB, kind: 'callejón' });
 }
 
 /** Polígono: una nave o dos por parcela, con patio de maniobras delante. */
 function yard(p: CityPlan, b: Block, rng: Rng) {
   const { f, hx, hz } = inner(b.lot, 2), n = hx > 34 ? 2 : 1, w = (2 * hx - (n - 1) * 7) / n, front = Math.min(16, hz * 0.55);
   if (Math.min(hx, hz) < 9) return;
-  if (b.town?.name === 'Zona comercial') { // grandes superficies con sus tiendas y el aparcamiento delante
-    const d = Math.min(hz * 0.95, 30), r: Rect = { x0: -hx, x1: hx, z0: -hz, z1: -hz + d }; makeBuilding(p, r, 1, rng.pick([Style.Concrete, Style.Office]), rng, { f, block: b.id, shop: true });
-    for (let z = -hz + d + 9; z < hz - 2; z += 13) for (let x = -hx + 4; x < hx - 2; x += 3.1) if (rng.chance(0.42)) { const [wx, wz] = toWorld(f, x, z); p.parked.push({ x: wx, z: wz, heading: f.a + (rng.chance(0.5) ? 0 : Math.PI) }); }
-    for (const s of [-0.5, 0.5]) { const [x, z] = toWorld(f, hx * s, hz - 1); lamp(p, x, z, f.a + Math.PI); } return;
-  }
   for (let i = 0; i < n; i++) {
     const s: Shed = { f, x0: -hx + i * (w + 7), x1: -hx + i * (w + 7) + w, z0: -hz, z1: hz - front, h: rng.range(7.5, 10.5), tint: rng(), doors: Math.max(2, Math.round(w / 9)) }; p.sheds.push(s); addBox(p, s, 0, s.h, 'wall', f);
     for (let k = 0; k < 2; k++) if (rng.chance(0.55)) { const [x, z] = toWorld(f, rng.range(s.x0 + 3, s.x1 - 3), hz - 3.4); p.parked.push({ x, z, heading: f.a + (rng.chance(0.5) ? 0 : Math.PI) }); }
@@ -224,7 +229,7 @@ export function outerWalks(p: CityPlan, rng: Rng) {
   for (const { c: B, d: A, sea } of p.walks) if (sea) { addBox(p, { x0: 0, x1: dist(A, B), z0: -0.45, z1: 0.6 }, 0, 30, 'fence', frame(A[0], A[1], Math.atan2(-(B[1] - A[1]), B[0] - A[0]))); p.boxes[p.boxes.length - 1].ghost = true; }
   // farolas de las carreteras de fuera
   for (const e of net.edges) if (!e.out && (e.kind === 'ronda' || e.kind === 'barrio' || e.kind === 'carretera')) {
-    const step = e.kind === 'ronda' ? 42 : 38; for (let s = step / 2, k = e.id; s < e.len - 6; s += step, k++) { const sd = k % 2 ? 1 : -1; net.at(e, s, sd * (e.w / 2 + 0.9), q); if (!p.lit.some((r, i) => q.x > r.x0 && q.x < r.x1 - (i < 2 ? 65 : 0) && q.z > r.z0 + (i < 2 ? 220 : 0) && q.z < r.z1 && (i < 2 || e.kind === 'barrio' || p.towns.some((t) => signed(t, q.x, q.z) < 130))) || p.towns.some((t) => signed(t, q.x, q.z) < 6) || !clear(q.x, q.z, 0.6)) continue; lamp(p, q.x, q.z, Math.atan2(sd * q.hz, -sd * q.hx), q.y ?? 0); }
+    const step = e.kind === 'ronda' ? 42 : 38; for (let s = step / 2, k = e.id; s < e.len - 6; s += step, k++) { const sd = k % 2 ? 1 : -1; net.at(e, s, sd * (e.w / 2 + 0.9), q); if (!p.lit.some((r) => q.x > r.x0 && q.x < r.x1 && q.z > r.z0 && q.z < r.z1) || (e.kind !== 'barrio' && p.towns.every((t) => signed(t, q.x, q.z) > 130)) || p.towns.some((t) => signed(t, q.x, q.z) < 6) || !clear(q.x, q.z, 0.6)) continue; lamp(p, q.x, q.z, Math.atan2(sd * q.hz, -sd * q.hx), q.y ?? 0); }
   }
 }
 /** Donde dos aceras de fuera se encuentran en ángulo quedaba una cuña abierta: sus esquinas se llevan al mismo punto. */
