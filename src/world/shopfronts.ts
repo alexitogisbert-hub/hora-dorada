@@ -120,11 +120,11 @@ export function homeFront(): { map: THREE.Texture; emissiveMap: THREE.Texture; o
 }
 
 export function shopfronts(): { map: THREE.Texture; emissiveMap: THREE.Texture; orm: THREE.Texture } {
-  const cell = 614, S = cell * SHOP_N, [c, x] = canvas(S), [ce, e] = canvas(2048), [co, o] = canvas(1024), rng = makeRng(121);
-  e.fillStyle = '#000'; e.fillRect(0, 0, 2048, 2048); o.fillStyle = 'rgb(0,205,0)'; o.fillRect(0, 0, 1024, 1024);
+  const cell = 640, S = cell * SHOP_N, [c, x] = canvas(S), [ce, e] = canvas(S), [co, o] = canvas(1024), rng = makeRng(121);
+  e.fillStyle = '#000'; e.fillRect(0, 0, S, S); o.fillStyle = 'rgb(0,205,0)'; o.fillRect(0, 0, 1024, 1024);
   const at = (q: X, size: number, k: number) => { const u = size / SHOP_N; q.setTransform(u / W, 0, 0, u / H, (k % SHOP_N) * u, Math.floor(k / SHOP_N) * u); q.save(); q.beginPath(); q.rect(0, 0, W, H); q.clip(); };
   SHOPS.forEach((s, k) => {
-    const all = [x, e, o]; at(x, S, k); at(e, 2048, k); at(o, 1024, k);
+    const all = [x, e, o]; at(x, S, k); at(e, S, k); at(o, 1024, k);
     const closed = s.goods === 'cerrado' || s.goods === 'tapado';
     // obra: revestimiento del local con zócalo
     x.fillStyle = s.frame; x.fillRect(0, 0, W, H); x.fillStyle = 'rgba(0,0,0,.3)'; x.fillRect(0, H - 34, W, 34); x.fillStyle = 'rgba(255,255,255,.06)'; x.fillRect(0, H - 36, W, 2);
@@ -162,9 +162,9 @@ export function shopfronts(): { map: THREE.Texture; emissiveMap: THREE.Texture; 
       }
       interior(e, s.goods, s.wall, px, top, pw, h, rng);
       // de día se ve lo mismo, más oscuro y con el reflejo del cristal
-      const u = 2048 / SHOP_N, sx = (k % SHOP_N) * u, sy = Math.floor(k / SHOP_N) * u;
+      const u = S / SHOP_N, sx = (k % SHOP_N) * u, sy = Math.floor(k / SHOP_N) * u;
       x.drawImage(ce, sx + (px * u) / W, sy + (top * u) / H, (pw * u) / W, (h * u) / H, px, top, pw, h);
-      x.fillStyle = 'rgba(10,14,18,.5)'; x.fillRect(px, top, pw, h);
+      x.fillStyle = 'rgba(10,14,18,.62)'; x.fillRect(px, top, pw, h);
       o.fillStyle = 'rgb(0,24,90)'; o.fillRect(px, top, pw, h);
       const line = (a: number, b: number, w: number, hh: number) => { for (const q of all) { q.fillStyle = q === e ? '#000' : q === o ? 'rgb(0,110,120)' : s.frame; q.fillRect(a, b, w, hh); } };
       if (door) { line(px, top + 58, pw, 7); line(px + 5, top + 65, 6, h - 65); line(px + pw - 11, top + 65, 6, h - 65); line(px, H - 24, pw, 20); x.fillStyle = '#b9bdc0'; x.fillRect(px + pw - 22, top + 170, 5, 62); x.fillStyle = 'rgba(245,245,240,.92)'; x.fillRect(px + 22, top + 110, 30, 20); x.fillStyle = '#333'; for (let q = 0; q < 4; q++) x.fillRect(px + 25, top + 113 + q * 4, 20, 1.5); }

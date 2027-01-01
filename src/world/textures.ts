@@ -324,6 +324,8 @@ function glassFacade(): Pbr {
   return f.done(0.06, 1.6, 82);
 }
 
+/** Qué ventanas del atlas de estuco tienen las contraventanas abiertas (fila × 8 + columna). */
+export const shutterOpen: boolean[] = [];
 function stuccoFacade(): Pbr {
   const f = new Facade(makeRng(91));
   const r = f.rng;
@@ -334,7 +336,7 @@ function stuccoFacade(): Pbr {
     f.rect(x + 41, y + 22, 46, 92, { c: '#4d3b2a', h: 0.36, o: 'rgb(0,130,0)' });
     f.glass(x + 44, y + 25, 18.5, 86); f.glass(x + 65.5, y + 25, 18.5, 86);
     // contraventanas mallorquinas
-    const open = r.chance(0.78);
+    const open = r.chance(0.78); shutterOpen.push(open);
     const col = '#3f5a4b';
     for (const sx of open ? [x + 13, x + 92] : [x + 41, x + 64]) {
       f.rect(sx, y + 20, 23, 94, { c: col, h: 0.82, o: 'rgb(0,160,0)' });

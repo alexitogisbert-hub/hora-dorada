@@ -6,7 +6,7 @@ import { facesOf, walls } from './alleys';
 import { Batcher, type Batch } from './batch';
 import { LANDING, STAIR_GAP, STAIR_LANE, STEPS, STEP_RUN } from './core';
 import { decalAtlas, placeDecals } from './decals';
-import { area, signed, toWorld } from './geo';
+import { area, hash, signed, toWorld } from './geo';
 import * as Kit from './kit';
 import { cityOf } from './map';
 import { caravan, churches, container, dockCranes, greens, houses, launch, parasol, sailboat, sheds, townRoof } from './outside';
@@ -15,6 +15,7 @@ import { markings, roadMeshes, roadSurface, trafficSignals, type SignalFn } from
 import { homeFront, SHOP_N, shopDoorAt, shopfronts } from './shopfronts';
 import { landMeshes, photo, seaMesh } from './terrain';
 import * as Tex from './textures';
+import { facadeRelief, type ShopAt } from './windows';
 import { meadow, pine, pineFar, wildMeshes } from './wildMesh';
 import { CELL_SIZE, CURB, SHOP_H, Style, type Building, type CityPlan, type PropAt, type Rect } from './plan';
 
@@ -84,6 +85,7 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   };
 
   const leafMat = patch(new THREE.MeshStandardMaterial({ map: Tex.leafCard(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.75, vertexColors: true }), 'foliage');
+  const furniture = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 }));
   const kit = patch(std(sheet, { side: THREE.DoubleSide }));
   const B = new Batcher();
   roadSurface(plan, B, group, asphalt, earth, (m) => details.push({ m, far: 1300, near: 0 }));
@@ -113,12 +115,12 @@ export async function buildCity(plan: CityPlan, tick: (label: string) => Promise
   const grass = meadow(plan, group);
   for (const f of late) f();
   const metalMat = patch(new THREE.MeshStandardMaterial({ color: 0x2b2f33, roughness: 0.45, metalness: 0.8 }));
-  const furniture = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 }));
   const lampGlow = patch(new THREE.MeshStandardMaterial({ color: 0x35302a, emissive: 0xffc07a, emissiveIntensity: 9 }), 'night');
   const lp = Props.lampPost();
   // piezas de superficie dura: una geometría por modelo, miles de copias
   const K = (list: PropAt[], g: THREE.BufferGeometry, far: number, tints?: number[]) => scatter(group, list, g, kit, true, tints, far);
   K(roofs.units, Kit.rooftopUnit(), 150, [0xffffff, 0xe8e2d4, 0xc9d0d4]); K(roofs.vents, Kit.roofVent(), 150); K(roofs.ducts, Kit.duct(), 150); K(roofs.dishes, Kit.dish(), 150); K(roofs.solar, Kit.solar(), 150);
+  facadeRelief(plan, shopAt, (b) => stoneOf(b).getHex(), (list, g, mat, far) => scatter(group, list, g, mat === 'stone' ? mats.concrete : furniture, true, undefined, far));
   const { alley, street } = plan, lamp = Kit.wallLamp(), stop = Kit.busShelter();
   K(alley.doors, Kit.serviceDoor(), 75, [0x3d5a52, 0x6e2b24, 0x47525c, 0x7a6a45]); K(alley.shutters, Kit.shutter(), 75, [0x9aa1a5, 0x5b7280, 0x8a4a35, 0x586b4c]); K(alley.acs, Kit.wallAC(), 75, [0xffffff, 0xe6decb]);
   K(alley.dumpsters, Kit.dumpster(), 90, [0x2f6b46, 0x2c4f7c, 0x8a5a24, 0x4b5054]); K(alley.lamps, lamp.body, 75);
@@ -181,6 +183,10 @@ const PASTEL: Partial<Record<number, number[]>> = {
 const EARTH = [0xffe2b0, 0xf0b878, 0xe09a6c, 0xfff0d4, 0xf6cf9a, 0xd98a66, 0xffffff];
 const tintOf = (b: Building) => { const t = b.tiled && b.style === Style.Stucco ? EARTH : (b.pastel && PASTEL[b.style]) || TINTS[b.style]; const c = C(t[Math.floor(b.tint * t.length * 0.999)]); return b.pastel && b.style !== Style.Glass && b.style !== Style.Office ? c.multiplyScalar(1.45) : c; };
 
+/** Piedra de cornisas, alféizares y jambas. */
+const stoneOf = (b: Building) => C(0xd8d2c6).lerp(tintOf(b), 0.6);
+const shopAt: ShopAt[] = [];
+
 const faces = (r: Rect): [number, number, number, number][] => [
   [r.x0, r.z1, r.x1, r.z1], [r.x1, r.z0, r.x0, r.z0], [r.x1, r.z1, r.x1, r.z0], [r.x0, r.z0, r.x0, r.z1],
 ];
@@ -210,7 +216,7 @@ interface Roofs { units: PropAt[]; vents: PropAt[]; ducts: PropAt[]; dishes: Pro
 function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeof makeRng>, roofs: Roofs) {
   const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
   const con = B.get('concrete', cx, cz), shop = B.get('shop', cx, cz), roof = B.get('gravel', cx, cz), metal = B.get('metal', cx, cz);
-  const tint = tintOf(b), stone = C(0xd8d2c6).lerp(tint, 0.6);
+  const tint = tintOf(b), stone = stoneOf(b);
   // planta baja: se reparten los locales sin repetir hasta agotar la baraja
   const deal = () => { if (!deck.length) { for (let i = 0; i < SHOP_N * SHOP_N; i++) deck.push(i); for (let i = deck.length - 1; i > 0; i--) { const j = rng.int(0, i); [deck[i], deck[j]] = [deck[j], deck[i]]; } } return deck.pop()!; };
   const F = b.f, out = (x: number, z: number): [number, number] => toWorld(F, x, z);
@@ -232,6 +238,7 @@ function building(plan: CityPlan, b: Building, B: Batcher, rng: ReturnType<typeo
       const p = (t: number) => [ax + (bx - ax) * t, az + (bz - az) * t];
       const [x0, z0] = p(i / n), [x1, z1] = p((i + 1) / n);
       shop.wall(x0, z0, x1, z1, 0, SHOP_H + CURB, u + e, v + e, u + q - e, v + q - e, WHITE);
+      { const [x, z] = out((x0 + x1) / 2, (z0 + z1) / 2); shopAt.push({ x, z, r: F.a + Math.atan2(nx, nz), k: s, w: len / n / 8 }); }
       const [qx, qz] = p((i + shopDoorAt(s)) / n); { const [wx, wz] = out(qx + nx * 0.75, qz + nz * 0.75), [vx, vz] = out(qx + nx * 1.25, qz + nz * 1.25), shut = plan.buildings.some((o) => o !== b && Math.abs(o.f.x - wx) < 90 && Math.abs(o.f.z - wz) < 90 && signed([toWorld(o.f, o.x0, o.z0), toWorld(o.f, o.x1, o.z0), toWorld(o.f, o.x1, o.z1), toWorld(o.f, o.x0, o.z1)], vx, vz) < 0.3); if (!shut) plan.doors.push({ x: wx, z: wz, nx: nx * F.c + nz * F.s, nz: nz * F.c - nx * F.s, shop: s }); }
       // pilastra entre locales
       if (i > 0) con.box(x0 - 0.17, 0, z0 - 0.17, x0 + 0.17, SHOP_H, z0 + 0.17, 0.4, stone, false);
@@ -437,10 +444,15 @@ function grassTufts(p: CityPlan, group: THREE.Group) {
 // ---------------------------------------------------------------- instancias
 
 const dummy = new THREE.Object3D();
-function instances(list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, tints?: number[]) {
+/** `grow`: cada árbol con su porte, su inclinación y su verde; el pie no se mueve, así que la colisión del tronco sigue valiendo. */
+function instances(list: PropAt[], g: THREE.BufferGeometry, mat: THREE.Material, tints?: number[], grow = false) {
   const m = new THREE.InstancedMesh(g, mat, list.length), c = new THREE.Color();
   list.forEach((a, i) => {
-    dummy.position.set(a.x, a.y, a.z); dummy.rotation.set(0, a.r, 0); dummy.scale.setScalar(a.s); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(a.x, a.y, a.z); dummy.rotation.set(0, a.r, 0); dummy.scale.set(a.s * (a.w ?? 1), a.s, a.s); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); if (a.c !== undefined) m.setColorAt(i, c.set(a.c));
+    if (grow) {
+      const h = hash(a.x, a.z), q = hash(a.z, a.x), e = hash(a.x + 7, a.z); dummy.rotation.set((h - 0.5) * 0.13, a.r, (q - 0.5) * 0.13); dummy.scale.set(a.s * (0.84 + 0.34 * q), a.s * (0.82 + 0.46 * e), a.s * (0.84 + 0.34 * h)); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
+      if ((mat as THREE.MeshStandardMaterial).alphaTest) m.setColorAt(i, c.setRGB(0.82 + 0.42 * h, 0.86 + 0.24 * e, 0.72 + 0.4 * q));
+    }
     // color y desgaste propios de cada copia, derivados de su posición
     if (tints) { const h = Math.abs(Math.sin(a.x * 12.9898 + a.z * 78.233) * 43758.5453) % 1; m.setColorAt(i, c.set(tints[Math.floor(h * tints.length)]).multiplyScalar(0.82 + ((h * 37) % 1) * 0.3)); }
   });
@@ -464,10 +476,10 @@ function scatter(group: THREE.Group, list: PropAt[], g: THREE.BufferGeometry, ma
 const LOD_TREE = 105;
 function lod(group: THREE.Group, list: PropAt[], full: [THREE.BufferGeometry, THREE.Material][][], low: THREE.BufferGeometry | null, lowMat: THREE.Material) {
   for (const all of sectors(list, 320)) {
-    let up: THREE.Mesh | undefined; if (low) { up = instances(all, low, lowMat); group.add(up); details.push({ m: up, far: 1400, near: 330 }); }
+    let up: THREE.Mesh | undefined; if (low) { up = instances(all, low, lowMat, undefined, true); group.add(up); details.push({ m: up, far: 1400, near: 330 }); }
     for (const l of sectors(all, 80)) {
-    for (const [v, parts] of full.entries()) for (const [g, mat] of parts) { const own = l.filter((_, i) => i % full.length === v); if (!own.length) continue; const m = instances(own, g, mat); m.castShadow = m.receiveShadow = true; group.add(m); details.push({ m, far: low ? LOD_TREE : 420, near: 0, up }); }
-    if (low) { const m = instances(l, low, lowMat); m.receiveShadow = true; group.add(m); details.push({ m, far: 1400, near: LOD_TREE, up }); }
+    for (const [v, parts] of full.entries()) for (const [g, mat] of parts) { const own = l.filter((_, i) => i % full.length === v); if (!own.length) continue; const m = instances(own, g, mat, undefined, true); m.castShadow = m.receiveShadow = true; group.add(m); details.push({ m, far: low ? LOD_TREE : 420, near: 0, up }); }
+    if (low) { const m = instances(l, low, lowMat, undefined, true); m.receiveShadow = true; group.add(m); details.push({ m, far: 1400, near: LOD_TREE, up }); }
     }
   }
 }

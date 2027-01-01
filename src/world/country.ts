@@ -52,10 +52,11 @@ function forest(p: CityPlan) {
     if (wet > 0.4) { if (y > SEA - 0.6 && r3 < 0.42 * wet && sea > 14) { W.mangroves.push({ x, z, r: r1 * 6.28, s: 0.55 + r2 * 0.45, y: y - 0.1 }); box(p, x, z, 0.3, y - 1, y + 3); } else if (r3 > 0.62) W.reeds.push({ x, z, r: r1 * 6.28, s: 0.8 + r2 * 0.8, y: y - 0.05 }); continue; }
     if (sea < (cliffs(z) > 0.5 ? 20 : 54)) continue;
     // fuera del bosque quedan arboledas y pies sueltos
-    const loose = Math.max(0, fbm(x / 120 + 3, z / 120 + 7, 3) - 0.5) * 2.2, want = Math.max(d * 0.86, loose * (road > 26 ? 1 : 0.15), 0.006); if (r3 > want) { if (r3 > 0.93 && road > 7) n = 1; else continue; }
+    const loose = Math.max(0, fbm(x / 120 + 3, z / 120 + 7, 3) - 0.5) * 2.2, want = Math.max(d * 0.86, loose * (road > 26 ? 1 : 0.15), 0.006); if (r3 > want) { if (r3 > 0.93 && road > 7) n = 1; else if (r3 > 0.74 && y > 22 && road > 7) n = 2; else continue; }
     if (p.towns.some((t) => signed(t, x, z) < 20)) continue; if (houses.has(Math.floor(x / 16) * 4096 + Math.floor(z / 16))) continue;
     if (onCove(x, z) || quarryAt(x, z) < 1.12 || (x > 1100 && x < 2560 && inField(x, z))) continue;
     const sl = slope(p, x, z);
+    if (n === 2) { if (sl > 0.16 && sl < 1 && y < 255) W.bushes.push({ x, z, r: r1 * 6.28, s: 0.6 + r2 * 1.1, y: y - 0.45 }); continue; } // matorral de ladera, sin colisión
     if (n || sl > 0.95 || y > 268) { if ((sl > 0.55 || y > 200 || r1 < 0.1) && r2 < 0.5) { const s = 0.5 + r1 * 1.7; W.rocks.push({ x, z, r: r2 * 12.6, s, y: y - 0.25 * s }); box(p, x, z, 0.62 * s, y - 1, y + 0.85 * s, 'fence'); } else if (sl < 0.9 && y < 262) W.bushes.push({ x, z, r: r1 * 6.28, s: 0.9 + r2, y: y - 0.45 }); continue; }
     const pine = smoothstep(26, 90, y) * 0.9 + cliffs(z) * 0.5 > hash(k, 4), s = pine ? 0.85 + r2 * 0.75 : 0.95 + r2 * 0.75; (pine ? W.pines : p.trees).push({ x, z, r: r1 * 6.28, s, y: y - 0.12 - sl * 0.25 }); box(p, x, z, pine ? 0.24 : 0.27, y - 1, y + 5);
   }

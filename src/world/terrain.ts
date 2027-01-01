@@ -18,7 +18,7 @@ export async function photo(name: string): Promise<Pbr> {
 const TILE = 44; // celdas de la malla por loseta
 export function landMeshes(land: Land, group: THREE.Group, g: Pbr, sand: Pbr, rock: Pbr, leaves: Pbr, each: (m: THREE.Mesh) => void) {
   const mat = new THREE.MeshStandardMaterial({ map: g.map, normalMap: g.normalMap, roughness: 1, vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 14, normalScale: new THREE.Vector2(0.7, 0.7) });
-  mat.userData.uniforms = { uSand: { value: sand.map }, uRock: { value: rock.map }, uLeaves: { value: leaves.map } }; patch(mat, 'land');
+  mat.userData.uniforms = { uSand: { value: sand.map }, uRock: { value: rock.map }, uRockN: { value: rock.normalMap }, uLeaves: { value: leaves.map } }; patch(mat, 'land');
   const { h, inland, town, road } = land, at = (i: number, j: number) => h[Math.min(NZ - 1, Math.max(0, j)) * NX + Math.min(NX - 1, Math.max(0, i))];
   for (let tj = 0; tj < NZ - 1; tj += TILE) for (let ti = 0; ti < NX - 1; ti += TILE) {
     const w = Math.min(TILE, NX - 1 - ti), d = Math.min(TILE, NZ - 1 - tj), pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = []; let any = false;

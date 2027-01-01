@@ -61,7 +61,8 @@ export interface Stairs {
   flights: number;
   rise: number;
 }
-export interface PropAt { x: number; z: number; r: number; s: number; y: number }
+/** `w` estira la pieza a lo ancho y `c` la tiñe; sin ellos, queda como es. */
+export interface PropAt { x: number; z: number; r: number; s: number; y: number; w?: number; c?: number }
 export interface ParkedSpot { x: number; z: number; heading: number }
 export interface FootSpot { x: number; y: number; z: number; kind: 'azotea' | 'callejón' | 'parque' | 'plaza' | 'paseo' }
 export interface Strip extends Rect { f: Frame }

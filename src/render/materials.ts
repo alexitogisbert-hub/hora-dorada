@@ -140,6 +140,27 @@ const INTERIOR = /* glsl */ `
 }
 `;
 
+/**
+ * Cristal metido en el muro: el rayo sigue DEPTH metros hacia dentro y, si ahí ya no hay vidrio, lo que se ve es la jamba.
+ * De cerca, además, el grano del revoco y el tono desigual del paño. SIZE = metros de una celda, CELLS = celdas por lado.
+ */
+const RECESS = (size: string, cells: string, glass: string, depth: string) => /* glsl */ `
+#include <map_fragment>
+float jamb = 0.0, fNear = 1.0 - smoothstep(20.0, 45.0, vFogDepth);
+if (fNear > 0.0) {
+  vec3 fN = inverseTransformDirection(normalize(vNormal), viewMatrix), fT = normalize(vec3(fN.z, 0.0, -fN.x)), fV = normalize(vFogRay);
+  vec2 into = vec2(dot(fV, fT), fV.y) / max(0.16, -dot(fV, fN)) * ${depth} / (${size}) / ${cells};
+  vec4 o0 = texture2D(roughnessMap, vMapUv), o1 = texture2D(roughnessMap, vMapUv + into);
+  #define GLASS(o) ${glass}
+  jamb = GLASS(o0) * (1.0 - GLASS(o1)) * fNear;
+  diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map, vMapUv + into * 1.5).rgb * (into.y > 0.0 ? 0.42 : 0.7), jamb);
+  float fGrain = 1.0 - smoothstep(5.0, 16.0, vFogDepth); vec3 fW = vFogRay + cameraPosition; vec2 fQ = vec2(dot(fW, fT), fW.y);
+  float gr = texture2D(uNoise, fQ * 4.7).b * 0.5 + texture2D(uNoise, fQ.yx * 13.0).r * 0.5, blot = texture2D(uNoise, fQ * 0.11).g;
+  diffuseColor.rgb *= mix(1.0, mix(0.86 + 0.28 * gr, 1.0, GLASS(o0)), fGrain) * mix(1.0, 0.88 + 0.24 * blot, fNear * (1.0 - GLASS(o0)));
+}`;
+const JAMB_ROUGH = '#include <roughnessmap_fragment>\ntexelRoughness.r *= 1.0 - jamb; roughnessFactor = mix(roughnessFactor, 0.85, jamb);';
+const JAMB_METAL = '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - jamb;';
+
 /** Asfalto: dos copias de la textura giradas y mezcladas a manchas para que no se vea la cuadrícula, y el árido más fino solo de cerca. */
 const ASPHALT = /* glsl */ `
 vec2 rwp = vFogRay.xz + cameraPosition.xz, rA = vec2(rwp.x, -rwp.y) / 2.7, rB = mat2(0.788, 0.616, -0.616, 0.788) * vec2(rwp.x, -rwp.y) / 3.7 + 0.37;
@@ -255,6 +276,11 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
       if (kind === 'office') f = '#define OFFICE\n' + f;
       f = `#define LITK ${kind === 'office' ? '0.42' : '0.85'}\n` + f;
       emissive += INTERIOR;
+      f = f.replace('#include <map_fragment>', RECESS('vec2(3.2, 3.3)', '8.0', 'smoothstep(0.35, 0.65, (o).r)', kind === 'office' ? '0.08' : '0.15')).replace('#include <roughnessmap_fragment>', JAMB_ROUGH).replace('#include <metalnessmap_fragment>', JAMB_METAL);
+    }
+    if (kind === 'shop') {
+      emissive = emissive + '\ntotalEmissiveRadiance *= 1.0 - 0.85 * jamb;';
+      f = f.replace('#include <map_fragment>', RECESS('vec2(8.0, 4.75)', '5.0', '(1.0 - smoothstep(0.2, 0.32, (o).g))', '0.16')).replace('#include <roughnessmap_fragment>', JAMB_ROUGH).replace('#include <metalnessmap_fragment>', JAMB_METAL);
     }
     if (ground) {
       f = f.replace('#include <map_fragment>', GROUND_SURFACE(kind === 'road'));
@@ -284,7 +310,7 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
       f = f.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.45, dampK * 0.7);');
     } else if (kind === 'land') {
       // terreno: hierba, arena, roca y hojarasca según el color del vértice (r arena, g roca, b arboleda)
-      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uSand; uniform sampler2D uRock; uniform sampler2D uLeaves;');
+      f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uSand; uniform sampler2D uRock; uniform sampler2D uRockN; uniform sampler2D uLeaves;\nvec3 tri(sampler2D t, vec3 p, vec3 w) { return texture2D(t, p.zy).rgb * w.x + texture2D(t, p.xz).rgb * w.y + texture2D(t, p.xy).rgb * w.z; }');
       f = f.replace('#include <color_fragment>', '');
       f = f.replace('#include <map_fragment>', /* glsl */ `
         vec2 rwp = vFogRay.xz + cameraPosition.xz;
@@ -295,10 +321,25 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
         gr *= mix(vec3(0.96, 1.0, 0.9), vec3(1.5, 1.22, 0.86), smoothstep(0.42, 0.66, g1 * 0.6 + g2 * 0.4)) * (0.82 + 0.36 * g3);
         vec3 lv = mix(texture2D(uLeaves, rwp / 3.1).rgb, texture2D(uLeaves, rwp / 17.0).rgb, 0.3 + 0.4 * away);
         vec3 sa = mix(texture2D(uSand, rwp / 3.3).rgb, texture2D(uSand, rwp / 21.0).rgb, 0.4 + 0.3 * away) * 1.08;
-        vec3 ro = mix(texture2D(uRock, rwp / 7.0).rgb, texture2D(uRock, rwp / 41.0).rgb, 0.45);
-        float mn = (g2 - 0.5) * 0.7 + (g3 - 0.5) * 0.35;
-        float wL = smoothstep(0.35, 0.65, vColor.b + mn), wR = smoothstep(0.4, 0.62, vColor.g + mn * 0.7), wS = smoothstep(0.38, 0.62, vColor.r + mn * 0.8);
-        vec3 gc = mix(mix(mix(gr, lv, wL * 0.85), ro, wR), sa, wS);
+        float g4 = mix(texture2D(uNoise, rwp * 0.83).r, 0.5, smoothstep(12.0, 50.0, vFogDepth)), mn = (g2 - 0.5) * 0.7 + (g3 - 0.5) * 0.35 + (g4 - 0.5) * 0.3;
+        float wL = smoothstep(0.35, 0.65, vColor.b + mn), wR = smoothstep(0.4, 0.58, vColor.g + mn * 0.7), wS = smoothstep(0.4, 0.58, vColor.r + mn * 0.85);
+        vec3 gc = mix(gr, lv, wL * 0.85), lN = inverseTransformDirection(normalize(vNormal), viewMatrix), gF = normalize(cross(dFdx(vFogRay), dFdy(vFogRay))), lP = vec3(rwp.x, ly, rwp.y); gF *= sign(gF.y) * 1.3; // la normal suavizada de la malla tumba las paredes: pesa más la de la cara
+        vec3 lW = pow(abs(normalize(lN + gF)), vec3(5.0)); lW /= lW.x + lW.y + lW.z; float lie = normalize(lN + gF).y;
+        // tierra y grava donde la hierba se rinde: al pie de la roca, en lo empinado y al borde de la arena
+        float bare = max(smoothstep(0.16, 0.42, vColor.g + mn * 0.9) * (0.85 - 0.6 * wL), smoothstep(0.14, 0.36, vColor.r + mn * 0.5) * 0.6) + 0.5 * smoothstep(0.66, 0.78, g2 * 0.55 + g3 * 0.45) * (1.0 - wL);
+        vec3 so = mix(texture2D(uRock, rwp / 2.3).rgb, texture2D(uLeaves, rwp / 2.7).rgb, smoothstep(0.35, 0.65, g3)) * mix(vec3(0.86, 0.72, 0.55), vec3(1.08, 0.95, 0.78), g2) * (0.8 + 0.4 * g4);
+        gc = mix(gc, so, clamp(bare, 0.0, 1.0) * (1.0 - 0.5 * away * (1.0 - wR)));
+        if (wR > 0.01) { // roca proyectada desde tres lados, para que no se estire en las paredes, con estratos inclinados
+          vec3 ro = mix(tri(uRock, lP / 6.0, lW), tri(uRock, lP / 37.0, lW), 0.3 + 0.3 * away);
+          float rN = 1.0 - smoothstep(6.0, 26.0, vFogDepth); if (rN > 0.0) ro *= mix(vec3(1.0), clamp(tri(uRock, lP / 1.7, lW) / 0.3, 0.45, 1.6), 0.6 * rN);
+          float st = ly + rwp.x * 0.09 - rwp.y * 0.05 + (g1 - 0.5) * 16.0 + (g2 - 0.5) * 3.5; vec2 ban = vec2(texture2D(uNoise, vec2(st * 0.021, 0.37)).r, texture2D(uNoise, vec2(st * 0.093, 0.71)).g);
+          float steep = 1.0 - smoothstep(0.7, 0.92, lie);
+          ro *= mix(vec3(1.0), mix(vec3(0.7, 0.68, 0.68), vec3(1.26, 1.17, 1.02), smoothstep(0.3, 0.7, ban.x)) * (0.8 + 0.4 * ban.y), 0.35 + 0.65 * steep);
+          // repisas: la tierra y el musgo se quedan donde la roca se tumba
+          ro = mix(ro, mix(so, gr * 0.85, smoothstep(0.45, 0.6, g2)), smoothstep(0.78, 0.94, lie + (g3 - 0.5) * 0.22) * 0.6);
+          gc = mix(gc, ro, wR);
+        }
+        gc = mix(gc, sa, wS);
         // orilla: arena mojada y espuma que sube y baja
         float wetS = wS * (1.0 - smoothstep(-1.4, -1.08, ly + (g2 - 0.5) * 0.25));
         float edge = -1.5 + 0.07 * sin(uTime * 0.55 + g1 * 22.0) + (g3 - 0.5) * 0.05;
@@ -306,7 +347,15 @@ export function patch<T extends THREE.Material>(mat: T, kind: PatchKind = 'plain
         gc = mix(gc * (1.0 - 0.45 * max(wetS, uWet * 0.6)), vec3(0.86, 0.89, 0.9), clamp(foam, 0.0, 0.85));
         diffuseColor.rgb = gc;`);
       f = f.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.95, 0.35, max(wetS, uWet * 0.55));');
-      f = f.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, max(away, wS * 0.6)));');
+      f = f.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+normal = normalize(mix(normal, nonPerturbedNormal, max(max(away, wS * 0.6), wR)));
+if (wR > 0.01) {
+  vec3 pn = vec3(0.0); float nk = 1.0 - smoothstep(30.0, 110.0, vFogDepth), nf = 1.0 - smoothstep(350.0, 800.0, vFogDepth);
+  #define ROCKN(p, k) { vec2 a = texture2D(uRockN, (p).zy).xy * 2.0 - 1.0, b = texture2D(uRockN, (p).xz).xy * 2.0 - 1.0, c = texture2D(uRockN, (p).xy).xy * 2.0 - 1.0; pn += (vec3(0.0, a.y, a.x) * lW.x + vec3(b.x, 0.0, b.y) * lW.y + vec3(c.x, c.y, 0.0) * lW.z) * (k); }
+  if (nk > 0.0) { ROCKN(lP / 6.0, nk) if (vFogDepth < 26.0) ROCKN(lP / 1.7, 0.6 * (1.0 - smoothstep(6.0, 26.0, vFogDepth))) }
+  if (nf > 0.0) ROCKN(lP / 37.0, 0.9 * nf)
+  normal = normalize(normal + (viewMatrix * vec4(pn * wR * (1.0 - wS), 0.0)).xyz);
+}`);
     } else if (kind === 'sea') {
       // color y espuma según los metros hasta la orilla
       f = f.replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform sampler2D uCoast; uniform vec4 uCoastRect;');
