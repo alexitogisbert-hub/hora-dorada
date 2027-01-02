@@ -48,11 +48,11 @@ export class Lado {
     });
   }
   /** Rótulo: fila `i` del atlas de nombres. */
-  letra(mat: string, u: number, y: number, w: number, larg: number, alt: number, i: number, c: THREE.Color) { const v1 = 1 - i / NOMES.length, v0 = v1 - 1 / NOMES.length; this.m(mat).wall(u - larg / 2, w, u + larg / 2, w, y, y + alt, 0, v0, 1, v1, c); }
+  letra(mat: string, u: number, y: number, w: number, larg: number, alt: number, i: number, c: THREE.Color, filas = NOMES.length) { const v1 = 1 - i / filas, v0 = v1 - 1 / filas; this.m(mat).wall(u - larg / 2, w, u + larg / 2, w, y, y + alt, 0, v0, 1, v1, c); }
 }
 
 /** Número fijo o que cambia con los metros recorridos. */
-type Fundo = number | ((s: number) => number);
+export type Fundo = number | ((s: number) => number);
 const val = (d: Fundo, s: number) => (typeof d === 'number' ? d : d(s));
 export class Corrida {
   readonly n: P[] = []; readonly s: number[] = [0]; readonly L: number;

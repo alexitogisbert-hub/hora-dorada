@@ -7,6 +7,7 @@ import type { Box } from '../../core/collision';
 import { makeRng } from '../../core/util';
 import { area, centroid, dist, frame, inside, segDist, signed, toLocal, toWorld, type Frame, type P } from '../geo';
 import type { Block, CityPlan, PropAt } from '../plan';
+import { ipanema, type Ipanema } from './ipanema';
 import { limitePraia } from './limite';
 import { praiaNorte } from './praia';
 
@@ -16,7 +17,7 @@ export const BASE = 4.97;
 /** De suelo a suelo. */
 export const PE = 3.05;
 
-export type Familia = 'deco' | 'fita' | 'pastilha' | 'brise' | 'varanda' | 'granito' | 'hotel';
+export type Familia = 'deco' | 'fita' | 'pastilha' | 'brise' | 'varanda' | 'granito' | 'hotel' | /* Ipanema */ 'lamina' | 'ripado' | 'curvo' | 'portico' | 'painel' | 'jardineira' | 'janelao';
 /** Tramo de fachada a la calle: polilínea con la calle a la derecha de quien la recorre de espaldas al edificio. */
 export interface Predio {
   /** Contorno en sentido antihorario; `rua[i]` dice si el lado i→i+1 da a la calle. */
@@ -30,6 +31,8 @@ export interface Predio {
   nome: number; seed: number;
   /** Lo que da al mar: punto hacia el que mira la fachada noble. */
   mar: P;
+  /** Solo en Ipanema: los lados que dan a un jardín, sin comercio. */
+  ipa?: { verde: { a: P; b: P }[]; porta?: P };
 }
 type Passo = CityPlan['walks'][number];
 export interface Rio {
@@ -39,7 +42,7 @@ export interface Rio {
   /** Isleta de la avenida: conserva su forma y su gente, con el mismo mosaico. */
   ilha: Block | undefined;
   /** Aceras del paseo, encadenadas de sur a norte, con los metros recorridos hasta cada una. */
-  orla: { w: Passo; s0: number; s1: number; areia: boolean }[];
+  orla: { w: Passo; s0: number; s1: number; areia: boolean; ipa?: boolean }[];
   arvores: PropAt[]; coqueiros: PropAt[]; bancos: PropAt[]; barracas: PropAt[]; cadeiras: PropAt[]; mesas: PropAt[];
   /** Farolas que caen en el calçadão. */
   postes: PropAt[];
@@ -52,10 +55,12 @@ export interface Rio {
   solar: (x: number, z: number) => boolean;
   quadra: (x: number, z: number) => boolean;
   calcadao: (x: number, z: number) => boolean;
+  /** La otra primera línea, con sus propias listas. */
+  ipanema: Ipanema;
 }
 
 /** Parte un contorno convexo por la recta a→b: primero, el trozo donde cae `ref`. */
-function corta(q: P[], a: P, b: P, ref: P): [P[], P[]] {
+export function corta(q: P[], a: P, b: P, ref: P): [P[], P[]] {
   const s = ([x, z]: P) => (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]), A: P[] = [], B: P[] = [], up = s(ref) > 0;
   q.forEach((v, i) => {
     const w = q[(i + 1) % q.length], d0 = s(v), d1 = s(w); (d0 > 0 === up ? A : B).push(v);
@@ -66,7 +71,7 @@ function corta(q: P[], a: P, b: P, ref: P): [P[], P[]] {
 /** Puntos del solar: metros desde el principio del lado `i` y metros hacia dentro. */
 const marca = (q: P[]) => (i: number, t: number, d = 0): P => { const a = q[i % q.length], b = q[(i + 1) % q.length], l = dist(a, b), tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l; return [a[0] + tx * t + tz * d, a[1] + tz * t - tx * d]; };
 /** Redondea las esquinas que dan a dos calles. */
-function chaflan(q: P[], rua: boolean[], r: number, n: number): { q: P[]; rua: boolean[] } {
+export function chaflan(q: P[], rua: boolean[], r: number, n: number): { q: P[]; rua: boolean[] } {
   const o: P[] = [], k: boolean[] = [], N = q.length;
   q.forEach((v, i) => {
     const p = q[(i + N - 1) % N], w = q[(i + 1) % N], in_ = rua[(i + N - 1) % N], out = rua[i];
@@ -77,6 +82,12 @@ function chaflan(q: P[], rua: boolean[], r: number, n: number): { q: P[]; rua: b
     for (let j = 0; j <= n; j++) { o.push([c[0] + Math.cos(a0 + (da * j) / n) * R, c[1] + Math.sin(a0 + (da * j) / n) * R]); k.push(j < n ? true : out); }
   });
   return { q: o, rua: k };
+}
+
+/** Contorno metido hacia dentro: `m[i]` metros en cada lado. */
+export function recuo(q: P[], m: number[]): P[] {
+  const n = q.length, ln = q.map((a, i) => { const b = q[(i + 1) % n], l = dist(a, b), tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l; return { x: a[0] + tz * m[i], z: a[1] - tx * m[i], tx, tz }; });
+  return ln.map((B, i) => { const A = ln[(i + n - 1) % n], k = A.tx * B.tz - A.tz * B.tx; if (Math.abs(k) < 1e-3) return [B.x, B.z] as P; const t = ((B.x - A.x) * B.tz - (B.z - A.z) * B.tx) / k; return [A.x + A.tx * t, A.z + A.tz * t] as P; });
 }
 
 /** Un punto dentro de cada manzana del piloto. */
@@ -111,7 +122,7 @@ function solares(k: number, L: P[]): [P[], Ficha][] {
 }
 
 /** Cajas de choque de un contorno: rodajas paralelas a su lado más largo de calle. */
-function cajas(q: P[], rua: boolean[], y1: number): Box[] {
+export function cajas(q: P[], rua: boolean[], y1: number): Box[] {
   let i = 0, best = 0; q.forEach((v, k) => { const l = dist(v, q[(k + 1) % q.length]); if (rua[k] && l > best) { best = l; i = k; } });
   const a = q[i], b = q[(i + 1) % q.length], F = frame(a[0], a[1], Math.atan2(-(b[1] - a[1]), b[0] - a[0])), L = q.map(([x, z]) => toLocal(F, x, z)), us = L.map((v) => v[0]), u0 = Math.min(...us), u1 = Math.max(...us), n = Math.ceil((u1 - u0) / 0.8), o: Box[] = [];
   const faixa = (u: number): [number, number] => { let lo = 1e9, hi = -1e9; L.forEach((v, k) => { const w = L[(k + 1) % L.length]; if ((v[0] - u) * (w[0] - u) > 0 || v[0] === w[0]) return; const z = v[1] + ((w[1] - v[1]) * (u - v[0])) / (w[0] - v[0]); lo = Math.min(lo, z); hi = Math.max(hi, z); }); return [lo, hi]; };
@@ -122,8 +133,8 @@ function cajas(q: P[], rua: boolean[], y1: number): Box[] {
   return o;
 }
 
-const centro = (b: Box): P => { const x = (b.x0 + b.x1) / 2, z = (b.z0 + b.z1) / 2; return b.f ? toWorld(b.f, x, z) : [x, z]; };
-const perto = (q: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1;
+export const centro = (b: Box): P => { const x = (b.x0 + b.x1) / 2, z = (b.z0 + b.z1) / 2; return b.f ? toWorld(b.f, x, z) : [x, z]; };
+export const perto = (q: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1;
 
 /** Rehace la primera línea de Copacabana sobre el plano ya terminado. */
 export function rio(p: CityPlan): Rio {
@@ -167,7 +178,7 @@ export function rio(p: CityPlan): Rio {
   // ---- mobiliario del paseo, contado en metros desde el extremo sur
   const em = (m: number, d: number): { x: number; z: number; a: number } | null => { const o = orla.find((q) => m >= q.s0 && m < q.s1); if (!o) return null; const t = (m - o.s0) / (o.s1 - o.s0), k = d / 11, { a, b, c, d: e } = o.w, i: P = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], f: P = [e[0] + (c[0] - e[0]) * t, e[1] + (c[1] - e[1]) * t]; return { x: i[0] + (f[0] - i[0]) * k, z: i[1] + (f[1] - i[1]) * k, a: Math.atan2(f[0] - i[0], f[1] - i[1]) }; };
   const [velhas, palmas] = tira(p.palms, calcadao); p.palms = palmas; p.benches = tira(p.benches, calcadao)[1];
-  const R: Rio = { predios, quadras, ilha: p.blocks[145], orla, arvores, coqueiros: [], bancos: [], barracas: [], cadeiras: [], mesas: [], postes: [], quiosques: [], posto: null, redes: [], remendo: novo.map(({ a, b, c, d }) => { const ux = a[0] - d[0], uz = a[1] - d[1], l = Math.hypot(ux, uz), k = 17 / l, e = 0.3; return [b, a, [a[0] + ux * k + (a[0] - b[0]) * e, a[1] + uz * k + (a[1] - b[1]) * e], [b[0] + (b[0] - c[0]) * (17 / dist(b, c)) + (b[0] - a[0]) * e, b[1] + (b[1] - c[1]) * (17 / dist(b, c)) + (b[1] - a[1]) * e]] as P[]; }), carros, solar, quadra, calcadao };
+  const R: Rio = { predios, quadras, ilha: p.blocks[145], orla, arvores, coqueiros: [], bancos: [], barracas: [], cadeiras: [], mesas: [], postes: [], quiosques: [], posto: null, redes: [], remendo: novo.map(({ a, b, c, d }) => { const ux = a[0] - d[0], uz = a[1] - d[1], l = Math.hypot(ux, uz), k = 17 / l, e = 0.3; return [b, a, [a[0] + ux * k + (a[0] - b[0]) * e, a[1] + uz * k + (a[1] - b[1]) * e], [b[0] + (b[0] - c[0]) * (17 / dist(b, c)) + (b[0] - a[0]) * e, b[1] + (b[1] - c[1]) * (17 / dist(b, c)) + (b[1] - a[1]) * e]] as P[]; }), carros, solar, quadra, calcadao, ipanema: null! };
   const Lt = s, coco = (x: number, z: number, y: number, k = 1) => R.coqueiros.push({ x, z, y, r: rng.range(0, 6.28), s: k * rng.range(0.86, 1.16) });
   for (const v of velhas) coco(v.x, v.z, CURB);
   // dónde va cada cosa: los quioscos frente a la playa abierta, el posto entre los dos
@@ -197,5 +208,6 @@ export function rio(p: CityPlan): Rio {
   R.postes = p.lamps.filter((q) => calcadao(q.x, q.z));
   praiaNorte(p, R, (l) => { p.boxes = p.boxes.filter((b) => !aberto(b, l)); });
   limitePraia(p, R);
+  R.ipanema = ipanema(p, R); R.predios = [...R.predios, ...R.ipanema.predios];
   return R;
 }

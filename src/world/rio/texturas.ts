@@ -69,6 +69,10 @@ export const ONDA = [5.6, 2.2] as const;
 /** «Mar largo»: bandas paralelas a la orilla que suben y bajan; gruesas en la cresta y finas en la ladera. */
 export const ondas = () => calcada(ONDA[0], ONDA[1], 2048, 1024, 617, (u, v) => { const y = v / ONDA[1] - 0.36 * Math.sin((u / ONDA[0]) * Math.PI * 2), f = y - Math.floor(y); return f < 0.49 ? PRETA : BRANCA; });
 
+/** Lado, en metros, del dibujo de Ipanema: nada de ondas, sino marcos de esquina redonda enlazados por barras. Es una interpretación, no un calco. */
+export const MALHA = 2.64;
+export const malha = () => calcada(MALHA, MALHA, 1024, 1024, 619, (u, v) => { const a = (u / MALHA) * 2, b = (v / MALHA) * 2, i = Math.floor(a), j = Math.floor(b), x = Math.abs(a - i - 0.5), y = Math.abs(b - j - 0.5), m = (x ** 5 + y ** 5) ** 0.2, barra = Math.min(x, y) < 0.075; return ((i + j) % 2 ? barra || m < 0.17 : (m > 0.25 && m < 0.4) || (barra && m >= 0.4) || m < 0.1) ? PRETA : BRANCA; });
+
 /** Aceras de los edificios: manchas curvas negras y rojas sobre blanco, a la manera moderna de los sesenta. */
 export function manchas(): Pbr {
   const T = Math.PI * 2, M = 9;
@@ -83,6 +87,13 @@ export const NOMES = ['EDIFÍCIO MARAMBAIA', 'EDIFÍCIO YARA', 'EDIFÍCIO COSTA 
 export function letreiros(): THREE.Texture {
   const W = 1024, r = 64, H = r * NOMES.length, [c, x] = canvas(W, H); x.textBaseline = 'middle'; x.textAlign = 'center';
   NOMES.forEach((t, i) => { const forte = i === 12 || (i > 15 && i < 21), e = i === 16 ? 2.6 : i === 12 ? 1.9 : 1.15; x.font = forte ? '700 52px Oswald' : '600 42px "Josefin Sans"'; x.save(); x.translate(W / 2, (i + 0.5) * r + 3); x.scale(e, 1); x.fillStyle = '#fff'; x.fillText(t, 0, 0, (W * 0.95) / e); x.restore(); });
+  return toTexture(c, true, false);
+}
+/** Rótulos de Ipanema, en lámina aparte para no mover las filas de arriba: 12 edificios, garaje, puesto, quioscos y carta. */
+export const NOMES_IPA = ['EDIFÍCIO ARARIPE', 'ED. MAR DE DENTRO', 'EDIFÍCIO SAÍRA', 'EDIFÍCIO CAJUEIRO', 'ED. VENTO LESTE', 'EDIFÍCIO JACUMÃ', 'EDIFÍCIO TAMARINDO', 'ED. CASA DA DUNA', 'EDIFÍCIO ITAPOAMA', 'EDIFÍCIO SERENO', 'ED. LUA CHEIA', 'EDIFÍCIO GRAÚNA', 'GARAGEM', 'POSTO 9', 'GUARDA-VIDAS', 'QUIOSQUE MARESIA', 'AÇAÍ DO PRAIANO', 'CARDÁPIO', 'AÇAÍ NA TIGELA  R$ 22', 'SUCO DE MANGA  R$ 12', 'TAPIOCA  R$ 16', 'ÁGUA DE COCO  R$ 9'];
+export function letreirosIpanema(): THREE.Texture {
+  const W = 1024, r = 64, [c, x] = canvas(W, r * NOMES_IPA.length); x.textBaseline = 'middle'; x.textAlign = 'center';
+  NOMES_IPA.forEach((t, i) => { const e = i === 13 ? 2.6 : 1.15; x.font = i > 12 && i < 18 ? '700 52px Oswald' : '600 42px "Josefin Sans"'; x.save(); x.translate(W / 2, (i + 0.5) * r + 3); x.scale(e, 1); x.fillStyle = '#fff'; x.fillText(t, 0, 0, (W * 0.95) / e); x.restore(); });
   return toTexture(c, true, false);
 }
 /** Red de vóley. */
