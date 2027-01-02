@@ -7,6 +7,7 @@ import type { Box } from '../../core/collision';
 import { makeRng } from '../../core/util';
 import { area, centroid, dist, frame, inside, segDist, signed, toLocal, toWorld, type Frame, type P } from '../geo';
 import type { Block, CityPlan, PropAt } from '../plan';
+import { limitePraia } from './limite';
 import { praiaNorte } from './praia';
 
 const CURB = 0.15;
@@ -195,5 +196,6 @@ export function rio(p: CityPlan): Rio {
   p.footSpots = p.footSpots.filter((q) => !(solar(q.x, q.z) && q.kind !== 'paseo')).map((q) => (calcadao(q.x, q.z) && p.boxes.some((b) => b.y1 < 9 && dist(centro(b), [q.x, q.z]) < 1) ? { ...q, x: q.x + 1.2 } : q));
   R.postes = p.lamps.filter((q) => calcadao(q.x, q.z));
   praiaNorte(p, R, (l) => { p.boxes = p.boxes.filter((b) => !aberto(b, l)); });
+  limitePraia(p, R);
   return R;
 }
