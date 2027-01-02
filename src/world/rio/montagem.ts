@@ -8,16 +8,17 @@ import { SHOP_N, shopDoorAt, shopInfo } from '../shopfronts';
 import { toWorld } from '../geo';
 import type { Pbr } from '../textures';
 import { erguer, jardim, solta, type Loja, type Solta } from './edificios';
+import { erguerCorcovado, espalharCorcovado, materiaisCorcovado } from './corcovado';
 import { C } from './fachadas';
 import * as Orla from './orla';
 import * as T from './texturas';
 import type { Rio } from './zona';
 
 export function materiais(): Record<string, THREE.Material> {
-  const std = (p: Pbr, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ map: p.map, normalMap: p.normalMap, roughnessMap: p.orm, aoMap: p.orm, metalness: 0, roughness: 1, vertexColors: true, ...extra }), cob = T.cobogo(), nomes = T.letreiros(), ipa = T.letreirosIpanema();
+  const std = (p: Pbr, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ map: p.map, normalMap: p.normalMap, roughnessMap: p.orm, aoMap: p.orm, metalness: 0, roughness: 1, vertexColors: true, ...extra }), cob = T.cobogo(), nomes = T.letreiros(), ipa = T.letreirosIpanema(), pedra = T.pedra(), mapas = (p: Pbr) => ({ map: p.map, normalMap: p.normalMap, roughnessMap: p.orm, aoMap: p.orm });
   const janela = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 1, roughness: 1, envMapIntensity: 1.15 }); janela.defines = { ...janela.defines, USE_UV: '' };
   return {
-    reboco: patch(std(T.reboco()), 'predio'), pastilha: patch(std(T.pastilha()), 'predio'), pedra: patch(std(T.pedra())),
+    reboco: patch(std(T.reboco()), 'predio'), pastilha: patch(std(T.pastilha()), 'predio'), pedra: patch(std(pedra)),
     cobogo: patch(new THREE.MeshStandardMaterial({ map: cob.map, normalMap: cob.normalMap, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9, vertexColors: true })),
     janela: patch(janela, 'janela'), ondas: patch(std(T.ondas()), 'calcada'), manchas: patch(std(T.manchas()), 'calcada'),
     guarda: patch(new THREE.MeshStandardMaterial({ color: 0x7fa79c, transparent: true, opacity: 0.34, roughness: 0.05, metalness: 0.25, side: THREE.DoubleSide, depthWrite: false })),
@@ -29,6 +30,7 @@ export function materiais(): Record<string, THREE.Material> {
     placa: patch(new THREE.MeshStandardMaterial({ map: ipa, alphaTest: 0.35, vertexColors: true, roughness: 0.35, metalness: 0.5 })),
     placaluz: patch(new THREE.MeshStandardMaterial({ map: ipa, alphaTest: 0.35, side: THREE.DoubleSide, emissiveMap: ipa, emissive: 0xfff0d6, emissiveIntensity: 2.6, roughness: 0.5 }), 'night'),
     rede: patch(new THREE.MeshStandardMaterial({ map: T.rede(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9, vertexColors: true })),
+    ...materiaisCorcovado(patch, { sabao: mapas(T.sabao()), cantaria: mapas(T.cantaria()), laje: mapas(pedra), nomes: T.letreirosCorcovado() }),
   };
 }
 
@@ -76,6 +78,7 @@ export function levantar(R: Rio, B: Batcher): Solta {
     const [jx] = R.orla[0].w.a; for (const q of oi.luz) q.r = Math.min(q.r, Math.max(2, jx - 0.5 - q.x)); // ninguna luz de aquí pasa la junta con Copacabana
     o.lojas.push(...oi.lojas); o.portas.push(...oi.portas); o.luz.push(...oi.luz); o.ipanema = { o: oi, finos: [...V.finos.values()].map((b) => b.geometry()) };
   }
+  erguerCorcovado(R.corcovado, B);
   return o;
 }
 
@@ -84,7 +87,7 @@ const LONAS = [0xd8432f, 0xf1c232, 0x1f7f8e, 0x2f8f5b, 0xe9772b, 0x2c5fa8, 0xf0e
 interface Kit { dish: THREE.BufferGeometry; solar: THREE.BufferGeometry; banco: THREE.BufferGeometry }
 /** Las copias: sombrillas, sillas, mesas, aparatos de aire, plantas de terraza y lo que vive en las azoteas. */
 export function copias(R: Rio, o: Solta, put: Espalha, kit: Kit) {
-  espalhar(R, o, LONAS, put, kit); const I = o.ipanema; if (!I) return; espalhar(R.ipanema, I.o, LONAS_IPA, put, kit, 0.5, 100); // desde Copacabana no se distingue: se corta antes y por tramos
+  espalhar(R, o, LONAS, put, kit); espalharCorcovado(R.corcovado, put); const I = o.ipanema; if (!I) return; espalhar(R.ipanema, I.o, LONAS_IPA, put, kit, 0.5, 100); // desde Copacabana no se distingue: se corta antes y por tramos
   const um = { x: 0, z: 0, y: 0, r: 0, s: 1 }; for (const g of I.finos) put([um], g, 'liso', 100, true, undefined, 400);
   put(I.o.matas, Flora.shrub(2303, 0.55, 0.85, 0.5, 18, 1), 'folha', 100, true, undefined, 100); put(R.ipanema.restinga, Flora.shrub(2304, 0.95, 0.42, 0.9, 16, 2), 'folha', 110, false, undefined, 100);
 }

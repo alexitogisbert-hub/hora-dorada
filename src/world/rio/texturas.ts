@@ -98,3 +98,24 @@ export function letreirosIpanema(): THREE.Texture {
 }
 /** Red de vóley. */
 export function rede(): THREE.Texture { const [c, x] = canvas(64); x.fillStyle = '#fff'; for (let i = 0; i < 64; i += 16) { x.fillRect(i, 0, 3, 64); x.fillRect(0, i, 64, 3); } return toTexture(c, true); }
+
+/** Rótulos del Corcovado: placa, parada, mirador, quiosco de recuerdos y precios. */
+export const NOMES_COR = ['CRISTO REDENTOR', 'ESTACIONAMENTO', 'PARADA RÁPIDA: 20 MIN', 'SIGA A PÉ ATÉ O MIRANTE', 'CAPELA', 'MIRANTE DO CORCOVADO', 'NÃO SUBA NO PARAPEITO', 'CUIDADO COM OS DEGRAUS', 'LEMBRANÇAS DO CORCOVADO', 'MINIATURA DO CRISTO  R$ 25', 'ÍMÃ DE GELADEIRA  R$ 12', 'CANGA DO RIO  R$ 45', 'CARTÃO-POSTAL  R$ 5', 'PREÇOS', 'BONÉ  R$ 35', 'ÁGUA GELADA  R$ 6'];
+export function letreirosCorcovado(): THREE.Texture {
+  const W = 1024, r = 64, [c, x] = canvas(W, r * NOMES_COR.length); x.textBaseline = 'middle'; x.textAlign = 'center';
+  NOMES_COR.forEach((t, i) => { const e = i === 0 || i === 4 || i === 13 ? 1.7 : 1.15; x.font = i === 0 || i === 4 ? '600 46px "Josefin Sans"' : '700 42px Oswald'; x.save(); x.translate(W / 2, (i + 0.5) * r + 3); x.scale(e, 1); x.fillStyle = '#fff'; x.fillText(t, 0, 0, (W * 0.95) / e); x.restore(); });
+  return toTexture(c, true, false);
+}
+/** Piedra jabón: mosaico de teselas triangulares de unos 9 cm, apenas más claras u oscuras unas que otras. 1,5 m por cara. */
+export function sabao(): Pbr {
+  const N = 512, n = 16, rng = makeRng(7320), g = tileNoise(N, 5, 5, 7321), f = tileNoise(N, 128, 2, 7322), [c, x] = canvas(N), [co, o] = canvas(N), im = x.createImageData(N, N), om = o.createImageData(N, N), h = new Float32Array(N * N), tom = Array.from({ length: n * n * 2 }, () => rng.range(0.93, 1.05));
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const k = j * N + i, u = (i / N) * n, v = (j / N) * n, a = Math.floor(u), b = Math.floor(v), p = u - a, q = v - b, s = (a + b) % 2 ? p - q : p + q - 1, e = Math.min(p, 1 - p, q, 1 - q, Math.abs(s) * 0.7), t = tom[(b * n + a) * 2 + (s > 0 ? 1 : 0)], junta = clamp(e / 0.05, 0, 1), w = 226 * t * (0.86 + 0.14 * junta) * (1 + (g[k] - 0.5) * 0.24 + (f[k] - 0.5) * 0.08); im.data[k * 4] = w; im.data[k * 4 + 1] = w * 0.995; im.data[k * 4 + 2] = w * 0.96; im.data[k * 4 + 3] = 255; h[k] = 0.4 + junta * 0.25 + (t - 1) * 1.5; om.data[k * 4] = 200 + 55 * junta; om.data[k * 4 + 1] = 190 + f[k] * 30; om.data[k * 4 + 3] = 255; }
+  x.putImageData(im, 0, 0); o.putImageData(om, 0, 0); return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, N, 0.9), false), orm: toTexture(co, false) };
+}
+/** Sillería de granito: hiladas de 40 cm con sillares de largo desigual y cara picada. 2,4 m por cara. */
+export function cantaria(): Pbr {
+  const N = 512, H = N / 6, rng = makeRng(7330), g = tileNoise(N, 8, 5, 7331), f = tileNoise(N, 128, 2, 7332), [c, x] = canvas(N), [co, o] = canvas(N), im = x.createImageData(N, N), om = o.createImageData(N, N), h = new Float32Array(N * N);
+  const fiadas = Array.from({ length: 6 }, () => { const q = [rng.range(0, 60)]; while (q[q.length - 1] < N + q[0] - 190) q.push(q[q.length - 1] + rng.range(95, 185)); return { q, t: q.map(() => [rng.range(0.78, 1.06), rng.range(-0.04, 0.05)]) }; });
+  for (let j = 0; j < N; j++) { const r = Math.min(5, Math.floor(j / H)), { q, t } = fiadas[r], dy = Math.min(j - r * H, (r + 1) * H - j); for (let i = 0; i < N; i++) { const k = j * N + i, X = i < q[0] ? i + N : i; let b = 0; while (b < q.length - 1 && X >= q[b + 1]) b++; const fim = b < q.length - 1 ? q[b + 1] : q[0] + N, d = Math.min(X - q[b], fim - X, dy) + (f[k] - 0.5) * 3, e = clamp(d / 5, 0, 1), v = 222 * t[b][0] * (1 + (g[k] - 0.5) * 0.5 + (f[k] - 0.5) * 0.22) * (0.5 + 0.5 * e); im.data[k * 4] = v * (1 + t[b][1]); im.data[k * 4 + 1] = v; im.data[k * 4 + 2] = v * (1 - t[b][1]); im.data[k * 4 + 3] = 255; h[k] = e * 0.5 + g[k] * 0.35 + f[k] * 0.1; om.data[k * 4] = 120 + 135 * e; om.data[k * 4 + 1] = 200 + f[k] * 40; om.data[k * 4 + 3] = 255; } }
+  x.putImageData(im, 0, 0); o.putImageData(om, 0, 0); return { map: toTexture(c, true), normalMap: toTexture(normalFromHeight(h, N, 2.6), false), orm: toTexture(co, false) };
+}

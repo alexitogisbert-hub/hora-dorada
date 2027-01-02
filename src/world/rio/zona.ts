@@ -3,6 +3,7 @@
  * Aquí solo hay datos: el dibujo está en `edificios.ts` y `orla.ts`. El plano general se genera entero, como siempre, y esto
  * sustituye después lo que cae dentro de la zona: así el resto del mapa sale idéntico, pieza a pieza.
  */
+import { corcovado, type Corcovado } from './corcovado';
 import type { Box } from '../../core/collision';
 import { makeRng } from '../../core/util';
 import { area, centroid, dist, frame, inside, segDist, signed, toLocal, toWorld, type Frame, type P } from '../geo';
@@ -57,6 +58,8 @@ export interface Rio {
   calcadao: (x: number, z: number) => boolean;
   /** La otra primera línea, con sus propias listas. */
   ipanema: Ipanema;
+  /** La cima del Cristo. */
+  corcovado: Corcovado;
 }
 
 /** Parte un contorno convexo por la recta a→b: primero, el trozo donde cae `ref`. */
@@ -178,7 +181,7 @@ export function rio(p: CityPlan): Rio {
   // ---- mobiliario del paseo, contado en metros desde el extremo sur
   const em = (m: number, d: number): { x: number; z: number; a: number } | null => { const o = orla.find((q) => m >= q.s0 && m < q.s1); if (!o) return null; const t = (m - o.s0) / (o.s1 - o.s0), k = d / 11, { a, b, c, d: e } = o.w, i: P = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], f: P = [e[0] + (c[0] - e[0]) * t, e[1] + (c[1] - e[1]) * t]; return { x: i[0] + (f[0] - i[0]) * k, z: i[1] + (f[1] - i[1]) * k, a: Math.atan2(f[0] - i[0], f[1] - i[1]) }; };
   const [velhas, palmas] = tira(p.palms, calcadao); p.palms = palmas; p.benches = tira(p.benches, calcadao)[1];
-  const R: Rio = { predios, quadras, ilha: p.blocks[145], orla, arvores, coqueiros: [], bancos: [], barracas: [], cadeiras: [], mesas: [], postes: [], quiosques: [], posto: null, redes: [], remendo: novo.map(({ a, b, c, d }) => { const ux = a[0] - d[0], uz = a[1] - d[1], l = Math.hypot(ux, uz), k = 17 / l, e = 0.3; return [b, a, [a[0] + ux * k + (a[0] - b[0]) * e, a[1] + uz * k + (a[1] - b[1]) * e], [b[0] + (b[0] - c[0]) * (17 / dist(b, c)) + (b[0] - a[0]) * e, b[1] + (b[1] - c[1]) * (17 / dist(b, c)) + (b[1] - a[1]) * e]] as P[]; }), carros, solar, quadra, calcadao, ipanema: null! };
+  const R: Rio = { predios, quadras, ilha: p.blocks[145], orla, arvores, coqueiros: [], bancos: [], barracas: [], cadeiras: [], mesas: [], postes: [], quiosques: [], posto: null, redes: [], remendo: novo.map(({ a, b, c, d }) => { const ux = a[0] - d[0], uz = a[1] - d[1], l = Math.hypot(ux, uz), k = 17 / l, e = 0.3; return [b, a, [a[0] + ux * k + (a[0] - b[0]) * e, a[1] + uz * k + (a[1] - b[1]) * e], [b[0] + (b[0] - c[0]) * (17 / dist(b, c)) + (b[0] - a[0]) * e, b[1] + (b[1] - c[1]) * (17 / dist(b, c)) + (b[1] - a[1]) * e]] as P[]; }), carros, solar, quadra, calcadao, ipanema: null!, corcovado: null! };
   const Lt = s, coco = (x: number, z: number, y: number, k = 1) => R.coqueiros.push({ x, z, y, r: rng.range(0, 6.28), s: k * rng.range(0.86, 1.16) });
   for (const v of velhas) coco(v.x, v.z, CURB);
   // dónde va cada cosa: los quioscos frente a la playa abierta, el posto entre los dos
@@ -209,5 +212,6 @@ export function rio(p: CityPlan): Rio {
   praiaNorte(p, R, (l) => { p.boxes = p.boxes.filter((b) => !aberto(b, l)); });
   limitePraia(p, R);
   R.ipanema = ipanema(p, R); R.predios = [...R.predios, ...R.ipanema.predios];
+  R.corcovado = corcovado(p);
   return R;
 }
